@@ -33,6 +33,7 @@ from .telemetry import preview, progress, clock
 
 UI = Path(__file__).resolve().parent
 INDEX = (UI / "web/index.html").as_uri()
+THEME_BG = ("#141920", "#0e1311", "#1d2021", "#0b0b0c", "#f4f5ef")
 
 
 class MainWindow(Adw.ApplicationWindow):
@@ -98,8 +99,9 @@ class MainWindow(Adw.ApplicationWindow):
             self.add_css_class("glass")
         else:
             self.remove_css_class("glass")
+        idx = self.cfg.theme if 0 <= self.cfg.theme < len(THEME_BG) else 0
         color = Gdk.RGBA()
-        color.parse("transparent" if self.cfg.glass else "#10121c")
+        color.parse("transparent" if self.cfg.glass else THEME_BG[idx])
         self.web.set_background_color(color)
 
     def emit(self, name, payload):
@@ -149,7 +151,7 @@ class MainWindow(Adw.ApplicationWindow):
                 edit(self.cfg, data["section"], data["key"], data["value"], data.get("id"))
                 if data["key"] == "messages":
                     self.emit("preview", [data.get("id"), preview(data["value"])])
-                if data["key"] == "glass":
+                if data["key"] in ("glass", "theme"):
                     self.appearance()
                 if data["key"] == "cdp_port":
                     self.channel = ""
