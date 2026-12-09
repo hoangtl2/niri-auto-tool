@@ -12,6 +12,7 @@
 <header>
   <strong class="brand"><svg viewBox="0 0 32 32" width="31" height="31"><path d="M3 26V6h6l13 14V6h7v20h-6L10 12v14Z" fill="currentColor"/></svg>NIRI AUTO TOOL <small>WAYLAND</small></strong>
   <span class="pill" id="cdp">Vesktop</span><span class="pill" id="backend">Click</span>
+  <span class="pill ok" id="drivePill" hidden></span>
   <div class="tools">
     <select id="theme" aria-label="Ambient"><option>Obsidian Aurora</option><option>Cyber Indigo</option><option>Crimson Pulse</option><option>Emerald Pulse</option><option>Pure Minimal</option></select>
     <button id="glass">Glass</button>
@@ -32,6 +33,7 @@
   <nav>
     <button data-view="chat" class="active"><i data-icon="chat"></i>Auto Chat<kbd>⌃ 1</kbd></button>
     <button data-view="click"><i data-icon="mouse"></i>Auto Click<kbd>⌃ 2</kbd></button>
+    <button data-view="drive"><i data-icon="drive"></i>Tải Drive<kbd>⌃ 3</kbd></button>
     <button data-view="log"><i data-icon="log"></i>Nhật ký<kbd>⌃ L</kbd></button>
     <button data-view="help"><i data-icon="keys"></i>Phím tắt &amp; Niri</button>
   </nav>
@@ -39,13 +41,48 @@
 <main>
   <article id="chat">
     <section class="hero"></section>
-    <section>
-      <h3><i data-icon="edit"></i>Nội dung tin nhắn<small>Mỗi dòng một tin</small></h3>
-      <textarea data-field="chat.messages" id="messages" rows="4" placeholder="Nhập tin nhắn…" spellcheck="false"></textarea>
-      <div id="chips" class="choices"><button>{count}</button><button>{time}</button><button>{date}</button><button>{rand:a|b|c}</button></div>
-      <div class="preview"><i data-icon="eye"></i><span id="preview"></span></div>
+    <h3 class="ruleHeading">Kịch bản tin nhắn<button id="addRule">＋ Thêm kịch bản</button></h3>
+    <div id="rules"></div>
+    <template id="ruleTemplate">
+      <section class="rule">
+        <div class="actions">
+          <input type="checkbox" data-key="enabled" aria-label="Bật kịch bản">
+          <input class="ruleName" data-key="name" maxlength="80" placeholder="Tên kịch bản">
+          <span class="pill"></span>
+        </div>
+        <textarea data-key="messages" rows="3" placeholder="Mỗi dòng một tin nhắn…"></textarea>
+        <div class="choices tokens"><button>{count}</button><button>{time}</button><button>{date}</button><button>{rand:a|b|c}</button></div>
+        <div class="preview"><span></span></div>
+        <div class="choices speeds"><button>5s</button><button>15s</button><button>30s</button><button>60s</button></div>
+        <div class="fields">
+          <label>Chu kỳ (s)<input data-key="interval_sec" type="number" min="1" max="3600" step="0.1" required></label>
+          <label>Độ lệch ± (s)<input data-key="jitter_sec" type="number" min="0" max="120" step="0.1" required></label>
+          <label>Giới hạn tin<input data-key="max_count" type="number" min="0" max="100000" required></label>
+        </div>
+        <div class="actions footer">
+          <label><input type="checkbox" data-key="random_order">Ngẫu nhiên</label>
+          <button class="test">Gửi thử</button><button class="duplicate">Nhân bản</button><button class="remove">Xóa</button>
+        </div>
+      </section>
+    </template>
+  </article>
+  <article id="drive" hidden>
+    <section class="hero">
+      <div class="head"><h2>Tải Drive</h2><span class="pill">Sẵn sàng</span></div>
+      <div class="metrics"><div><span>Trang</span><b>0 / 0</b></div></div>
+      <strong id="doc"></strong><p id="stage"></p>
+      <div class="track"><div></div></div>
+      <button id="download" class="primary">Tải PDF</button>
     </section>
-    <section id="chatSettings"></section>
+    <section class="options">
+      <h3>Liên kết &amp; tùy chọn</h3>
+      <div class="actions"><input id="url" placeholder="Liên kết Google Drive hoặc ID tệp"><button id="paste">Dán</button></div>
+      <span id="fileId" class="pill" hidden></span>
+      <label>Thư mục lưu<input data-field="gdrive.output_dir" placeholder="~/Downloads"></label>
+      <label>Tên PDF (tùy chọn)<input id="filename" placeholder="Dùng tên tài liệu gốc"></label>
+      <div class="choices"><button data-scale="2">2x Nét cao</button><button data-scale="1">1x Nhanh &amp; nhẹ</button></div>
+    </section>
+    <section><h3>Tải gần đây</h3><div id="recent"></div></section>
   </article>
   <article id="click" hidden>
     <section class="hero"></section>
@@ -58,7 +95,7 @@
     <input type="search" id="filter" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
   <article id="help" hidden>
     <section><h3>Phím tắt</h3>
-      <p>Ctrl+1 / Ctrl+2　 Auto Chat / Auto Click</p><p>Ctrl+Enter　 Bắt đầu / Dừng</p>
+      <p>Ctrl+1 / Ctrl+2 / Ctrl+3　 Auto Chat / Auto Click / Tải Drive</p><p>Ctrl+Enter　 Bắt đầu / Dừng</p>
       <p>Ctrl+L　 Nhật ký</p><p>Ctrl+Q　 Thoát hẳn</p>
     </section>
     <section><h3>~/.config/niri/config.kdl<button data-copy="kdl">Sao chép</button></h3>

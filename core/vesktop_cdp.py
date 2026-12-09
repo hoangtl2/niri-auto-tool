@@ -17,13 +17,15 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from copy import deepcopy
+from time import monotonic
 from typing import Callable
 
 import websockets
 
 from .duration import Duration
-from .config import ChatConfig
+from .config import ChatConfig, ChatRule
 
 
 def render_message_template(template: str, count: int, now: datetime | None = None) -> str:
@@ -305,6 +307,35 @@ def compute_next_delay(interval_sec: float, jitter_sec: float) -> float:
     return max(1.0, base + random.uniform(-jitter, jitter))
 
 
+_SEND_LOCK = threading.Lock()
+
+
+def send_rule_test(rule: ChatRule, host="127.0.0.1", port=9222):
+    lines = rule.lines()
+    if not lines:
+        raise ValueError("Hãy nhập nội dung tin nhắn.")
+    with _SEND_LOCK:
+        return send_vesktop_message(render_message_template(lines[0], 1), host=host, port=port)
+
+
+@dataclass
+class Schedule:
+    rule: ChatRule
+    lines: list[str]
+    next_run_at: float
+    delay: float
+    sent_count: int = 0
+
+    @property
+    def done(self):
+        return 0 < self.rule.max_count <= self.sent_count
+
+    def snapshot(self, now, earliest):
+        return dict(id=self.rule.id, name=self.rule.name, sent_count=self.sent_count,
+                    next_in_sec=0 if self.done else max(0, self.next_run_at - now, earliest - now),
+                    delay=self.delay, done=self.done)
+
+
 class AutoChatWorker:
     """Background thread worker that sends messages on schedule via Vesktop CDP."""
 
@@ -334,73 +365,81 @@ class AutoChatWorker:
     def start(self, cfg: ChatConfig) -> None:
         if self.is_running:
             return
-        messages = [m.strip() for m in cfg.messages if m.strip()]
-        if not messages:
-            raise ValueError("Hãy nhập ít nhất 1 dòng nội dung chat.")
+        if not any(r.enabled and r.lines() for r in cfg.rules):
+            raise ValueError("Hãy bật ít nhất một kịch bản có nội dung.")
         self._stop_event.clear()
         self._sent_count = 0
-        self._thread = threading.Thread(
-            target=self._run_loop,
-            args=(cfg, messages),
-            name="vesktop-autochat",
-            daemon=True,
-        )
+        self._thread = threading.Thread(target=self._run_loop, args=(deepcopy(cfg),),
+                                        name="vesktop-autochat", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop_event.set()
 
-    def _run_loop(self, cfg: ChatConfig, messages: list[str]) -> None:
+    def _run_loop(self, cfg: ChatConfig, messages=None) -> None:
         duration = Duration(cfg.max_duration_min)
+        start = monotonic()
+        rules = [replace(cfg.rules[0], messages=messages)] if messages is not None else cfg.rules
+        schedules = []
+        for rule in rules:
+            if rule.enabled and (lines := rule.lines()):
+                offset = len(schedules) * .5
+                schedules.append(Schedule(rule, lines, start + offset, offset))
         failures = 0
-        self._on_log(
-            f"[AutoChat] Bắt đầu (chu kỳ {cfg.interval_sec:.1f}s ± {cfg.jitter_sec:.1f}s, "
-            f"{len(messages)} câu, cổng {cfg.cdp_port})."
-        )
+        earliest = start
+
+        def publish():
+            now = monotonic()
+            self._event("rules", {"total": self.count, "rules": [
+                item.snapshot(now, earliest) for item in schedules
+            ]})
+
+        self._on_log(f"[AutoChat] Bắt đầu {len(schedules)} kịch bản.")
         try:
-            while not self._stop_event.is_set() and not duration.expired():
-                if cfg.max_count > 0 and self._sent_count >= cfg.max_count:
-                    self._on_log(f"[AutoChat] Đã đạt giới hạn {cfg.max_count} tin. Tự động dừng.")
+            while not self._stop_event.is_set():
+                item = min((s for s in schedules if not s.done),
+                           key=lambda s: s.next_run_at, default=None)
+                if item is None:
                     break
-
-                if cfg.random_order:
-                    msg = random.choice(messages)
-                else:
-                    msg = messages[self._sent_count % len(messages)]
-                msg = render_message_template(msg, self._sent_count + 1)
-
+                wait = max(item.next_run_at, earliest) - monotonic()
+                if wait > 0:
+                    if duration.wait(self._stop_event, min(wait, .25)):
+                        break
+                    publish()
+                    continue
+                rule = item.rule
+                text = (random.choice(item.lines) if rule.random_order
+                        else item.lines[item.sent_count % len(item.lines)])
+                msg = render_message_template(text, item.sent_count + 1)
+                channel = None
                 try:
-                    channel = send_vesktop_message(msg, host=cfg.cdp_host, port=cfg.cdp_port)
+                    with _SEND_LOCK:
+                        if self._stop_event.is_set() or duration.expired():
+                            break
+                        channel = send_vesktop_message(msg, host=cfg.cdp_host, port=cfg.cdp_port)
+                except Exception as exc:
+                    failures += 1
+                    self._event("failure", failures)
+                    self._on_log(f"[{rule.name}] Lỗi liên tiếp {failures}: {exc}. Sẽ thử lại.")
+                else:
                     if failures:
                         self._on_log(f"[AutoChat] Đã kết nối lại sau {failures} lần lỗi.")
                     failures = 0
                     self._sent_count += 1
+                    item.sent_count += 1
+                    self._on_log(f"[{rule.name}] #{item.sent_count} → {channel}: {msg[:45]}")
+                now = monotonic()
+                earliest = now + .35
+                item.delay = 0 if item.done else compute_next_delay(rule.interval_sec, rule.jitter_sec)
+                item.next_run_at = now + item.delay
+                publish()
+                if channel is not None:
                     self._event("channel", channel)
-                    preview = msg if len(msg) <= 45 else msg[:42] + "..."
-                    self._on_log(f"[AutoChat] #{self._sent_count} -> ({channel}): {preview}")
-                except Exception as exc:
-                    failures += 1
-                    self._event("failure", failures)
-                    self._on_log(f"[AutoChat] Lỗi liên tiếp {failures}: {exc}. Sẽ thử lại.")
-
-                if cfg.max_count > 0 and self._sent_count >= cfg.max_count:
-                    self._on_log(f"[AutoChat] Hoàn thành {cfg.max_count} tin.")
+                if all(s.done for s in schedules):
                     break
-
-                delay = compute_next_delay(cfg.interval_sec, cfg.jitter_sec)
-                self._event("interval", delay)
-                remaining = delay
-                while remaining > 0 and not self._stop_event.is_set():
-                    self._on_status(f"Chờ {remaining:.1f}s trước tin tiếp theo", self._sent_count)
-                    step = min(0.25, remaining)
-                    if duration.wait(self._stop_event, step):
-                        break
-                    remaining -= step
-        finally:
+                self._on_status("Đang chạy", self.count)
             if not self._stop_event.is_set():
-                if cfg.max_count and self.count >= cfg.max_count:
-                    self._event("complete", "count")
-                elif duration.reached:
-                    self._event("complete", "duration")
-            self._on_status("Đã dừng", self._sent_count)
+                self._event("complete", "count" if all(s.done for s in schedules) else "duration")
+        finally:
+            self._on_status("Đã dừng", self.count)
             self._on_stopped()

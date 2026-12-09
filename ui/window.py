@@ -7,7 +7,8 @@ import time
 from collections import deque
 from concurrent.futures import Future, TimeoutError
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from uuid import uuid4
 from datetime import datetime
 from pathlib import Path
 
@@ -19,11 +20,12 @@ gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit
 
 from core.autoclick import AutoClickWorker, detect_click_backend
-from core.config import load_config, save_config
+from core.gdrive_pdf import GDriveDownloadWorker, extract_gdrive_file_id, open_saved
+from core.config import ChatRule, load_config, save_config
 from core.ipc import IPCServer, status
 from core.vesktop_cdp import (
-    AutoChatWorker, discover_vesktop_target, render_message_template,
-    restart_vesktop_with_cdp, send_vesktop_message,
+    AutoChatWorker, discover_vesktop_target, send_rule_test,
+    restart_vesktop_with_cdp,
 )
 from .bridge import edit, form_state, script
 from .telemetry import preview, progress, clock
@@ -43,6 +45,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.probe = 0
         self.pending = 0
         self.runs = {}
+        self.download = {"running": False}
+        self.drive = GDriveDownloadWorker(lambda e, v: GLib.idle_add(self.drive_event, e, v))
         self.workers = {}
         for key, kind in (("chat", AutoChatWorker), ("click", AutoClickWorker)):
             self.workers[key] = kind(
@@ -109,7 +113,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def form(self):
         self.emit("form", form_state(self.cfg))
-        self.emit("preview", preview("\n".join(self.cfg.chat.messages)))
+        for rule in self.cfg.chat.rules:
+            self.emit("preview", [rule.id, preview("\n".join(rule.messages))])
 
     def message(self, manager, value):
         if self.web.get_uri() == INDEX:
@@ -126,10 +131,14 @@ class MainWindow(Adw.ApplicationWindow):
                 self.form()
                 self.emit("history", list(self.logs))
                 self.refresh()
+            elif action in ("drive", "cancel", "identify", "open", "paste"):
+                self.drive_action(data)
+            elif action == "rule":
+                self.change_rule(data["op"], data.get("id"))
             elif action == "edit":
-                edit(self.cfg, data["section"], data["key"], data["value"])
+                edit(self.cfg, data["section"], data["key"], data["value"], data.get("id"))
                 if data["key"] == "messages":
-                    self.emit("preview", preview(data["value"]))
+                    self.emit("preview", [data.get("id"), preview(data["value"])])
                 if data["key"] == "glass":
                     self.appearance()
                 if data["key"] == "cdp_port":
@@ -142,7 +151,7 @@ class MainWindow(Adw.ApplicationWindow):
             elif action == "toggle":
                 self.toggle(data["key"])
             elif action in ("restart", "check", "test"):
-                self.connect_cdp(action)
+                self.connect_cdp(action, data.get("id"))
             elif action == "backend":
                 self.backend = detect_click_backend()
             elif action == "clear":
@@ -165,6 +174,79 @@ class MainWindow(Adw.ApplicationWindow):
             self.log(str(exc), True)
             self.publish()
 
+    def change_rule(self, op, rid):
+        if self.workers["chat"].is_running:
+            raise ValueError("Dừng Auto Chat trước khi thay đổi kịch bản.")
+        rules = self.cfg.chat.rules
+        if op == "add":
+            rules.append(ChatRule(name=f"Tin nhắn {len(rules)+1}", messages=[""]))
+        else:
+            rule = next(r for r in rules if r.id == rid)
+            if op == "duplicate":
+                rules.append(replace(rule, id=uuid4().hex, name=rule.name + " · Bản sao",
+                                     messages=rule.messages.copy()))
+            elif op == "delete" and len(rules) > 1:
+                rules.remove(rule)
+        save_config(self.cfg)
+        self.form()
+
+    def drive_action(self, data):
+        action = data["action"]
+        if action == "identify":
+            try:
+                value = extract_gdrive_file_id(data["raw"])
+            except ValueError:
+                value = ""
+            self.emit("fileId", value)
+        elif action == "paste":
+            self.get_clipboard().read_text_async(None, self.pasted)
+        elif action == "open":
+            item = self.cfg.gdrive.recent_downloads[data["index"]]
+            path = Path(item["path"])
+            if path.suffix.lower() != ".pdf" or not path.is_file():
+                raise ValueError("Không tìm thấy PDF đã lưu.")
+            open_saved(path.parent if data["folder"] else path)
+        elif action == "cancel":
+            self.drive.stop()
+            self.download["stage"] = "Đang hủy…"
+        elif not self.download["running"]:
+            if not self.cfg.gdrive.output_dir.strip():
+                raise ValueError("Chọn thư mục lưu.")
+            self.drive.start(data["raw"], deepcopy(self.cfg.gdrive), data["filename"])
+            self.download = dict(running=True, stage="Mở liên kết…")
+
+    def pasted(self, clipboard, result):
+        try:
+            self.emit("paste", clipboard.read_text_finish(result) or "")
+        except GLib.Error as exc:
+            self.log(str(exc), True)
+
+    def drive_event(self, event, value):
+        if self.closing:
+            return
+        if event == "progress":
+            self.download.update(value)
+        elif event == "stage":
+            self.download["stage"] = value
+        else:
+            self.download.update(running=False, result=event)
+            if event == "complete":
+                recent = self.cfg.gdrive.recent_downloads
+                recent.insert(0, value)
+                del recent[10:]
+                save_config(self.cfg)
+                self.emit("recent", recent)
+                text = "Đã lưu " + value["name"]
+            else:
+                text = value or "Đã hủy tải PDF."
+            self.download["stage"] = text
+            self.log(text, event == "error")
+            if event != "cancelled":
+                note = Gio.Notification.new("Tải Drive")
+                note.set_body(text)
+                self.get_application().send_notification("drive", note)
+        self.publish()
+
     def save(self):
         self.pending = 0
         save_config(self.cfg)
@@ -186,6 +268,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.cfg.active_preset = name
         elif op == "switch" and name in self.cfg.presets:
             self.cfg.active_preset = name
+        if op in ("switch", "delete"):
+            self.runs.clear()
         save_config(self.cfg)
         self.form()
         if op in ("switch", "delete"):
@@ -198,10 +282,12 @@ class MainWindow(Adw.ApplicationWindow):
             self.connect_cdp("poll")
         return True
 
-    def connect_cdp(self, action):
+    def connect_cdp(self, action, rid=None):
         if self.connecting not in (False, "poll") or self.testing:
             return
         cfg = deepcopy(self.cfg.chat)
+        if action == "test" and self.workers["chat"].is_running:
+            raise ValueError("Dừng Auto Chat trước khi gửi thử.")
         if action == "restart" and self.workers["chat"].is_running:
             raise ValueError("Dừng Auto Chat trước khi khởi động lại Vesktop.")
         self.probe += 1
@@ -215,11 +301,8 @@ class MainWindow(Adw.ApplicationWindow):
         def work():
             try:
                 if action == "test":
-                    sample = next((m.strip() for m in cfg.messages if m.strip()), "")
-                    if not sample:
-                        raise ValueError("Hãy nhập nội dung tin nhắn.")
-                    title = send_vesktop_message(render_message_template(sample, 1),
-                                                 host=cfg.cdp_host, port=cfg.cdp_port)
+                    rule = next(r for r in cfg.rules if r.id == rid)
+                    title = send_rule_test(rule, cfg.cdp_host, cfg.cdp_port)
                 elif action == "restart":
                     title = restart_vesktop_with_cdp(cfg.cdp_port).title
                 else:
@@ -248,6 +331,8 @@ class MainWindow(Adw.ApplicationWindow):
         if worker.is_running:
             worker.stop()
             return
+        if key == "chat" and self.testing:
+            raise ValueError("Đang gửi thử tin nhắn.")
         if key == "chat" and self.connecting == "restart":
             raise ValueError("Vesktop đang khởi động lại.")
         cfg = deepcopy(getattr(self.cfg, key))
@@ -264,7 +349,9 @@ class MainWindow(Adw.ApplicationWindow):
             return
         run = self.runs[key]
         notice = None
-        if event == "interval":
+        if event == "rules":
+            run.update(rules=value["rules"], sampled=time.monotonic())
+        elif event == "interval":
             run.update(since=time.monotonic(), delay=value)
         elif event == "channel":
             self.channel = value
@@ -302,6 +389,17 @@ class MainWindow(Adw.ApplicationWindow):
             state[key].update(error=run["error"], remaining=round(left, 1),
                               timer=clock(duration - elapsed if duration else elapsed),
                               progress=progress(wait, run["delay"]) if left else fraction)
+        chat = state["chat"]
+        run = self.runs.get("chat", {})
+        chat["rules"] = [dict(r, next_in_sec=max(0, r["next_in_sec"] - (now - run["sampled"])))
+                         for r in run.get("rules", [])]
+        pending = [r for r in chat["rules"] if not r["done"]]
+        if pending and chat["running"]:
+            upcoming = min(pending, key=lambda r: r["next_in_sec"])
+            left = upcoming["next_in_sec"]
+            chat.update(remaining=left, upcoming=upcoming["name"],
+                        progress=progress(upcoming["delay"] - left, upcoming["delay"]))
+        state["gdrive"] = self.download
         self.emit("state", state)
 
     def _dispatch(self, command: str) -> dict:
@@ -320,6 +418,7 @@ class MainWindow(Adw.ApplicationWindow):
                 elif command == "stop-all":
                     self.workers["chat"].stop()
                     self.workers["click"].stop()
+                    self.drive.stop()
                 result.set_result(status(self.workers["chat"], self.workers["click"]))
             except Exception as exc:
                 result.set_exception(exc)
@@ -336,6 +435,7 @@ class MainWindow(Adw.ApplicationWindow):
         if self.closing:
             return
         self.closing = True
+        self.drive.stop()
         for source in (self.timer, self.poll, self.pending):
             if source:
                 GLib.source_remove(source)
@@ -347,7 +447,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.save()
 
     def close_request(self, _window):
-        if self.cfg.background and any(w.is_running for w in self.workers.values()):
+        if self.cfg.background and (self.drive.is_running or self.busy()):
             save_config(self.cfg)
             self.set_visible(False)
             return True
