@@ -29,6 +29,7 @@ from core.vesktop_cdp import (
     restart_vesktop_with_cdp,
 )
 from .studio import Studio
+from .drop import LocalDropController
 from .bridge import edit, form_state, script
 from .notify import send_desktop_notification
 from .telemetry import preview, progress, clock
@@ -122,6 +123,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.web = self._web_context = self._network_session = self._user_content_manager = None
         self._web_signals = ()
         self.studio = Studio(self)
+        self.drop = LocalDropController(self)
         self._mount_webview()
         self.connect("close-request", self.close_request)
         self.poll = GLib.timeout_add_seconds(6, self.refresh)
@@ -240,11 +242,15 @@ class MainWindow(Adw.ApplicationWindow):
                     self.studio.send("start", self.studio.operation)
                 self.form()
                 self.emit("history", list(self.logs))
+                self.drop.push_state()
                 self.refresh()
                 if self.busy():
                     self._ensure_tick()
             elif action.startswith("pdf_"):
                 self.studio.handle(data)
+                return
+            elif action.startswith("drop_"):
+                self.drop.handle(data)
                 return
             elif action in ("drive", "cancel", "identify", "open", "paste"):
                 self.drive_action(data)
@@ -256,6 +262,8 @@ class MainWindow(Adw.ApplicationWindow):
                     self.emit("preview", [data.get("id"), preview(data["value"])])
                 if data["key"] in ("glass", "theme"):
                     self.appearance()
+                if data["key"] == "lang":
+                    self.drop.set_lang(self.cfg.lang)
                 if data["key"] == "cdp_port":
                     self.channel = ""
                 if data["section"] == "chat" and data["key"] in ("stop_guard_enabled", "stop_keywords"):
@@ -585,6 +593,11 @@ class MainWindow(Adw.ApplicationWindow):
             chat.update(remaining=left, upcoming=upcoming["name"],
                         progress=progress(upcoming["delay"] - left, upcoming["delay"]))
         state["gdrive"] = self.download
+        state["drop"] = {
+            "running": self.drop.is_running,
+            "received": len(self.drop.server.received_files),
+            "shared": len(self.drop.server.shared_files),
+        }
         self.emit("state", state)
 
     def _dispatch(self, command: str) -> dict:
@@ -621,6 +634,7 @@ class MainWindow(Adw.ApplicationWindow):
             return
         self.closing = True
         self.drive.stop()
+        self.drop.stop()
         for source in (self.timer, self.poll, self.pending):
             if source:
                 GLib.source_remove(source)
@@ -644,7 +658,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.save()
 
     def close_request(self, _window):
-        if self.cfg.background and (self.studio.operation or self.drive.is_running or self.busy()):
+        if self.cfg.background and (
+            self.studio.operation or self.drive.is_running or self.drop.is_running or self.busy()
+        ):
             save_config(self.cfg)
             self.set_visible(False)
             self.hibernate_ui()

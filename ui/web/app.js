@@ -16,6 +16,8 @@ const icons = {
   edit: "M4 16 17 3l4 4L8 20l-5 1Z M14 6l4 4",
   eye: "M2 12Q12-4 22 12Q12 28 2 12ZM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
   shield: "M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4Z",
+  qr: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM18 18h3v3h-3zM18 14h3M14 18v3",
+  send: "M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z",
   power: "M12 2v10M6 5a9 9 0 1 0 12 0",
   plus: "M12 5v14M5 12h14",
   close: "M18 6 6 18M6 6l12 12",
@@ -171,6 +173,7 @@ function applyLanguage() {
   logs();
   if (fileIdRaw !== null) renderFileId();
   pdfStudio.refreshI18n();
+  localDrop.refreshI18n();
   renderGuard(lastState);
   if (lastState) render(lastState);
 }
@@ -349,7 +352,10 @@ function recent(items) {
       navigate("studio");
       send("pdf_add_paths", {paths: [item.path]});
     };
-    row.append(studio);
+    const toPhone = document.createElement("button");
+    toPhone.textContent = I18N.t("sendToPhone");
+    toPhone.onclick = () => send("drop_share_paths", {paths: [item.path]});
+    row.append(studio, toPhone);
     $("#recent").append(row);
   });
 }
@@ -442,6 +448,7 @@ function render(s) {
     [I18N.t("statAutoChat"), I18N.t("statChatVal", {rules: $("#activeRules").textContent, n: s.chat.count})],
     [I18N.t("statAutoClick"), I18N.t("statClickVal", {ms: model.click.interval_ms, n: s.click.count})],
     [I18N.t("statDrive"), $("#drive .hero .pill").textContent],
+    [I18N.t("statDrop"), s.drop && s.drop.running ? I18N.t("dropHeaderPill", {n: s.drop.received || 0}) : I18N.t("stateIdle")],
     [I18N.t("statIpc"), I18N.t(s.ipc ? "ipcActive" : "ipcOffline")],
   ];
   $("#stats").replaceChildren(...stats.flatMap(([label, value]) => {
@@ -459,6 +466,7 @@ function logs() {
 $("#filter").oninput = logs;
 window.receive = (event, data) => {
   if (event === "studio") pdfStudio.receive(...data);
+  if (event === "drop") localDrop.receive(data);
   if (event === "form") form(data);
   if (event === "state" && model) render(data);
   if (event === "preview" && cards.has(data[0])) cards.get(data[0]).querySelector(".preview span").textContent = data[1];
@@ -484,13 +492,16 @@ document.addEventListener("keydown", e => {
   else if (key === "1" || key === "2") navigate(key === "1" ? "chat" : "click");
   else if (key === "3") navigate("drive");
   else if (key === "4") navigate("studio");
+  else if (key === "5") navigate("drop");
   else if (key === "enter" && current === "studio") $("#makePdf").click();
   else if (key === "l") navigate(current === "log" ? previous : "log");
   else if (key === "enter" && current === "drive") $("#download").click();
+  else if (key === "enter" && current === "drop") $("#dropToggle").click();
   else if (key === "enter" && ["chat", "click"].includes(current)) send("toggle", {key: current});
   else return;
   e.preventDefault();
 });
 const pdfStudio = createStudio(send, navigate);
+const localDrop = createLocalDrop(send, navigate);
 I18N.apply(document);
 send("ready");

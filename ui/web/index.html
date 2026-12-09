@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="style.css">
 <script defer src="i18n.js"></script>
 <script defer src="studio.js"></script>
+<script defer src="drop.js"></script>
 <script defer src="app.js"></script>
 </head>
 <body>
@@ -17,6 +18,7 @@
       <img class="brand-logo" src="logo.png" width="28" height="28" alt="">
       <strong class="brand-title">Niri Auto</strong>
       <span class="pill ok" id="drivePill" hidden></span>
+      <span class="pill ok" id="dropPill" hidden></span>
     </div>
 
     <nav class="glass-dock" aria-label="Main navigation">
@@ -24,6 +26,7 @@
       <button data-view="click" data-i18n="navClick">Auto Click</button>
       <button data-view="drive" data-i18n="navDrive">Tải Drive</button>
       <button data-view="studio" data-i18n="navStudio">PDF Studio</button>
+      <button data-view="drop" data-i18n="navDrop">Local Drop</button>
       <button data-view="log" data-i18n="navLog">Nhật ký</button>
       <button data-view="help" data-i18n="navHelp">Niri</button>
     </nav>
@@ -224,6 +227,7 @@
           <span></span>
           <button id="openResult" data-i18n="openPdf">Mở PDF</button>
           <button id="openParent" data-i18n="openFolder">Mở thư mục</button>
+          <button id="sendStudioDrop" hidden data-i18n="sendToPhone">Gửi điện thoại</button>
         </div>
         <div class="track"><div id="studioProgress"></div></div>
       </section>
@@ -284,6 +288,79 @@
       </section>
     </article>
 
+    <article id="drop" hidden>
+      <section class="hero glass-panel drop-hero">
+        <div class="hero-main">
+          <div class="hero-left">
+            <div class="title-row">
+              <h2 data-i18n="dropNavTitle">Local Drop</h2>
+              <span id="dropStatus" class="pill">Đang nghỉ</span>
+            </div>
+            <div class="metrics">
+              <div class="metric-item"><b id="dropRecvCount" class="mono">0</b><span data-i18n="dropReceivedUnit">đã nhận</span></div>
+              <div class="metric-sep" aria-hidden="true"></div>
+              <div class="metric-item"><b id="dropShareCount" class="mono timer">0</b><span data-i18n="dropSharedUnit">đang chia sẻ</span></div>
+            </div>
+          </div>
+          <div class="hero-actions">
+            <button id="dropToggle" class="primary">Bắt đầu</button>
+          </div>
+        </div>
+        <div id="dropUrlBar" class="drop-url-bar" hidden>
+          <i data-icon="link"></i>
+          <code id="dropUrl" class="mono"></code>
+          <button id="copyDropUrl" data-i18n="copy">Sao chép</button>
+        </div>
+      </section>
+
+      <div class="drop-grid">
+        <div class="drop-col">
+          <section class="glass-panel qr-card">
+            <h3><i data-icon="qr"></i><span data-i18n="dropQrHeading">Quét QR bằng điện thoại</span></h3>
+            <div id="dropQrWrap" class="qr-wrap">
+              <div class="qr-box" id="dropEmptyQr"><span data-i18n="dropQrEmptyBadge">QR</span></div>
+              <div class="qr-box" id="dropQrFrame"><img id="dropQr" alt="Local Drop QR" hidden></div>
+            </div>
+            <p id="dropQrHint" class="drop-hint"></p>
+            <label class="drop-dir-label" for="dropDir" data-i18n="dropSaveDir">Thư mục nhận tệp</label>
+            <div class="actions">
+              <input id="dropDir" readonly>
+              <button id="dropPickDir" data-i18n="chooseFolder">Chọn thư mục</button>
+            </div>
+          </section>
+
+          <section class="glass-panel">
+            <h3>
+              <i data-icon="send"></i>
+              <span data-i18n="dropShareHeading">Gửi tệp sang điện thoại</span>
+              <button id="dropPickFiles" class="drop-head-btn" data-i18n="dropPickFiles">＋ Chọn tệp</button>
+            </h3>
+            <div id="dropSharedList" class="drop-list"></div>
+          </section>
+        </div>
+
+        <div class="drop-col">
+          <section class="glass-panel">
+            <h3>
+              <i data-icon="drive"></i>
+              <span data-i18n="dropRecvHeading">Tệp nhận từ điện thoại</span>
+              <button id="dropClear" class="drop-head-btn" data-i18n="clear">Xóa</button>
+            </h3>
+            <div id="dropReceivedList" class="drop-list"></div>
+          </section>
+
+          <section class="glass-panel">
+            <h3><i data-icon="chat"></i><span data-i18n="dropNotesHeading">Ghi chú / Liên kết 2 chiều</span></h3>
+            <div class="drop-note-composer">
+              <textarea id="dropTextInput" rows="2" data-i18n-ph="dropTextPh" placeholder="Nhập liên kết hoặc chữ muốn bắn sang điện thoại…"></textarea>
+              <div class="actions"><button id="dropSendText" data-i18n="dropSendNote">Gửi ghi chú</button></div>
+            </div>
+            <div id="dropNotesList" class="drop-list"></div>
+          </section>
+        </div>
+      </div>
+    </article>
+
     <article id="log" hidden><section class="glass-panel"><h3><i data-icon="log"></i><span data-i18n="logTitle">Nhật ký hoạt động</span><button id="clear" data-i18n="clear">Xóa</button></h3>
       <input type="search" id="filter" data-i18n-ph="filterPh" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
 
@@ -291,6 +368,7 @@
       <section class="glass-panel"><h3 data-i18n="shortcutsTitle">Phím tắt</h3>
         <p data-i18n="scTabs">Ctrl+1 / Ctrl+2 / Ctrl+3　 Auto Chat / Auto Click / Tải Drive</p>
         <p data-i18n="scStudio">Ctrl+4　 PDF Studio</p>
+        <p data-i18n="scDrop">Ctrl+5　 Local Drop</p>
         <p data-i18n="scEnter">Ctrl+Enter　 Bắt đầu / Dừng</p>
         <p data-i18n="scLog">Ctrl+L　 Nhật ký</p>
         <p data-i18n="scQuit">Ctrl+Q　 Thoát hẳn</p>

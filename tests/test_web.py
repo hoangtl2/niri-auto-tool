@@ -137,6 +137,7 @@ class LowMemoryWindowTests(unittest.TestCase):
         win.workers = {"chat": Mock(is_running=False), "click": Mock(is_running=False)}
         win.studio = Mock(operation=None)
         win.drive = Mock(is_running=False)
+        win.drop = Mock(is_running=False)
         sig_obj = Mock()
         fake_web = Mock()
         win.web = fake_web

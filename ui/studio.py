@@ -122,6 +122,11 @@ class Studio:
             elif action == "pdf_open_path" and self.result:
                 path = Path(self.result.get("path") or self.result["dir"])
                 open_saved(path.parent if data.get("parent") else path)
+            elif action == "pdf_send_to_drop":
+                if self.result and self.result.get("path") and Path(self.result["path"]).is_file():
+                    self.window.drop.share_paths([self.result["path"]], switch_tab=True)
+                else:
+                    raise ValueError(self.window.tr("Chưa có tệp PDF để gửi.", "No exported PDF to share."))
             elif action in ("pdf_export_pdf", "pdf_export_images"):
                 pages = studio_pages(self.sources, data["order"])
                 directory = Path(data["directory"]).expanduser()
