@@ -13,6 +13,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 from core.gdrive_pdf import open_saved, sanitize_pdf_filename
 from core.pdf_studio import IMAGE_TYPES, PdfStudioWorker
 from .bridge import studio_pages
+from .notify import send_desktop_notification
 
 
 class Studio:
@@ -149,9 +150,12 @@ class Studio:
         if event == "complete":
             self.result = value
             text = value.get("path") or value["dir"]
-            note = Gio.Notification.new("PDF Studio · Xuất thành công")
-            note.set_body(text)
-            self.window.get_application().send_notification("studio", note)
+            send_desktop_notification(
+                "PDF Studio · Xuất thành công",
+                text,
+                app=self.window.get_application(),
+                notification_id="studio",
+            )
             self.window.log(f"[PDF Studio] {text}")
         elif event == "error":
             self.window.log(f"[PDF Studio] {value}", True)

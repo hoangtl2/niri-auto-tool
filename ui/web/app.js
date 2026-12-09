@@ -87,6 +87,7 @@ for (const id of ["restart", "check", "clear", "setup", "quit", "close"]) {
   $("#" + id).onclick = () => send(id);
 }
 $("#backendCheck").onclick = () => send("backend");
+$("#testNotify").onclick = () => send("test_notify");
 for (const b of all("[data-copy]")) b.onclick = () => send("copy", {text: $("#" + b.dataset.copy).textContent});
 document.addEventListener("click", e => {
   const menu = $("#presetMenu");

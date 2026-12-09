@@ -100,10 +100,13 @@
             <h3 data-i18n="guardHeading">Tự dừng an toàn</h3>
             <span class="pill" id="guardState">Đã tắt</span>
           </div>
-          <label class="switch-row">
-            <input type="checkbox" id="guardEnabled" data-field="chat.stop_guard_enabled">
-            <span data-i18n="guardToggle">Bật giám sát</span>
-          </label>
+          <div class="guard-actions">
+            <button id="testNotify" class="guard-test" type="button" data-i18n="testNotify">Thử thông báo</button>
+            <label class="switch-row">
+              <input type="checkbox" id="guardEnabled" data-field="chat.stop_guard_enabled">
+              <span data-i18n="guardToggle">Bật giám sát</span>
+            </label>
+          </div>
         </div>
         <p class="guard-hint" data-i18n="guardHint">Tự động dừng Auto Chat và gửi thông báo ngay khi kênh có tin nhắn mới chứa một trong các từ khóa dưới đây (mỗi dòng một từ khóa, không phân biệt hoa thường).</p>
         <textarea id="guardKeywords" data-field="chat.stop_keywords" rows="2" data-i18n-ph="guardKeywordsPh" placeholder="Ví dụ:&#10;captcha&#10;verify&#10;are you human"></textarea>

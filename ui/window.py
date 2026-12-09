@@ -30,6 +30,7 @@ from core.vesktop_cdp import (
 )
 from .studio import Studio
 from .bridge import edit, form_state, script
+from .notify import send_desktop_notification
 from .telemetry import preview, progress, clock
 
 UI = Path(__file__).resolve().parent
@@ -280,6 +281,19 @@ class MainWindow(Adw.ApplicationWindow):
                 path = UI.parent / "scripts/setup-autoclick.sh"
                 self.get_clipboard().set("bash " + shlex.quote(str(path)))
                 self.emit("notice", self.tr("Đã sao chép lệnh cài đặt", "Setup command copied"))
+            elif action == "test_notify":
+                send_desktop_notification(
+                    self.tr("Niri Auto Tool · Thử thông báo", "Niri Auto Tool · Test Alert"),
+                    self.tr(
+                        "Thông báo màn hình đã sẵn sàng khi Auto Chat tự dừng.",
+                        "Desktop alerts are ready when Auto Chat stops.",
+                    ),
+                    urgent=True,
+                    timeout_ms=5000,
+                    app=self.get_application(),
+                    notification_id="test",
+                )
+                self.emit("notice", self.tr("Đã gửi thông báo thử", "Test notification sent"))
             elif action == "close":
                 self.close()
             elif action == "quit":
@@ -361,9 +375,13 @@ class MainWindow(Adw.ApplicationWindow):
             self.download["stage"] = text
             self.log(text, event == "error")
             if event != "cancelled":
-                note = Gio.Notification.new(self.tr("Tải Drive", "Drive PDF"))
-                note.set_body(text)
-                self.get_application().send_notification("drive", note)
+                send_desktop_notification(
+                    self.tr("Tải Drive", "Drive PDF"),
+                    text,
+                    urgent=(event == "error"),
+                    app=self.get_application(),
+                    notification_id="drive",
+                )
         self.publish()
 
     def save(self):
@@ -474,7 +492,8 @@ class MainWindow(Adw.ApplicationWindow):
         run = self.runs.setdefault(
             key, dict(start=time.monotonic(), since=time.monotonic(), delay=0, duration=0, limit=0, error=False)
         )
-        notice = None
+        title = "Auto Chat" if key == "chat" else "Auto Click"
+        desktop_body = None
         urgent = False
         if event == "rules":
             run.update(rules=value["rules"], sampled=time.monotonic())
@@ -487,26 +506,43 @@ class MainWindow(Adw.ApplicationWindow):
             run["guard_stop"] = value
             run["error"] = False
             self.emit("unread", True)
+            title = self.tr("Auto Chat · Đã tự dừng an toàn", "Auto Chat · Safety Stop")
+            kw = value.get("keyword", "")
+            ch = value.get("channel", "")
+            snip = value.get("snippet", "")
+            header = self.tr(
+                f'Phát hiện "{kw}"' + (f' tại {ch}' if ch else ''),
+                f'Detected "{kw}"' + (f' in {ch}' if ch else ''),
+            )
+            desktop_body = f"{header}\n{snip}" if snip else header
             notice = self.tr(
-                f'Đã tự dừng Auto Chat vì phát hiện "{value["keyword"]}".',
-                f'Auto Chat stopped: detected "{value["keyword"]}".',
+                f'Đã tự dừng Auto Chat vì phát hiện "{kw}".',
+                f'Auto Chat stopped: detected "{kw}".',
             )
             self.emit("notice", notice)
             urgent = True
         elif event in ("failure", "error"):
             run["error"] = True
             self.emit("unread", True)
-            if event == "failure" and value == 3:
-                notice = self.tr("Gửi thất bại 3 lần liên tiếp. Đang thử lại.",
-                                 "Failed 3 times in a row. Retrying.")
+            if event == "error":
+                desktop_body = str(value or self.tr("Đã dừng do lỗi.", "Stopped due to an error."))
+                urgent = True
+            elif value == 3:
+                desktop_body = self.tr(
+                    "Gửi thất bại 3 lần liên tiếp. Đang thử lại.",
+                    "Failed 3 times in a row. Retrying.",
+                )
+                urgent = True
         elif event == "complete":
-            notice = self.tr("Đã đạt giới hạn", "Limit reached") if value == "count" else self.tr("Đã hết thời gian", "Timer finished")
-        if notice:
-            notification = Gio.Notification.new("Auto Chat" if key == "chat" else "Auto Click")
-            notification.set_body(notice)
-            if urgent:
-                notification.set_priority(Gio.NotificationPriority.URGENT)
-            self.get_application().send_notification(key, notification)
+            desktop_body = (
+                self.tr("Đã đạt giới hạn", "Limit reached")
+                if value == "count"
+                else self.tr("Đã hết thời gian", "Timer finished")
+            )
+        if desktop_body:
+            send_desktop_notification(
+                title, desktop_body, urgent=urgent, app=self.get_application(), notification_id=key
+            )
         self.publish()
 
     def tick(self):
