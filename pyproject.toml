@@ -21,7 +21,7 @@ packages = ["core", "ui", "ui.web", "niri_auto_tool", "scripts"]
 
 [tool.setuptools.package-data]
 ui = ["*.css"]
-"ui.web" = ["*.html", "*.css", "*.js"]
+"ui.web" = ["*.html", "*.css", "*.js", "*.png"]
 scripts = ["*.sh"]
 
 [tool.setuptools.data-files]

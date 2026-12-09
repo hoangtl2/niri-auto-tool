@@ -11,217 +11,267 @@
 <script defer src="app.js"></script>
 </head>
 <body>
-<header>
-  <strong class="brand"><svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect x="5" y="5" width="5" height="22" rx="2.5" fill="currentColor"/><rect x="20" y="5" width="5" height="22" rx="2.5" fill="currentColor"/><line x1="7.5" y1="7.5" x2="22.5" y2="24.5" stroke="currentColor" stroke-width="5" stroke-linecap="round" opacity="0.72"/><circle cx="27" cy="7" r="2.6" fill="var(--green)"/></svg>NIRI AUTO TOOL <small>NIRI</small></strong>
-  <div class="status-pills">
-    <span class="pill" id="cdp">Vesktop</span>
-    <span class="pill" id="backend">Click</span>
-    <span class="pill ok" id="drivePill" hidden></span>
-  </div>
-  <div class="tools">
-    <select id="theme" aria-label="Theme">
-      <option>Nordic Slate</option>
-      <option>Forest Moss</option>
-      <option>Gruvbox Warm</option>
-      <option>Monochrome Swiss</option>
-      <option>Matcha Cream</option>
-    </select>
-    <button id="glass" data-i18n-title="glassTitle" title="Chuyển chế độ kính mờ / nền lì">Glass</button>
-    <button id="lang" data-i18n-title="langTitle" title="Đổi ngôn ngữ (Tiếng Việt / English)">VI</button>
-    <label data-i18n-title="bgTitle" title="Chạy ngầm khi đóng cửa sổ"><input type="checkbox" id="background"><span data-i18n="bgLabel">Chạy ngầm</span></label>
-    <button id="quit" data-i18n-title="quitTitle" data-i18n-aria="quitTitle" title="Thoát hẳn (Ctrl+Q)" aria-label="Thoát hẳn"><i data-icon="power"></i></button>
-    <button id="close" data-i18n-title="closeTitle" data-i18n-aria="closeTitle" title="Đóng cửa sổ" aria-label="Đóng cửa sổ">×</button>
-  </div>
-</header>
-
-<div class="layout">
-<aside class="sidebar">
-  <nav aria-label="Main navigation">
-    <button data-view="chat" class="active" data-i18n="navChat"><i data-icon="chat"></i>Auto Chat<kbd>⌃1</kbd></button>
-    <button data-view="click" data-i18n="navClick"><i data-icon="mouse"></i>Auto Click<kbd>⌃2</kbd></button>
-    <button data-view="drive" data-i18n="navDrive"><i data-icon="drive"></i>Tải Drive<kbd>⌃3</kbd></button>
-    <button data-view="studio" data-i18n="navStudio"><i data-icon="studio"></i>PDF Studio<kbd>⌃4</kbd></button>
-    <div class="nav-sep" role="separator"></div>
-    <button data-view="log" data-i18n="navLog"><i data-icon="log"></i>Nhật ký<kbd>⌃L</kbd></button>
-    <button data-view="help" data-i18n="navHelp"><i data-icon="keys"></i>Phím tắt &amp; Niri</button>
-  </nav>
-
-  <div class="side-block connection">
-    <div class="side-head">
-      <h3><i data-icon="link"></i><span data-i18n="vesktopCdp">Vesktop CDP</span></h3>
-    </div>
-    <b id="channel">Chưa kết nối</b>
-    <label class="port-row"><span data-i18n="cdpPort">Cổng CDP</span><input data-field="chat.cdp_port" type="number" min="1024" max="65535"></label>
-    <div class="side-actions">
-      <button id="restart" data-i18n-title="restartCdpTitle" title="Khởi động lại &amp; Kết nối Vesktop (CDP)">Khởi động lại &amp; Kết nối</button>
-      <button id="check">Kiểm tra kết nối</button>
-    </div>
-  </div>
-
-  <div class="side-block presets">
-    <div class="side-head">
-      <h3><i data-icon="layers"></i><span data-i18n="profiles">Hồ sơ</span></h3>
-      <button id="add" data-i18n-title="addProfileTitle" title="Nhân bản hồ sơ">＋</button>
-    </div>
-    <div id="profiles"></div>
-    <div class="actions preset-actions">
-      <button id="rename" data-i18n="rename">Đổi tên</button>
-      <button id="delete" data-i18n="delete">Xóa</button>
-    </div>
-  </div>
-
-  <details class="side-block telemetry">
-    <summary><i data-icon="pulse"></i><span data-i18n="telemetry">Thông số nhanh</span></summary>
-    <dl id="stats"></dl>
-  </details>
-</aside>
-
-<main>
-  <article id="chat">
-    <section class="hero"></section>
-    <h3 class="ruleHeading"><span data-i18n="rulesHeading">Kịch bản tin nhắn</span><button id="addRule" data-i18n="addRule">＋ Thêm kịch bản</button></h3>
-    <div id="rules"></div>
-    <template id="ruleTemplate">
-      <section class="rule">
-        <div class="actions">
-          <input type="checkbox" data-key="enabled" data-i18n-aria="enableRuleAria" aria-label="Bật kịch bản">
-          <input class="ruleName" data-key="name" maxlength="80" data-i18n-ph="ruleNamePh" placeholder="Tên kịch bản">
-          <span class="pill"></span>
-        </div>
-        <textarea data-key="messages" rows="3" data-i18n-ph="ruleMsgPh" placeholder="Mỗi dòng một tin nhắn…"></textarea>
-        <div class="choices tokens"><button>{count}</button><button>{time}</button><button>{date}</button><button>{rand:a|b|c}</button></div>
-        <div class="preview"><span></span></div>
-        <div class="choices speeds"><button>5s</button><button>15s</button><button>30s</button><button>60s</button></div>
-        <div class="fields">
-          <label><span data-i18n="intervalSec">Chu kỳ (s)</span><input data-key="interval_sec" type="number" min="1" max="3600" step="0.1" required></label>
-          <label><span data-i18n="jitterSec">Độ lệch ± (s)</span><input data-key="jitter_sec" type="number" min="0" max="120" step="0.1" required></label>
-          <label><span data-i18n="maxCount">Giới hạn tin</span><input data-key="max_count" type="number" min="0" max="100000" required></label>
-        </div>
-        <div class="actions footer">
-          <label><input type="checkbox" data-key="random_order"><span data-i18n="randomOrder">Ngẫu nhiên</span></label>
-          <button class="test" data-i18n="testRule">Gửi thử</button>
-          <button class="duplicate" data-i18n="duplicate">Nhân bản</button>
-          <button class="remove" data-i18n="delete">Xóa</button>
-        </div>
-      </section>
-    </template>
-  </article>
-
-  <article id="drive" hidden>
-    <section class="hero">
-      <div class="head"><h2 data-i18n="driveTitle">Tải Drive</h2><span class="pill">Sẵn sàng</span></div>
-      <div class="metrics"><div><span data-i18n="pageMetric">Trang</span><b>0 / 0</b></div></div>
-      <strong id="doc"></strong><p id="stage"></p>
-      <div class="track"><div></div></div>
-      <button id="download" class="primary">Tải PDF</button>
-    </section>
-    <section class="options">
-      <h3 data-i18n="linkOptions">Liên kết &amp; tùy chọn</h3>
-      <div class="actions"><input id="url" data-i18n-ph="urlPh" placeholder="Liên kết Google Drive hoặc ID tệp"><button id="paste" data-i18n="paste">Dán</button></div>
-      <span id="fileId" class="pill" hidden></span>
-      <label><span data-i18n="outputDir">Thư mục lưu</span><input data-field="gdrive.output_dir" placeholder="~/Downloads"></label>
-      <label><span data-i18n="pdfTitleOpt">Tên PDF (tùy chọn)</span><input id="filename" data-i18n-ph="pdfTitlePh" placeholder="Dùng tên tài liệu gốc"></label>
-      <div class="choices"><button data-scale="2" data-i18n="scaleHigh">2x Nét cao</button><button data-scale="1" data-i18n="scaleFast">1x Nhanh &amp; nhẹ</button></div>
-    </section>
-    <section><h3 data-i18n="recentTitle">Tải gần đây</h3><div id="recent"></div></section>
-  </article>
-
-  <article id="click" hidden>
-    <section class="hero"></section>
-    <section><h3><i data-icon="mouse"></i><span data-i18n="waylandTool">Công cụ Wayland</span><button id="backendCheck" data-i18n="recheck">Kiểm tra lại</button></h3>
-      <p id="detail"></p><button id="setup" data-i18n="copySetupCmd">Sao chép lệnh cài đặt</button>
-    </section>
-    <section id="clickSettings"></section>
-  </article>
-
-  <article id="studio" hidden>
-    <section class="hero studio-hero">
-      <div class="head">
-        <div class="studio-title-wrap">
-          <h2 data-i18n="studioTitle">PDF Studio</h2>
-          <span class="studio-count"><b id="pageCount">0</b> <span data-i18n="pagesWord">trang</span> · <span id="pageSummary">0 trang PDF · 0 ảnh</span></span>
-        </div>
-        <span id="studioStatus" class="pill">Sẵn sàng</span>
+<div class="layout app-shell">
+  <aside class="sidebar">
+    <div class="brand-lockup">
+      <img class="brand-logo" src="logo.png" width="28" height="28" alt="">
+      <div class="brand-copy">
+        <strong>Niri Auto</strong>
+        <span>Workstation</span>
       </div>
-      <div class="track"><div id="studioProgress"></div></div>
-      <div class="actions">
-        <button id="pickPages" class="primary" data-i18n="addFiles">＋ Thêm PDF / Ảnh</button>
-        <button id="makePdf" data-i18n="exportPdf">Xuất PDF</button>
-        <button id="makeImages" data-i18n="exportImages">Xuất thành Ảnh</button>
-        <button id="clearPages" data-i18n="clearAll">Xóa tất cả</button>
+    </div>
+
+    <nav aria-label="Main navigation">
+      <button data-view="chat" class="active" data-i18n="navChat"><i data-icon="chat"></i>Auto Chat<kbd>⌃1</kbd></button>
+      <button data-view="click" data-i18n="navClick"><i data-icon="mouse"></i>Auto Click<kbd>⌃2</kbd></button>
+      <button data-view="drive" data-i18n="navDrive"><i data-icon="drive"></i>Tải Drive<kbd>⌃3</kbd></button>
+      <button data-view="studio" data-i18n="navStudio"><i data-icon="studio"></i>PDF Studio<kbd>⌃4</kbd></button>
+      <div class="nav-sep" role="separator"></div>
+      <button data-view="log" data-i18n="navLog"><i data-icon="log"></i>Nhật ký<kbd>⌃L</kbd></button>
+      <button data-view="help" data-i18n="navHelp"><i data-icon="keys"></i>Phím tắt &amp; Niri</button>
+    </nav>
+
+    <div class="side-block connection">
+      <div class="side-head">
+        <h3><i data-icon="link"></i><span data-i18n="vesktopCdp">Vesktop CDP</span></h3>
       </div>
-      <div id="studioMessage" hidden><span></span>
-        <button id="openResult" data-i18n="openPdf">Mở PDF</button>
-        <button id="openParent" data-i18n="openFolder">Mở thư mục</button>
+      <b id="channel">Chưa kết nối</b>
+      <label class="port-row"><span data-i18n="cdpPort">Cổng CDP</span><input data-field="chat.cdp_port" type="number" min="1024" max="65535"></label>
+      <div class="side-actions">
+        <button id="restart" data-i18n-title="restartCdpTitle" title="Khởi động lại &amp; Kết nối Vesktop (CDP)">Khởi động lại &amp; Kết nối</button>
+        <button id="check">Kiểm tra kết nối</button>
       </div>
-    </section>
-    <div class="head sheetTitle"><h3 data-i18n="docPagesHeading">Trang tài liệu</h3><span id="selection"></span>
-      <button id="selectAll">Chọn tất cả</button></div>
-    <button id="dropPages">
-      <svg width="44" height="44" viewBox="0 0 48 48" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round">
-        <path d="M11 5h17l9 9v29H11zM28 5v10h9M24 34V21m-6 6 6-6 6 6"/>
-      </svg>
-      <strong data-i18n="dropTitle">Kéo thả PDF hoặc ảnh vào đây</strong>
-      <span data-i18n="dropSub">Hoặc bấm để chọn tệp · PDF, PNG, JPG, WebP, BMP</span>
-    </button>
-    <div id="pageGrid" role="list" aria-label="Document pages"></div>
-    <template id="pageTemplate">
-      <div role="listitem" class="sheet">
-        <div class="paper"><img draggable="false" alt=""><b></b><span></span>
-          <input type="checkbox" data-i18n-title="selectPageTitle" data-i18n-aria="selectPageTitle" title="Chọn trang để xuất" aria-label="Chọn trang để xuất"></div>
-        <div class="source"></div>
-        <div class="sheetTools">
-          <button data-op="back" data-i18n-title="moveLeftTitle" title="Di chuyển sang trái">←</button>
-          <button data-op="forward" data-i18n-title="moveRightTitle" title="Di chuyển sang phải">→</button>
-          <button data-op="left" data-i18n-title="rotateLeftTitle" title="Xoay trái">↺</button>
-          <button data-op="right" data-i18n-title="rotateRightTitle" title="Xoay phải">↻</button>
-          <button data-op="duplicate" data-i18n-title="duplicateTitle" title="Nhân bản">⧉</button>
-          <button data-op="delete" data-i18n-title="deletePageTitle" title="Xóa trang">×</button>
+    </div>
+
+    <div class="side-block presets">
+      <div class="side-head">
+        <h3><i data-icon="layers"></i><span data-i18n="profiles">Hồ sơ</span></h3>
+        <button id="add" class="icon-btn" data-i18n-title="addProfileTitle" data-i18n-aria="addProfileTitle" title="Nhân bản hồ sơ" aria-label="Nhân bản hồ sơ"><i data-icon="plus"></i></button>
+      </div>
+      <div id="profiles"></div>
+      <div class="actions preset-actions">
+        <button id="rename" data-i18n="rename">Đổi tên</button>
+        <button id="delete" data-i18n="delete">Xóa</button>
+      </div>
+    </div>
+
+    <details class="side-block telemetry">
+      <summary><i data-icon="pulse"></i><span data-i18n="telemetry">Thông số nhanh</span></summary>
+      <dl id="stats"></dl>
+    </details>
+  </aside>
+
+  <div class="workspace">
+    <header class="topbar">
+      <div class="status-pills">
+        <span class="pill" id="cdp">Vesktop</span>
+        <span class="pill" id="backend">Click</span>
+        <span class="pill ok" id="drivePill" hidden></span>
+      </div>
+      <div class="tools">
+        <div class="theme-swatches" role="radiogroup" aria-label="Theme">
+          <button type="button" data-theme-pick="0" title="Nordic Slate" aria-label="Nordic Slate"></button>
+          <button type="button" data-theme-pick="1" title="Forest Moss" aria-label="Forest Moss"></button>
+          <button type="button" data-theme-pick="2" title="Gruvbox Warm" aria-label="Gruvbox Warm"></button>
+          <button type="button" data-theme-pick="3" title="Monochrome Swiss" aria-label="Monochrome Swiss"></button>
+          <button type="button" data-theme-pick="4" title="Matcha Cream" aria-label="Matcha Cream"></button>
         </div>
+        <select id="theme" aria-label="Theme" hidden>
+          <option>Nordic Slate</option>
+          <option>Forest Moss</option>
+          <option>Gruvbox Warm</option>
+          <option>Monochrome Swiss</option>
+          <option>Matcha Cream</option>
+        </select>
+        <button id="glass" data-i18n-title="glassTitle" title="Chuyển chế độ kính mờ / nền lì">Glass</button>
+        <button id="lang" data-i18n-title="langTitle" title="Đổi ngôn ngữ (Tiếng Việt / English)">VI</button>
+        <label class="bg-switch" data-i18n-title="bgTitle" title="Chạy ngầm khi đóng cửa sổ"><input type="checkbox" id="background"><span data-i18n="bgLabel">Chạy ngầm</span></label>
+        <button id="quit" class="icon-btn" data-i18n-title="quitTitle" data-i18n-aria="quitTitle" title="Thoát hẳn (Ctrl+Q)" aria-label="Thoát hẳn"><i data-icon="power"></i></button>
+        <button id="close" class="icon-btn" data-i18n-title="closeTitle" data-i18n-aria="closeTitle" title="Đóng cửa sổ" aria-label="Đóng cửa sổ"><i data-icon="close"></i></button>
       </div>
-    </template>
-    <section id="exportSettings" class="options">
-      <h3><i data-icon="studio"></i><span data-i18n="exportSettings">Thiết lập xuất</span></h3>
-      <div class="export-grid">
-        <div class="export-col">
-          <label><span data-i18n="pdfFilename">Tên tệp PDF</span><input id="pdfName" value="merged-document.pdf" maxlength="180"></label>
-          <label for="pdfFolder" data-i18n="outputDir">Thư mục lưu</label>
-          <div class="actions"><input id="pdfFolder" placeholder="~/Downloads"><button id="pickFolder" data-i18n="chooseFolder">Chọn thư mục</button></div>
+    </header>
+
+    <main>
+      <article id="chat">
+        <section class="hero command-strip"></section>
+        <div class="section-bar ruleHeading">
+          <h3 data-i18n="rulesHeading">Kịch bản tin nhắn</h3>
+          <button id="addRule" data-i18n="addRule">＋ Thêm kịch bản</button>
         </div>
-        <div class="export-col">
-          <fieldset><legend data-i18n="imageSizeLegend">Kích thước trang ảnh</legend>
-            <div class="choices" data-option="fit"><button value="original" data-i18n="fitOriginal">Giữ nguyên tỉ lệ</button><button value="a4" data-i18n="fitA4">Khổ A4</button></div>
-          </fieldset>
-          <fieldset><legend data-i18n="compressLegend">Nén PDF</legend>
-            <div class="choices" data-option="compress"><button value="none" data-i18n="compNone">Không nén</button><button value="printer" data-i18n="compPrinter">Nét cao (Printer)</button><button value="ebook" data-i18n="compEbook">Cân bằng (Ebook)</button><button value="screen" data-i18n="compScreen">Nhẹ nhất (Screen)</button></div>
-          </fieldset>
-          <div class="actions">
-            <fieldset><legend data-i18n="imgFormatLegend">Định dạng ảnh</legend><div class="choices" data-option="format"><button value="png">PNG</button><button value="jpg">JPG</button></div></fieldset>
-            <fieldset><legend data-i18n="dpiLegend">Độ phân giải (DPI)</legend><div class="choices" data-option="dpi"><button>150</button><button>200</button><button>300</button></div></fieldset>
+        <div id="rules"></div>
+        <template id="ruleTemplate">
+          <section class="rule">
+            <div class="actions rule-top">
+              <input type="checkbox" data-key="enabled" data-i18n-aria="enableRuleAria" aria-label="Bật kịch bản">
+              <input class="ruleName" data-key="name" maxlength="80" data-i18n-ph="ruleNamePh" placeholder="Tên kịch bản">
+              <span class="pill"></span>
+            </div>
+            <textarea data-key="messages" rows="3" data-i18n-ph="ruleMsgPh" placeholder="Mỗi dòng một tin nhắn…"></textarea>
+            <div class="token-row tokens"><button>{count}</button><button>{time}</button><button>{date}</button><button>{rand:a|b|c}</button></div>
+            <div class="preview"><i data-icon="eye"></i><span></span></div>
+            <div class="choices speeds"><button>5s</button><button>15s</button><button>30s</button><button>60s</button></div>
+            <div class="fields">
+              <label><span data-i18n="intervalSec">Chu kỳ (s)</span><input data-key="interval_sec" type="number" min="1" max="3600" step="0.1" required></label>
+              <label><span data-i18n="jitterSec">Độ lệch ± (s)</span><input data-key="jitter_sec" type="number" min="0" max="120" step="0.1" required></label>
+              <label><span data-i18n="maxCount">Giới hạn tin</span><input data-key="max_count" type="number" min="0" max="100000" required></label>
+            </div>
+            <div class="actions footer">
+              <label><input type="checkbox" data-key="random_order"><span data-i18n="randomOrder">Ngẫu nhiên</span></label>
+              <button class="test" data-i18n="testRule">Gửi thử</button>
+              <button class="duplicate" data-i18n="duplicate">Nhân bản</button>
+              <button class="remove" data-i18n="delete">Xóa</button>
+            </div>
+          </section>
+        </template>
+      </article>
+
+      <article id="click" hidden>
+        <section class="hero command-strip"></section>
+        <div class="click-layout">
+          <section id="clickSettings"></section>
+          <section class="backend-card">
+            <h3><i data-icon="mouse"></i><span data-i18n="waylandTool">Công cụ Wayland</span><button id="backendCheck" data-i18n="recheck">Kiểm tra lại</button></h3>
+            <p id="detail"></p>
+            <button id="setup" data-i18n="copySetupCmd">Sao chép lệnh cài đặt</button>
+          </section>
+        </div>
+      </article>
+
+      <article id="drive" hidden>
+        <section class="hero command-strip drive-strip">
+          <div class="cmd-main">
+            <div class="cmd-title">
+              <h2 data-i18n="driveTitle">Tải Drive</h2>
+              <span class="pill">Sẵn sàng</span>
+            </div>
+            <div class="metrics">
+              <div class="metric-item"><span data-i18n="pageMetric">Trang</span><b class="mono">0 / 0</b></div>
+            </div>
+            <button id="download" class="primary">Tải PDF</button>
           </div>
+          <div class="drive-url-row">
+            <input id="url" data-i18n-ph="urlPh" placeholder="Liên kết Google Drive hoặc ID tệp">
+            <button id="paste" data-i18n="paste">Dán</button>
+          </div>
+          <div class="drive-meta-row">
+            <span id="fileId" class="pill mono" hidden></span>
+            <strong id="doc"></strong>
+            <span id="stage"></span>
+          </div>
+          <div class="track"><div></div></div>
+        </section>
+
+        <div class="drive-grid">
+          <section class="options">
+            <h3 data-i18n="linkOptions">Liên kết &amp; tùy chọn</h3>
+            <label><span data-i18n="outputDir">Thư mục lưu</span><input data-field="gdrive.output_dir" placeholder="~/Downloads"></label>
+            <label><span data-i18n="pdfTitleOpt">Tên PDF (tùy chọn)</span><input id="filename" data-i18n-ph="pdfTitlePh" placeholder="Dùng tên tài liệu gốc"></label>
+            <div class="choices"><button data-scale="2" data-i18n="scaleHigh">2x Nét cao</button><button data-scale="1" data-i18n="scaleFast">1x Nhanh &amp; nhẹ</button></div>
+          </section>
+          <section>
+            <h3 data-i18n="recentTitle">Tải gần đây</h3>
+            <div id="recent"></div>
+          </section>
         </div>
-      </div>
-    </section>
-  </article>
+      </article>
 
-  <article id="log" hidden><section><h3><i data-icon="log"></i><span data-i18n="logTitle">Nhật ký hoạt động</span><button id="clear" data-i18n="clear">Xóa</button></h3>
-    <input type="search" id="filter" data-i18n-ph="filterPh" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
+      <article id="studio" hidden>
+        <section class="hero command-strip studio-hero">
+          <div class="cmd-main">
+            <div class="studio-title-wrap">
+              <h2 data-i18n="studioTitle">PDF Studio</h2>
+              <span id="studioStatus" class="pill">Sẵn sàng</span>
+              <span class="studio-count"><b id="pageCount" class="mono">0</b> <span data-i18n="pagesWord">trang</span> · <span id="pageSummary">0 trang PDF · 0 ảnh</span></span>
+            </div>
+            <div class="actions">
+              <button id="pickPages" class="primary" data-i18n="addFiles">＋ Thêm PDF / Ảnh</button>
+              <button id="makePdf" data-i18n="exportPdf">Xuất PDF</button>
+              <button id="makeImages" data-i18n="exportImages">Xuất thành Ảnh</button>
+              <button id="clearPages" data-i18n="clearAll">Xóa tất cả</button>
+            </div>
+          </div>
+          <div id="studioMessage" hidden>
+            <span></span>
+            <button id="openResult" data-i18n="openPdf">Mở PDF</button>
+            <button id="openParent" data-i18n="openFolder">Mở thư mục</button>
+          </div>
+          <div class="track"><div id="studioProgress"></div></div>
+        </section>
 
-  <article id="help" hidden>
-    <section><h3 data-i18n="shortcutsTitle">Phím tắt</h3>
-      <p data-i18n="scTabs">Ctrl+1 / Ctrl+2 / Ctrl+3　 Auto Chat / Auto Click / Tải Drive</p>
-      <p data-i18n="scStudio">Ctrl+4　 PDF Studio</p>
-      <p data-i18n="scEnter">Ctrl+Enter　 Bắt đầu / Dừng</p>
-      <p data-i18n="scLog">Ctrl+L　 Nhật ký</p>
-      <p data-i18n="scQuit">Ctrl+Q　 Thoát hẳn</p>
-    </section>
-    <section><h3>~/.config/niri/config.kdl<button data-copy="kdl" data-i18n="copy">Sao chép</button></h3>
+        <div class="head sheetTitle">
+          <h3 data-i18n="docPagesHeading">Trang tài liệu</h3>
+          <span id="selection"></span>
+          <button id="selectAll">Chọn tất cả</button>
+        </div>
+
+        <button id="dropPages">
+          <svg width="40" height="40" viewBox="0 0 48 48" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round">
+            <path d="M11 5h17l9 9v29H11zM28 5v10h9M24 34V21m-6 6 6-6 6 6"/>
+          </svg>
+          <strong data-i18n="dropTitle">Kéo thả PDF hoặc ảnh vào đây</strong>
+          <span data-i18n="dropSub">Hoặc bấm để chọn tệp · PDF, PNG, JPG, WebP, BMP</span>
+        </button>
+
+        <div id="pageGrid" class="light-table" role="list" aria-label="Document pages"></div>
+
+        <template id="pageTemplate">
+          <div role="listitem" class="sheet">
+            <div class="paper"><img draggable="false" alt=""><b class="mono"></b><span class="mono"></span>
+              <input type="checkbox" data-i18n-title="selectPageTitle" data-i18n-aria="selectPageTitle" title="Chọn trang để xuất" aria-label="Chọn trang để xuất"></div>
+            <div class="source"></div>
+            <div class="sheetTools">
+              <button data-op="back" data-i18n-title="moveLeftTitle" title="Di chuyển sang trái"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 12H6m5-5-5 5 5 5"/></svg></button>
+              <button data-op="forward" data-i18n-title="moveRightTitle" title="Di chuyển sang phải"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h12m-5-5 5 5-5 5"/></svg></button>
+              <button data-op="left" data-i18n-title="rotateLeftTitle" title="Xoay trái"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5"/></svg></button>
+              <button data-op="right" data-i18n-title="rotateRightTitle" title="Xoay phải"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8m0-5v5h-5"/></svg></button>
+              <button data-op="duplicate" data-i18n-title="duplicateTitle" title="Nhân bản"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+              <button data-op="delete" data-i18n-title="deletePageTitle" title="Xóa trang"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+            </div>
+          </div>
+        </template>
+
+        <section id="exportSettings" class="options">
+          <h3><i data-icon="studio"></i><span data-i18n="exportSettings">Thiết lập xuất</span></h3>
+          <div class="export-grid">
+            <div class="export-col">
+              <label><span data-i18n="pdfFilename">Tên tệp PDF</span><input id="pdfName" value="merged-document.pdf" maxlength="180"></label>
+              <label for="pdfFolder" data-i18n="outputDir">Thư mục lưu</label>
+              <div class="actions"><input id="pdfFolder" placeholder="~/Downloads"><button id="pickFolder" data-i18n="chooseFolder">Chọn thư mục</button></div>
+            </div>
+            <div class="export-col">
+              <fieldset><legend data-i18n="imageSizeLegend">Kích thước trang ảnh</legend>
+                <div class="choices" data-option="fit"><button value="original" data-i18n="fitOriginal">Giữ nguyên tỉ lệ</button><button value="a4" data-i18n="fitA4">Khổ A4</button></div>
+              </fieldset>
+              <fieldset><legend data-i18n="compressLegend">Nén PDF</legend>
+                <div class="choices" data-option="compress"><button value="none" data-i18n="compNone">Không nén</button><button value="printer" data-i18n="compPrinter">Nét cao (Printer)</button><button value="ebook" data-i18n="compEbook">Cân bằng (Ebook)</button><button value="screen" data-i18n="compScreen">Nhẹ nhất (Screen)</button></div>
+              </fieldset>
+              <div class="actions">
+                <fieldset><legend data-i18n="imgFormatLegend">Định dạng ảnh</legend><div class="choices" data-option="format"><button value="png">PNG</button><button value="jpg">JPG</button></div></fieldset>
+                <fieldset><legend data-i18n="dpiLegend">Độ phân giải (DPI)</legend><div class="choices" data-option="dpi"><button>150</button><button>200</button><button>300</button></div></fieldset>
+              </div>
+            </div>
+          </div>
+        </section>
+      </article>
+
+      <article id="log" hidden><section><h3><i data-icon="log"></i><span data-i18n="logTitle">Nhật ký hoạt động</span><button id="clear" data-i18n="clear">Xóa</button></h3>
+        <input type="search" id="filter" data-i18n-ph="filterPh" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
+
+      <article id="help" hidden>
+        <section><h3 data-i18n="shortcutsTitle">Phím tắt</h3>
+          <p data-i18n="scTabs">Ctrl+1 / Ctrl+2 / Ctrl+3　 Auto Chat / Auto Click / Tải Drive</p>
+          <p data-i18n="scStudio">Ctrl+4　 PDF Studio</p>
+          <p data-i18n="scEnter">Ctrl+Enter　 Bắt đầu / Dừng</p>
+          <p data-i18n="scLog">Ctrl+L　 Nhật ký</p>
+          <p data-i18n="scQuit">Ctrl+Q　 Thoát hẳn</p>
+        </section>
+        <section><h3>~/.config/niri/config.kdl<button data-copy="kdl" data-i18n="copy">Sao chép</button></h3>
 <pre id="kdl">binds {
     Mod+Shift+F8 { spawn "niri-auto-tool" "--toggle-chat"; }
     Mod+Shift+F9 { spawn "niri-auto-tool" "--toggle-click"; }
     Mod+Shift+F10 { spawn "niri-auto-tool" "--stop-all"; }
 }</pre></section>
-    <section><h3>Waybar<button data-copy="waybar" data-i18n="copy">Sao chép</button></h3>
+        <section><h3>Waybar<button data-copy="waybar" data-i18n="copy">Sao chép</button></h3>
 <pre id="waybar">{
   "custom/niri-auto": {
     "exec": "niri-auto-tool --status --json",
@@ -230,8 +280,9 @@
     "on-click": "niri-auto-tool --stop-all"
   }
 }</pre></section>
-  </article>
-</main>
+      </article>
+    </main>
+  </div>
 </div>
 
 <dialog><form><h3 id="heading"></h3><input id="name" maxlength="48" data-i18n-ph="presetNamePh" placeholder="Tên hồ sơ" autocomplete="off"><p id="hint"></p>
