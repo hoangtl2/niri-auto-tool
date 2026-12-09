@@ -71,8 +71,45 @@ class NotificationTests(unittest.TestCase):
             worker._run_loop(ClickConfig(max_duration_min=1), "fake")
         event.assert_called_once_with("complete", "duration")
 
+    def test_notify_dbus_payload(self):
+        from ui import notify as notify_mod
+
+        bus = Mock()
+        with patch.object(notify_mod.Gio, "bus_get_sync", return_value=bus):
+            self.assertTrue(notify_mod.send_desktop_notification("Cảnh báo", "Thấy captcha", urgent=True))
+            self.assertTrue(notify_mod.send_desktop_notification("Xong", "Đã hoàn tất", urgent=False))
+
+        first = bus.call_sync.call_args_list[0].args
+        self.assertEqual(first[0], "org.freedesktop.Notifications")
+        self.assertEqual(first[3], "Notify")
+        app_name, rep_id, icon, summary, body, actions, hints, expire = first[4].unpack()
+        self.assertEqual((app_name, rep_id, summary, body, actions, expire),
+                         ("Niri Auto Tool", 0, "Cảnh báo", "Thấy captcha", [], 0))
+        self.assertTrue(icon)
+        self.assertEqual(hints["urgency"], 2)
+        self.assertEqual(hints["desktop-entry"], "dev.local.NiriAutoTool")
+
+        second = bus.call_sync.call_args_list[1].args
+        _, _, _, _, _, _, hints2, expire2 = second[4].unpack()
+        self.assertEqual(hints2["urgency"], 1)
+        self.assertEqual(expire2, 6000)
+
+    def test_notify_fallback_to_notify_send(self):
+        from ui import notify as notify_mod
+
+        proc = Mock()
+        with (
+            patch.object(notify_mod.Gio, "bus_get_sync", side_effect=RuntimeError("no dbus")),
+            patch.object(notify_mod.shutil, "which", return_value="/usr/bin/notify-send"),
+            patch.object(notify_mod.subprocess, "Popen", return_value=proc) as popen,
+        ):
+            self.assertTrue(notify_mod.send_desktop_notification("Alert", "Stopped", urgent=True))
+        cmd = popen.call_args.args[0]
+        self.assertEqual(cmd[:2], ["notify-send", "-a"])
+        self.assertIn("critical", cmd)
+        self.assertEqual(cmd[-2:], ["Alert", "Stopped"])
+
     def test_chat_guard_stop_urgent_notification(self):
-        from gi.repository import Gio
         from ui import window as win_mod
         from ui.window import MainWindow
 
@@ -85,13 +122,24 @@ class NotificationTests(unittest.TestCase):
         win.publish = Mock()
         app = Mock()
         win.get_application = Mock(return_value=app)
-        fake_note = Mock()
-        with patch.object(win_mod.Gio.Notification, "new", return_value=fake_note):
+
+        with patch.object(win_mod, "send_desktop_notification") as notify:
             win.event("chat", "guard_stop", {"keyword": "captcha", "snippet": "verify now", "channel": "#bot"})
 
-        self.assertEqual(win.runs["chat"]["guard_stop"]["keyword"], "captcha")
-        self.assertFalse(win.runs["chat"]["error"])
-        fake_note.set_priority.assert_called_once_with(Gio.NotificationPriority.URGENT)
-        app.send_notification.assert_called_once_with("chat", fake_note)
-        win.emit.assert_any_call("unread", True)
-        win.emit.assert_any_call("notice", 'Đã tự dừng Auto Chat vì phát hiện "captcha".')
+            self.assertEqual(win.runs["chat"]["guard_stop"]["keyword"], "captcha")
+            self.assertFalse(win.runs["chat"]["error"])
+            win.emit.assert_any_call("unread", True)
+            win.emit.assert_any_call("notice", 'Đã tự dừng Auto Chat vì phát hiện "captcha".')
+            title, body = notify.call_args.args
+            self.assertIn("tự dừng", title)
+            self.assertIn("captcha", body)
+            self.assertIn("#bot", body)
+            self.assertIn("verify now", body)
+            self.assertTrue(notify.call_args.kwargs["urgent"])
+            self.assertEqual(notify.call_args.kwargs["notification_id"], "chat")
+
+            notify.reset_mock()
+            win.handle('{"action": "test_notify"}')
+            notify.assert_called_once()
+            self.assertTrue(notify.call_args.kwargs["urgent"])
+            win.emit.assert_any_call("notice", "Đã gửi thông báo thử")
