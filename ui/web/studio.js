@@ -18,6 +18,7 @@ function createStudio(send, navigate) {
 
   function summary() {
     const selected = pages.filter(p => p.selected).length;
+    grid.classList.toggle("selecting", selected > 0);
     const pdf = pages.filter(p => p.kind === "pdf").length;
     byId("pageCount").textContent = pages.length;
     byId("pageSummary").textContent = pdf + " trang PDF · " + (pages.length - pdf) + " ảnh";
