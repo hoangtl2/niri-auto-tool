@@ -15,8 +15,10 @@ LIMITS = {
 
 
 def form_state(cfg: AppConfig) -> dict:
+    chat = asdict(cfg.chat)
+    chat.update(chat["rules"][0])  # Legacy form fields
     return dict(names=list(cfg.presets), active=cfg.active_preset,
-                chat=asdict(cfg.chat), click=asdict(cfg.click),
+                chat=chat, gdrive=asdict(cfg.gdrive), click=asdict(cfg.click),
                 background=cfg.background, glass=cfg.glass, theme=cfg.theme)
 
 
@@ -24,11 +26,23 @@ def script(event: str, payload) -> str:
     return f"window.receive({json.dumps(event)}, {json.dumps(payload, allow_nan=False)})"
 
 
-def edit(cfg, section, key, value):
-    obj = {"chat": cfg.chat, "click": cfg.click, "app": cfg}[section]
+def edit(cfg, section, key, value, rid=None):
+    obj = {"chat": cfg.chat, "click": cfg.click, "app": cfg, "gdrive": cfg.gdrive}[section]
+    if section == "chat" and key not in ("cdp_port", "max_duration_min"):
+        obj = next((r for r in cfg.chat.rules if r.id == rid), None) if rid else cfg.chat.rules[0]
+        if obj is None:
+            raise ValueError("Không tìm thấy kịch bản")
     if key not in vars(obj) and key not in ("background", "glass", "theme"):
         raise ValueError("Trường không hợp lệ")
-    if section == "app" and key in ("background", "glass"):
+    if section == "gdrive" and key == "output_dir":
+        value = str(value)
+    elif section == "gdrive" and key == "scale_factor" and value in (1, 2):
+        value = int(value)
+    elif section == "chat" and key == "name":
+        value = str(value)[:80]
+    elif section == "chat" and key == "enabled":
+        value = bool(value)
+    elif section == "app" and key in ("background", "glass"):
         value = bool(value)
     elif section == "app" and key == "theme" and value in range(5):
         value = int(value)

@@ -9,6 +9,9 @@ description = "GTK desktop controls for Vesktop chat and focused clicks on Niri"
 requires-python = ">=3.14"
 dependencies = ["PyGObject", "websockets"]
 
+[project.optional-dependencies]
+drive = ["playwright", "Pillow"]
+
 [project.scripts]
 niri-auto-tool = "niri_auto_tool.cli:main"
 

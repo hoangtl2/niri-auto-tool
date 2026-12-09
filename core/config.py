@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from uuid import uuid4
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -12,15 +13,70 @@ CONFIG_FILE = CONFIG_DIR / "config.json"
 
 
 @dataclass
-class ChatConfig:
-    cdp_host: str = "127.0.0.1"
-    cdp_port: int = 9222
+class ChatRule:
+    id: str = field(default_factory=lambda: uuid4().hex)
+    name: str = "Tin nhắn 1"
+    enabled: bool = True
     messages: list[str] = field(default_factory=lambda: ["Xin chào mọi người!"])
     interval_sec: float = 15.0
     jitter_sec: float = 2.0
     random_order: bool = False
-    max_count: int = 0  # 0 = unlimited
-    max_duration_min: int = 0
+    max_count: int = 0
+
+    def __post_init__(self):
+        self.name = str(self.name).strip() or "Tin nhắn 1"
+        self.interval_sec = min(3600., max(1., float(self.interval_sec)))
+        self.jitter_sec = min(120., max(0., float(self.jitter_sec)))
+        self.max_count = max(0, int(self.max_count))
+        if not isinstance(self.messages, list):
+            raise ValueError("Danh sách tin nhắn không hợp lệ")
+        self.messages = [str(m) for m in self.messages]
+
+    def lines(self):
+        return [m.strip() for m in self.messages if m.strip()]
+
+
+@dataclass(init=False)
+class ChatConfig:
+    cdp_host: str
+    cdp_port: int
+    max_duration_min: int
+    rules: list[ChatRule]
+
+    def __init__(self, cdp_host="127.0.0.1", cdp_port=9222, messages=None,
+                 interval_sec=15., jitter_sec=2., random_order=False, max_count=0,
+                 max_duration_min=0, *, rules=None):
+        self.cdp_host = cdp_host
+        self.cdp_port = cdp_port
+        self.max_duration_min = max(0, int(max_duration_min))
+        self.rules = rules or [ChatRule(
+            id="rule-1", messages=["Xin chào mọi người!"] if messages is None else messages,
+            interval_sec=interval_sec, jitter_sec=jitter_sec,
+            random_order=random_order, max_count=max_count,
+        )]
+        seen = set()
+        for rule in self.rules:
+            if not isinstance(rule.id, str) or not rule.id.strip() or rule.id in seen:
+                rule.id = uuid4().hex
+            seen.add(rule.id)
+
+    # Legacy callers address the first schedule through the original fields.
+    def _first(key):
+        return property(lambda self: getattr(self.rules[0], key),
+                        lambda self, value: setattr(self.rules[0], key, value))
+
+    messages = _first("messages")
+    interval_sec = _first("interval_sec")
+    jitter_sec = _first("jitter_sec")
+    random_order = _first("random_order")
+    max_count = _first("max_count")
+
+
+@dataclass
+class GDriveConfig:
+    output_dir: str = field(default_factory=lambda: str(Path.home() / "Downloads"))
+    scale_factor: int = 2
+    recent_downloads: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -46,8 +102,10 @@ class AppConfig:
     background: bool = False
     glass: bool = True
     theme: int = 0
+    gdrive: GDriveConfig = field(default_factory=GDriveConfig)
 
-    def __init__(self, chat=None, click=None, *, presets=None, active_preset="Default"):
+    def __init__(self, chat=None, click=None, *, presets=None, active_preset="Default", gdrive=None):
+        self.gdrive = gdrive or GDriveConfig()
         self.presets = presets or {"Default": Preset(chat or ChatConfig(), click or ClickConfig())}
         self.active_preset = active_preset if active_preset in self.presets else next(iter(self.presets))
 
@@ -86,7 +144,15 @@ class AppConfig:
 def _parse_preset(raw: dict) -> Preset:
     chat_data = raw.get("chat", {})
     click_data = raw.get("click", {})
+    rules = []
+    for item in chat_data.get("rules") or []:
+        if isinstance(item, dict):
+            try:
+                rules.append(ChatRule(**{k: v for k, v in item.items() if k in ChatRule.__annotations__}))
+            except (TypeError, ValueError, OverflowError):
+                continue
     chat = ChatConfig(
+        rules=rules,
         cdp_host=str(chat_data.get("cdp_host", "127.0.0.1")),
         cdp_port=int(chat_data.get("cdp_port", 9222)),
         messages=[str(m) for m in chat_data.get("messages", ["Xin chào mọi người!"])],
@@ -121,6 +187,14 @@ def load_config(path: Path = CONFIG_FILE) -> AppConfig:
         cfg.glass = raw.get("glass") is not False
         theme = raw.get("theme")
         cfg.theme = theme if type(theme) is int and 0 <= theme < 5 else 0
+        drive = raw.get("gdrive", {})
+        if isinstance(drive, dict):
+            cfg.gdrive.output_dir = str(drive.get("output_dir") or cfg.gdrive.output_dir)
+            cfg.gdrive.scale_factor = 1 if drive.get("scale_factor") == 1 else 2
+            recent = drive.get("recent_downloads")
+            if isinstance(recent, list):
+                cfg.gdrive.recent_downloads = [r for r in recent if isinstance(r, dict)
+                                               and isinstance(r.get("path"), str)][:10]
         return cfg
     except (OSError, ValueError, TypeError, AttributeError, OverflowError):
         return AppConfig()

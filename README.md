@@ -95,3 +95,25 @@ bash scripts/setup-autoclick.sh
 ```
 
 Sau đó bấm **Kiểm tra lại** trong tab **Auto Click (Focus)** của app.
+
+## Kịch bản Auto Chat
+
+Mỗi hồ sơ có thể chứa nhiều kịch bản. Cấu hình cũ tự chuyển thành kịch bản đầu tiên.
+Chọn **Thêm kịch bản** hoặc **Nhân bản**, nhập tin nhắn rồi đặt chu kỳ, độ lệch,
+thứ tự và giới hạn riêng. **Gửi thử** chỉ gửi dòng đầu tiên có nội dung của kịch bản đó.
+Khi chạy, ứng dụng bỏ qua kịch bản tắt hoặc trống. Mỗi kịch bản đếm từ 1.
+Các lượt đầu cách nhau khoảng 0,5 giây, các lần gửi nối tiếp cách nhau ít nhất
+0,35 giây. Hẹn giờ tự dừng áp dụng cho toàn bộ Auto Chat. Giá trị 0 là không giới hạn.
+
+## Tải Drive (Ctrl+3)
+
+Tính năng này dùng Playwright, Chromium của Playwright và Pillow. Nếu đã có các
+thư viện nhưng thiếu trình duyệt, chạy `python3 -m playwright install chromium`.
+Các tab khác vẫn hoạt động khi thiếu những thành phần này.
+
+Dán liên kết hoặc ID của tài liệu bạn được phép tải, chọn thư mục và chất lượng
+rồi bấm **Tải PDF** hoặc **Ctrl+Enter**. Ứng dụng dùng phiên trình duyệt mới,
+không đăng nhập Google. PDF được ghép từ ảnh xem trước nên không giữ lớp văn bản
+hay liên kết của bản gốc. Tài liệu dài ở chế độ 2x có thể dùng nhiều bộ nhớ.
+Tệp trùng tên được thêm số thứ tự. Danh sách gần đây lưu tối đa 10 mục trên máy.
+**Hủy** chỉ dừng tải. `--stop-all` dừng cả Auto Chat, Auto Click và tải Drive.
