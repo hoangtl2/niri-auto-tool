@@ -74,7 +74,7 @@ function highlights() {
   for (const b of all("[data-scale]")) b.classList.toggle("active",Number(b.dataset.scale) === model.gdrive.scale_factor);
   document.body.dataset.theme = model.theme;
   document.body.classList.toggle("solid", !model.glass);
-  $("#glass").textContent = model.glass ? "Glass" : "Solid";
+  $("#glass").textContent = model.glass ? "Glass" : "Matte";
   for (const b of all("[data-mouse]")) b.classList.toggle("active",model.click.button === b.dataset.mouse);
   for (const b of all("[data-speed]")) {
     const k = b.dataset.speed;

@@ -11,35 +11,69 @@
 </head>
 <body>
 <header>
-  <strong class="brand"><svg viewBox="0 0 32 32" width="31" height="31"><path d="M3 26V6h6l13 14V6h7v20h-6L10 12v14Z" fill="currentColor"/></svg>NIRI AUTO TOOL <small>WAYLAND</small></strong>
-  <span class="pill" id="cdp">Vesktop</span><span class="pill" id="backend">Click</span>
-  <span class="pill ok" id="drivePill" hidden></span>
+  <strong class="brand"><svg viewBox="0 0 32 32" width="22" height="22"><path d="M3 26V6h6l13 14V6h7v20h-6L10 12v14Z" fill="currentColor"/></svg>NIRI AUTO TOOL <small>NIRI</small></strong>
+  <div class="status-pills">
+    <span class="pill" id="cdp">Vesktop</span>
+    <span class="pill" id="backend">Click</span>
+    <span class="pill ok" id="drivePill" hidden></span>
+  </div>
   <div class="tools">
-    <select id="theme" aria-label="Ambient"><option>Obsidian Aurora</option><option>Cyber Indigo</option><option>Crimson Pulse</option><option>Emerald Pulse</option><option>Pure Minimal</option></select>
-    <button id="glass">Glass</button>
+    <select id="theme" aria-label="Bảng màu">
+      <option>Nordic Slate</option>
+      <option>Forest Moss</option>
+      <option>Gruvbox Warm</option>
+      <option>Monochrome Swiss</option>
+      <option>Matcha Cream</option>
+    </select>
+    <button id="glass" title="Chuyển chế độ kính mờ / nền lì">Glass</button>
     <label title="Chạy ngầm khi đóng cửa sổ"><input type="checkbox" id="background">Chạy ngầm</label>
     <button id="quit" title="Thoát hẳn (Ctrl+Q)" aria-label="Thoát hẳn"><i data-icon="power"></i></button>
     <button id="close" title="Đóng cửa sổ" aria-label="Đóng cửa sổ">×</button>
   </div>
 </header>
+
 <div class="layout">
-<aside>
-  <section class="connection">
-    <h3><i data-icon="link"></i>Vesktop CDP</h3>
-    <b id="channel">Chưa kết nối</b>
-    <label>Cổng CDP<input data-field="chat.cdp_port" type="number" min="1024" max="65535"></label>
-    <button id="restart" title="Khởi động lại & Kết nối Vesktop (CDP)">Khởi động lại &amp; Kết nối CDP</button>
-    <button id="check">Kiểm tra kết nối</button>
-  </section>
-  <nav>
-    <button data-view="chat" class="active"><i data-icon="chat"></i>Auto Chat<kbd>⌃ 1</kbd></button>
-    <button data-view="click"><i data-icon="mouse"></i>Auto Click<kbd>⌃ 2</kbd></button>
-    <button data-view="drive"><i data-icon="drive"></i>Tải Drive<kbd>⌃ 3</kbd></button>
-    <button data-view="studio"><i data-icon="studio"></i>PDF Studio<kbd>⌃ 4</kbd></button>
-    <button data-view="log"><i data-icon="log"></i>Nhật ký<kbd>⌃ L</kbd></button>
+<aside class="sidebar">
+  <nav aria-label="Điều hướng chính">
+    <button data-view="chat" class="active"><i data-icon="chat"></i>Auto Chat<kbd>⌃1</kbd></button>
+    <button data-view="click"><i data-icon="mouse"></i>Auto Click<kbd>⌃2</kbd></button>
+    <button data-view="drive"><i data-icon="drive"></i>Tải Drive<kbd>⌃3</kbd></button>
+    <button data-view="studio"><i data-icon="studio"></i>PDF Studio<kbd>⌃4</kbd></button>
+    <div class="nav-sep" role="separator"></div>
+    <button data-view="log"><i data-icon="log"></i>Nhật ký<kbd>⌃L</kbd></button>
     <button data-view="help"><i data-icon="keys"></i>Phím tắt &amp; Niri</button>
   </nav>
+
+  <div class="side-block connection">
+    <div class="side-head">
+      <h3><i data-icon="link"></i>Vesktop CDP</h3>
+    </div>
+    <b id="channel">Chưa kết nối</b>
+    <label class="port-row">Cổng CDP<input data-field="chat.cdp_port" type="number" min="1024" max="65535"></label>
+    <div class="side-actions">
+      <button id="restart" title="Khởi động lại &amp; Kết nối Vesktop (CDP)">Khởi động lại &amp; Kết nối</button>
+      <button id="check">Kiểm tra kết nối</button>
+    </div>
+  </div>
+
+  <div class="side-block presets">
+    <div class="side-head">
+      <h3><i data-icon="layers"></i>Hồ sơ</h3>
+      <button id="add" title="Nhân bản hồ sơ">＋</button>
+    </div>
+    <div id="profiles"></div>
+    <div class="actions preset-actions">
+      <button id="rename">Đổi tên</button>
+      <button id="delete">Xóa</button>
+    </div>
+  </div>
+
+  <details class="side-block telemetry">
+    <summary><i data-icon="pulse"></i>Thông số nhanh</summary>
+    <dl id="stats"></dl>
+  </details>
 </aside>
+
 <main>
   <article id="chat">
     <section class="hero"></section>
@@ -68,6 +102,7 @@
       </section>
     </template>
   </article>
+
   <article id="drive" hidden>
     <section class="hero">
       <div class="head"><h2>Tải Drive</h2><span class="pill">Sẵn sàng</span></div>
@@ -86,6 +121,7 @@
     </section>
     <section><h3>Tải gần đây</h3><div id="recent"></div></section>
   </article>
+
   <article id="click" hidden>
     <section class="hero"></section>
     <section><h3><i data-icon="mouse"></i>Công cụ Wayland<button id="backendCheck">Kiểm tra lại</button></h3>
@@ -93,6 +129,7 @@
     </section>
     <section id="clickSettings"></section>
   </article>
+
   <article id="studio" hidden>
     <section class="hero">
       <div class="head"><h2>PDF Studio</h2><span id="studioStatus" class="pill">Sẵn sàng</span></div>
@@ -111,7 +148,7 @@
     <div class="head sheetTitle"><h3>Trang tài liệu</h3><span id="selection"></span>
       <button id="selectAll">Chọn tất cả</button></div>
     <button id="dropPages">
-      <svg width="48" height="48" viewBox="0 0 48 48" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round">
+      <svg width="44" height="44" viewBox="0 0 48 48" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round">
         <path d="M11 5h17l9 9v29H11zM28 5v10h9M24 34V21m-6 6 6-6 6 6"/>
       </svg>
       <strong>Kéo thả PDF hoặc ảnh vào đây</strong>
@@ -150,8 +187,10 @@
       </div>
     </section>
   </article>
+
   <article id="log" hidden><section><h3><i data-icon="log"></i>Nhật ký hoạt động<button id="clear">Xóa</button></h3>
     <input type="search" id="filter" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
+
   <article id="help" hidden>
     <section><h3>Phím tắt</h3>
       <p>Ctrl+1 / Ctrl+2 / Ctrl+3　 Auto Chat / Auto Click / Tải Drive</p><p>Ctrl+4　 PDF Studio</p><p>Ctrl+Enter　 Bắt đầu / Dừng</p>
@@ -174,16 +213,8 @@
 }</pre></section>
   </article>
 </main>
-<aside class="rail">
-  <section><h3><i data-icon="layers"></i>Hồ sơ<button id="add" title="Nhân bản hồ sơ">＋</button></h3>
-    <div id="profiles"></div>
-    <div class="actions"><button id="rename">Đổi tên</button><button id="delete">Xóa</button></div>
-  </section>
-  <section><h3><i data-icon="pulse"></i>Thông số nhanh</h3>
-    <dl id="stats"></dl>
-  </section>
-</aside>
 </div>
+
 <dialog><form><h3 id="heading"></h3><input id="name" maxlength="48" placeholder="Tên hồ sơ" autocomplete="off"><p id="hint"></p>
 <div class="actions"><button type="button" id="cancel">Hủy</button><button class="primary" id="confirm">Lưu</button></div></form></dialog>
 <output hidden></output>
