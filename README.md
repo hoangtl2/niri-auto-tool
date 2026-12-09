@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/dev.local.NiriAutoTool.svg" width="88" alt="Niri Auto Tool" />
+  <img src="assets/dev.local.NiriAutoTool.png" width="88" alt="Niri Auto Tool" />
 </p>
 
 <h1 align="center">Niri Auto Tool</h1>

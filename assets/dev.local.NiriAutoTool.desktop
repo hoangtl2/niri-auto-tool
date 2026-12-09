@@ -1,9 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=Niri Auto Tool
-Comment=Control Vesktop chat and focused auto-clicking
+Comment=Control Vesktop chat, auto-click, Drive PDFs, and PDF Studio
 Exec=niri-auto-tool
 Icon=dev.local.NiriAutoTool
 Terminal=false
 Categories=Utility;
-Keywords=Niri;Vesktop;Chat;Click;
+Keywords=Niri;Vesktop;Chat;Click;PDF;
+StartupWMClass=dev.local.NiriAutoTool

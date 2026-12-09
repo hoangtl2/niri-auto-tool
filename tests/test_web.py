@@ -66,6 +66,7 @@ class BridgeTests(unittest.TestCase):
         edit(cfg, "chat", "messages", text)
         edit(cfg, "app", "theme", 3)
         edit(cfg, "app", "glass", False)
+        edit(cfg, "app", "lang", "en")
         edit(cfg, "click", "interval_ms", 250)
         cfg.duplicate_preset("Default", "Phụ")
         with tempfile.TemporaryDirectory() as tmp:
@@ -77,6 +78,7 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(payload["chat"]["messages"], text.splitlines())
         self.assertEqual(payload["click"]["interval_ms"], 250)
         self.assertEqual(payload["theme"], 3)
+        self.assertEqual(payload["lang"], "en")
         self.assertFalse(payload["glass"])
 
     def test_invalid_patch_rejected(self):
@@ -84,4 +86,6 @@ class BridgeTests(unittest.TestCase):
         for key, value in [("cdp_port", 0), ("interval_sec", float("nan")), ("cdp_host", "remote")]:
             with self.assertRaises(ValueError):
                 edit(cfg, "chat", key, value)
+        with self.assertRaises(ValueError):
+            edit(cfg, "app", "lang", "fr")
         self.assertEqual(cfg, AppConfig())

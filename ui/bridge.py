@@ -19,7 +19,7 @@ def form_state(cfg: AppConfig) -> dict:
     chat.update(chat["rules"][0])  # Legacy form fields
     return dict(names=list(cfg.presets), active=cfg.active_preset,
                 chat=chat, gdrive=asdict(cfg.gdrive), click=asdict(cfg.click),
-                background=cfg.background, glass=cfg.glass, theme=cfg.theme)
+                background=cfg.background, glass=cfg.glass, theme=cfg.theme, lang=cfg.lang)
 
 
 def script(event: str, payload) -> str:
@@ -32,7 +32,7 @@ def edit(cfg, section, key, value, rid=None):
         obj = next((r for r in cfg.chat.rules if r.id == rid), None) if rid else cfg.chat.rules[0]
         if obj is None:
             raise ValueError("Không tìm thấy kịch bản")
-    if key not in vars(obj) and key not in ("background", "glass", "theme"):
+    if key not in vars(obj) and key not in ("background", "glass", "theme", "lang"):
         raise ValueError("Trường không hợp lệ")
     if section == "gdrive" and key == "output_dir":
         value = str(value)
@@ -46,6 +46,8 @@ def edit(cfg, section, key, value, rid=None):
         value = bool(value)
     elif section == "app" and key == "theme" and value in range(5):
         value = int(value)
+    elif section == "app" and key == "lang" and value in ("vi", "en"):
+        value = str(value)
     elif section == "chat" and key == "messages":
         value = str(value).split("\n")
     elif section == "chat" and key == "random_order":
