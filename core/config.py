@@ -102,6 +102,7 @@ class AppConfig:
     background: bool = False
     glass: bool = True
     theme: int = 0
+    lang: str = "vi"
     gdrive: GDriveConfig = field(default_factory=GDriveConfig)
 
     def __init__(self, chat=None, click=None, *, presets=None, active_preset="Default", gdrive=None):
@@ -187,6 +188,7 @@ def load_config(path: Path = CONFIG_FILE) -> AppConfig:
         cfg.glass = raw.get("glass") is not False
         theme = raw.get("theme")
         cfg.theme = theme if type(theme) is int and 0 <= theme < 5 else 0
+        cfg.lang = "en" if raw.get("lang") == "en" else "vi"
         drive = raw.get("gdrive", {})
         if isinstance(drive, dict):
             cfg.gdrive.output_dir = str(drive.get("output_dir") or cfg.gdrive.output_dir)

@@ -17,34 +17,40 @@ const icons = {
   eye: "M2 12Q12-4 22 12Q12 28 2 12ZM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
   power: "M12 2v10M6 5a9 9 0 1 0 12 0",
 };
-let current = "chat", previous = "chat", model, operation, toast;
+let current = "chat", previous = "chat", model, operation, toast, lastState = null, fileIdRaw = null;
 let historyItems = [];
 const fields = {
   click: [
-    ["interval_ms","Khoảng cách (ms)",10,60000], ["jitter_ms","Độ lệch ± (ms)",0,5000],
-    ["start_delay_sec","Đếm ngược (giây)",0,30], ["max_clicks","Số click tối đa",0,1000000],
-    ["max_duration_min","Tự dừng (phút)",0,1000000],
+    ["interval_ms", "clickIntervalMs", 10, 60000],
+    ["jitter_ms", "clickJitterMs", 0, 5000],
+    ["start_delay_sec", "clickDelaySec", 0, 30],
+    ["max_clicks", "clickMaxClicks", 0, 1000000],
+    ["max_duration_min", "autoStopMin", 0, 1000000],
   ],
 };
-for (const key of ["chat","click"]) {
+for (const key of ["chat", "click"]) {
   const chat = key === "chat";
   const hero = $("#" + key + " .hero");
   hero.innerHTML = `
-    <div class="head"><h2>Auto ${chat ? "Chat" : "Click"}</h2><span class="pill">Đang nghỉ</span></div>
-    <div class="metrics"><div><b>0</b><span>${chat ? "tin đã gửi" : "lần click"}</span></div>
-    <div><span class="caption">Thời gian</span><b class="timer">00:00</b></div></div>
+    <div class="head"><h2 data-i18n="${chat ? "autoChatTitle" : "autoClickTitle"}"></h2><span class="pill"></span></div>
+    <div class="metrics"><div><b>0</b><span data-i18n="${chat ? "sentUnit" : "clicksUnit"}"></span></div>
+    <div><span class="caption" data-i18n="timeLabel"></span><b class="timer">00:00</b></div></div>
     <div class="track"><div></div></div>
-    <div class="actions"><button class="primary">Bắt đầu</button>
-    ${chat ? '<span id="activeRules"></span><label>Tự dừng (phút)<input data-field="chat.max_duration_min" type="number" min="0" max="1000000"></label>' : ""}</div>`;
+    <div class="actions"><button class="primary"></button>
+    ${chat ? '<span id="activeRules"></span><label><span data-i18n="autoStopMin"></span><input data-field="chat.max_duration_min" type="number" min="0" max="1000000"></label>' : ""}</div>`;
   hero.querySelector("button").onclick = () => send("toggle", {key});
   if (chat) continue;
-  const speeds = [50,100,250,500];
+  const speeds = [50, 100, 250, 500];
   $("#" + key + "Settings").innerHTML = `
-    <h3><i data-icon="pulse"></i>Thiết lập click<small>0 = không giới hạn</small></h3>
-    ${chat ? "" : '<div class="choices"><button data-mouse="left">Trái</button><button data-mouse="right">Phải</button><button data-mouse="middle">Giữa</button></div>'}
+    <h3><i data-icon="pulse"></i><span data-i18n="clickSettings"></span><small data-i18n="unlimitedHint"></small></h3>
+    <div class="choices">
+      <button data-mouse="left" data-i18n="btnLeft"></button>
+      <button data-mouse="right" data-i18n="btnRight"></button>
+      <button data-mouse="middle" data-i18n="btnMiddle"></button>
+    </div>
     <div class="choices">${speeds.map(n => `<button data-speed="${key}" value="${n}">${n}ms</button>`).join("")}</div>
-    <div class="fields">${fields[key].map(([name,label,min,max]) =>
-      `<label>${label}<input type="number" required data-field="${key}.${name}" min="${min}" max="${max}" step="1"></label>`).join("")}</div>
+    <div class="fields">${fields[key].map(([name, i18nKey, min, max]) =>
+      `<label><span data-i18n="${i18nKey}"></span><input type="number" required data-field="${key}.${name}" min="${min}" max="${max}" step="1"></label>`).join("")}</div>
     `;
 }
 for (const icon of all("i")) {
@@ -59,32 +65,46 @@ function navigate(view) {
   if (view === "log") $('[data-view="log"]').classList.remove("unread");
 }
 for (const b of all("[data-view]")) b.onclick = () => navigate(b.dataset.view);
-for (const id of ["restart","check","clear","setup","quit","close"]) {
+for (const id of ["restart", "check", "clear", "setup", "quit", "close"]) {
   $("#" + id).onclick = () => send(id);
 }
 $("#backendCheck").onclick = () => send("backend");
-for (const b of all("[data-copy]")) b.onclick = () => send("copy",{text:$("#"+b.dataset.copy).textContent});
-function edit(section,key,value) {
+for (const b of all("[data-copy]")) b.onclick = () => send("copy", {text: $("#" + b.dataset.copy).textContent});
+function edit(section, key, value) {
   if (section === "app") model[key] = value;
   else model[section][key] = value;
-  send("edit",{section,key,value});
+  send("edit", {section, key, value});
   highlights();
+  if (section === "app" && key === "lang") applyLanguage();
 }
 function highlights() {
-  for (const b of all("[data-scale]")) b.classList.toggle("active",Number(b.dataset.scale) === model.gdrive.scale_factor);
+  for (const b of all("[data-scale]")) b.classList.toggle("active", Number(b.dataset.scale) === model.gdrive.scale_factor);
   document.body.dataset.theme = model.theme;
   document.body.classList.toggle("solid", !model.glass);
   $("#glass").textContent = model.glass ? "Glass" : "Matte";
-  for (const b of all("[data-mouse]")) b.classList.toggle("active",model.click.button === b.dataset.mouse);
+  $("#lang").textContent = (model.lang || "vi").toUpperCase();
+  for (const b of all("[data-mouse]")) b.classList.toggle("active", model.click.button === b.dataset.mouse);
   for (const b of all("[data-speed]")) {
     const k = b.dataset.speed;
-    b.classList.toggle("active",model[k][fields[k][0][0]] === Number(b.value));
+    b.classList.toggle("active", model[k][fields[k][0][0]] === Number(b.value));
   }
 }
-$("#theme").onchange = e => edit("app","theme",e.target.selectedIndex);
-$("#glass").onclick = () => edit("app","glass",!model.glass);
-$("#background").onchange = e => edit("app","background",e.target.checked);
-for (const b of all("[data-mouse]")) b.onclick = () => edit("click","button",b.dataset.mouse);
+function applyLanguage() {
+  if (!model) return;
+  I18N.setLang(model.lang || "vi");
+  I18N.apply(document);
+  highlights();
+  recent(model.gdrive.recent_downloads);
+  logs();
+  if (fileIdRaw !== null) renderFileId();
+  pdfStudio.refreshI18n();
+  if (lastState) render(lastState);
+}
+$("#theme").onchange = e => edit("app", "theme", e.target.selectedIndex);
+$("#glass").onclick = () => edit("app", "glass", !model.glass);
+$("#lang").onclick = () => edit("app", "lang", model.lang === "en" ? "vi" : "en");
+$("#background").onchange = e => edit("app", "background", e.target.checked);
+for (const b of all("[data-mouse]")) b.onclick = () => edit("click", "button", b.dataset.mouse);
 for (const b of all("[data-speed]")) b.onclick = () => {
   const k = b.dataset.speed;
   const input = $(`[data-field="${k}.${fields[k][0][0]}"]`);
@@ -92,16 +112,16 @@ for (const b of all("[data-speed]")) b.onclick = () => {
   input.oninput();
 };
 for (const input of all("[data-field]")) {
-  const [section,key] = input.dataset.field.split(".");
+  const [section, key] = input.dataset.field.split(".");
   input.oninput = () => {
     if (input.type === "number" && (!input.value || !input.validity.valid)) return;
-    edit(section,key,input.type === "checkbox" ? input.checked :
+    edit(section, key, input.type === "checkbox" ? input.checked :
       input.type === "number" ? input.valueAsNumber : input.value);
   };
   if (input.type === "number") input.onblur = () => input.value = model[section][key];
 }
 const cards = new Map();
-$("#addRule").onclick = () => send("rule",{op:"add"});
+$("#addRule").onclick = () => send("rule", {op: "add"});
 function buildRules(rules) {
   cards.clear();
   $("#rules").replaceChildren();
@@ -109,11 +129,11 @@ function buildRules(rules) {
     const id = rule.id;
     const card = $("#ruleTemplate").content.firstElementChild.cloneNode(true);
     const find = q => card.querySelector(q);
-    cards.set(id,card);
+    cards.set(id, card);
     $("#rules").append(card);
     const speeds = [...card.querySelectorAll(".speeds button")];
     const highlight = () => {
-      for (const b of speeds) b.classList.toggle("active",parseInt(b.textContent) === rule.interval_sec);
+      for (const b of speeds) b.classList.toggle("active", parseInt(b.textContent) === rule.interval_sec);
     };
     for (const input of card.querySelectorAll("[data-key]")) {
       const key = input.dataset.key;
@@ -124,7 +144,7 @@ function buildRules(rules) {
         const value = input.type === "checkbox" ? input.checked :
           input.type === "number" ? input.valueAsNumber : input.value;
         rule[key] = key === "messages" ? value.split("\n") : value;
-        send("edit",{section:"chat",id,key,value});
+        send("edit", {section: "chat", id, key, value});
         highlight();
       };
       if (input.type === "number") input.onblur = () => input.value = rule[key];
@@ -136,81 +156,89 @@ function buildRules(rules) {
     };
     for (const b of card.querySelectorAll(".tokens button")) b.onclick = () => {
       const text = find("textarea");
-      text.setRangeText(b.textContent,text.selectionStart,text.selectionEnd,"end");
+      text.setRangeText(b.textContent, text.selectionStart, text.selectionEnd, "end");
       text.focus();
       text.oninput();
     };
-    find(".test").onclick = () => send("test",{id});
-    find(".duplicate").onclick = () => send("rule",{op:"duplicate",id});
-    find(".remove").onclick = () => send("rule",{op:"delete",id});
+    find(".test").onclick = () => send("test", {id});
+    find(".duplicate").onclick = () => send("rule", {op: "duplicate", id});
+    find(".remove").onclick = () => send("rule", {op: "delete", id});
     highlight();
   }
+  I18N.apply($("#rules"));
 }
 function renderRules(s) {
   const chat = s.chat;
   $("#chat .primary").disabled = s.testing || s.connecting === "restart";
-  const live = new Map((chat.rules || []).map(r => [r.id,r]));
+  const live = new Map((chat.rules || []).map(r => [r.id, r]));
   let active = 0;
   for (const rule of model.chat.rules) {
     const card = cards.get(rule.id), item = live.get(rule.id);
     const ready = rule.enabled && rule.messages.some(m => m.trim());
     if (chat.running ? item && !item.done : ready) active++;
     const badge = card.querySelector(".pill");
-    badge.textContent = !rule.enabled ? "Đã tắt" : !ready ? "Trống" :
-      item ? item.sent_count+" tin · "+(item.done ? "Hoàn tất" :
-        chat.running ? item.next_in_sec.toFixed(1)+" s" : "Đã dừng") : "Sẵn sàng";
-    badge.classList.toggle("ok",!!(chat.running && item && !item.done));
+    badge.textContent = !rule.enabled ? I18N.t("ruleDisabled") : !ready ? I18N.t("ruleEmpty") :
+      item ? I18N.t("ruleCounter", {
+        n: item.sent_count,
+        state: item.done ? I18N.t("stateComplete") :
+          chat.running ? item.next_in_sec.toFixed(1) + " s" : I18N.t("ruleStopped"),
+      }) : I18N.t("stateReady");
+    badge.classList.toggle("ok", !!(chat.running && item && !item.done));
     for (const input of card.querySelectorAll("button,input,textarea")) input.disabled = chat.running;
     card.querySelector(".test").disabled = s.testing || !!s.connecting || chat.running || !ready;
     card.querySelector(".remove").disabled = chat.running || cards.size === 1;
   }
   $("#addRule").disabled = chat.running;
   $("#chat .hero input").disabled = chat.running;
-  $("#activeRules").textContent = active+" kịch bản";
+  $("#activeRules").textContent = I18N.t("activeRulesCount", {n: active});
   $("#chat .caption").title = chat.upcoming || "";
 }
 let downloading = false;
-$("#url").oninput = () => send("identify",{raw:$("#url").value});
+$("#url").oninput = () => send("identify", {raw: $("#url").value});
 $("#paste").onclick = () => send("paste");
 $("#download").onclick = () => send(downloading ? "cancel" : "drive",
-  {raw:$("#url").value, filename:$("#filename").value});
-for (const b of all("[data-scale]")) b.onclick = () => edit("gdrive","scale_factor",Number(b.dataset.scale));
+  {raw: $("#url").value, filename: $("#filename").value});
+for (const b of all("[data-scale]")) b.onclick = () => edit("gdrive", "scale_factor", Number(b.dataset.scale));
+function renderFileId() {
+  $("#fileId").hidden = !$("#url").value;
+  $("#fileId").textContent = fileIdRaw ? "ID · " + fileIdRaw : I18N.t("invalidLink");
+}
 function renderDrive(d) {
   downloading = d.running;
   $("#drivePill").hidden = !d.running;
-  $("#drivePill").textContent = "Drive · "+(d.current_page || 0)+"/"+(d.total_pages || 0);
-  $("#drive .hero .pill").textContent = d.running ? "Đang tải" :
-    ({complete:"Hoàn tất",error:"Lỗi",cancelled:"Đã hủy"})[d.result] || "Sẵn sàng";
-  $("#drive .hero .pill").className = "pill "+(d.running || d.result === "complete" ? "ok" : d.result === "error" ? "error" : "");
-  $("#drive .metrics b").textContent = (d.current_page || 0)+" / "+(d.total_pages || 0);
-  $("#stage").textContent = d.stage || "Dán liên kết tài liệu Google Drive để bắt đầu.";
+  $("#drivePill").textContent = "Drive · " + (d.current_page || 0) + "/" + (d.total_pages || 0);
+  $("#drive .hero .pill").textContent = d.running ? I18N.t("stateDownloading") :
+    ({complete: I18N.t("stateComplete"), error: I18N.t("stateError"), cancelled: I18N.t("stateCancelled")})[d.result] || I18N.t("stateReady");
+  $("#drive .hero .pill").className = "pill " + (d.running || d.result === "complete" ? "ok" : d.result === "error" ? "error" : "");
+  $("#drive .metrics b").textContent = (d.current_page || 0) + " / " + (d.total_pages || 0);
+  $("#stage").textContent = d.stage || I18N.t("driveIdleStage");
   $("#doc").textContent = d.doc_name || "";
-  $("#drive .track div").style.width = (d.total_pages ? 100*d.current_page/d.total_pages : 0)+"%";
-  $("#download").textContent = downloading ? "Hủy" : "Tải PDF";
-  $("#download").classList.toggle("stop",downloading);
+  $("#drive .track div").style.width = (d.total_pages ? 100 * d.current_page / d.total_pages : 0) + "%";
+  $("#download").textContent = I18N.t(downloading ? "cancel" : "downloadPdf");
+  $("#download").classList.toggle("stop", downloading);
   for (const el of all(".options input,.options button")) el.disabled = downloading;
 }
 function recent(items) {
   $("#recent").replaceChildren();
-  if (!items.length) $("#recent").textContent = "Chưa có tài liệu nào.";
-  items.forEach((item,index) => {
+  if (!items.length) $("#recent").textContent = I18N.t("noRecent");
+  items.forEach((item, index) => {
     const row = document.createElement("div");
     row.className = "actions recent";
     const title = document.createElement("span");
-    title.textContent = item.name+" · "+item.pages+" trang · "+item.size_mb+" MB";
+    title.textContent = I18N.t("recentRow", {name: item.name, pages: item.pages, size: item.size_mb});
     title.title = item.path;
     row.append(title);
-    for (const folder of [false,true]) {
+    for (const folder of [false, true]) {
       const b = document.createElement("button");
-      b.textContent = folder ? "Mở thư mục" : "Mở PDF";
-      b.onclick = () => send("open",{index,folder});
+      b.textContent = I18N.t(folder ? "openFolder" : "openPdf");
+      b.onclick = () => send("open", {index, folder});
       row.append(b);
     }
     const studio = document.createElement("button");
-    studio.textContent = "Sửa / Nén PDF";
+    studio.textContent = I18N.t("editInStudio");
     studio.onclick = () => {
       navigate("studio");
-      send("pdf_add_paths", {paths:[item.path]});
+      send("pdf_add_paths", {paths: [item.path]});
     };
     row.append(studio);
     $("#recent").append(row);
@@ -218,12 +246,12 @@ function recent(items) {
 }
 function form(data) {
   model = data;
+  I18N.setLang(data.lang || "vi");
   buildRules(data.chat.rules);
-  recent(data.gdrive.recent_downloads);
   $("#theme").selectedIndex = data.theme;
   $("#background").checked = data.background;
   for (const input of all("[data-field]")) {
-    const [section,key] = input.dataset.field.split(".");
+    const [section, key] = input.dataset.field.split(".");
     const value = data[section][key];
     if (input.type === "checkbox") input.checked = value;
     else input.value = Array.isArray(value) ? value.join("\n") : value;
@@ -231,21 +259,21 @@ function form(data) {
   $("#profiles").replaceChildren(...data.names.map(name => {
     const b = document.createElement("button");
     b.textContent = b.title = name;
-    b.classList.toggle("active",name === data.active);
-    b.onclick = () => send("preset",{op:"switch",name});
+    b.classList.toggle("active", name === data.active);
+    b.onclick = () => send("preset", {op: "switch", name});
     return b;
   }));
-  highlights();
+  applyLanguage();
 }
 const dialog = $("dialog");
-for (const [id,op,title] of [["add","duplicate","Nhân bản hồ sơ"],["rename","rename","Đổi tên hồ sơ"],["delete","delete","Xóa hồ sơ?"]]) {
+for (const [id, op, key] of [["add", "duplicate", "dlgDup"], ["rename", "rename", "dlgRen"], ["delete", "delete", "dlgDel"]]) {
   $("#" + id).onclick = () => {
     operation = op;
-    $("#heading").textContent = title;
+    $("#heading").textContent = I18N.t(key);
     $("#hint").textContent = model.active;
     $("#name").hidden = op === "delete";
     $("#name").value = op === "rename" ? model.active : "";
-    $("#confirm").textContent = op === "delete" ? "Xóa" : "Lưu";
+    $("#confirm").textContent = I18N.t(op === "delete" ? "delete" : "save");
     dialog.showModal();
     if (op !== "delete") $("#name").select();
   };
@@ -255,75 +283,74 @@ $("form").onsubmit = e => {
   e.preventDefault();
   const name = $("#name").value.trim();
   if (operation !== "delete" && (!name || model.names.includes(name))) {
-    $("#hint").textContent = "Nhập tên mới chưa được sử dụng.";
+    $("#hint").textContent = I18N.t("dlgErr");
     return;
   }
-  send("preset",{op:operation,name});
+  send("preset", {op: operation, name});
   dialog.close();
 };
 function render(s) {
+  lastState = s;
   const backend = s.backend;
-  $("#cdp").textContent = s.channel ? "CDP online" : "CDP offline";
-  $("#backend").textContent = backend.available ? backend.backend : "Click offline";
-  $("#channel").textContent = $("#channel").title = s.channel || "Chưa kết nối";
-  $("#channel").classList.toggle("ok",!!s.channel);
-  $("#cdp").classList.toggle("ok",!!s.channel);
-  $("#backend").classList.toggle("ok",backend.available);
+  $("#cdp").textContent = I18N.t(s.channel ? "cdpOnline" : "cdpOffline");
+  $("#backend").textContent = backend.available ? backend.backend : I18N.t("clickOffline");
+  $("#channel").textContent = $("#channel").title = s.channel || I18N.t("notConnected");
+  $("#channel").classList.toggle("ok", !!s.channel);
+  $("#cdp").classList.toggle("ok", !!s.channel);
+  $("#backend").classList.toggle("ok", backend.available);
   $("#detail").textContent = backend.detail;
   $("#setup").hidden = backend.available;
   const locked = s.busy || !!s.connecting;
   for (const b of all("#profiles button,#add,#rename,#delete")) b.disabled = locked;
   $("#delete").disabled = locked || model.names.length === 1;
   $("#restart").disabled = s.chat.running || !!s.connecting || s.testing;
-  $("#restart").textContent = s.connecting === "restart" ? "Đang khởi động lại…" : "Khởi động lại & Kết nối CDP";
+  $("#restart").textContent = I18N.t(s.connecting === "restart" ? "restartingCdp" : "restartCdp");
   $("#check").disabled = !!s.connecting || s.testing;
-  $("#check").textContent = s.connecting === "check" ? "Đang kiểm tra…" : "Kiểm tra kết nối";
-  for (const k of ["chat","click"]) {
+  $("#check").textContent = I18N.t(s.connecting === "check" ? "checkingCdp" : "checkCdp");
+  for (const k of ["chat", "click"]) {
     const v = s[k], hero = $("#" + k + " .hero");
     const find = q => hero.querySelector(q);
     const waiting = v.running && v.remaining > 0;
     find(".metrics b").textContent = v.count;
-    find(".timer").textContent = !v.running ? "00:00" : waiting ? v.remaining.toFixed(1)+" s" : v.timer;
-    find(".caption").textContent = waiting ? (k === "chat" ? v.upcoming || "Tin tiếp theo" : "Bắt đầu sau") : "Thời gian";
-    find(".pill").textContent = v.error ? "Lỗi" : !v.running ? "Đang nghỉ" : waiting ? "Đếm ngược" : "Đang chạy";
+    find(".timer").textContent = !v.running ? "00:00" : waiting ? v.remaining.toFixed(1) + " s" : v.timer;
+    find(".caption").textContent = waiting ? (k === "chat" ? v.upcoming || I18N.t("nextMsgLabel") : I18N.t("startInLabel")) : I18N.t("timeLabel");
+    find(".pill").textContent = v.error ? I18N.t("stateError") : !v.running ? I18N.t("stateIdle") : waiting ? I18N.t("stateCountdown") : I18N.t("stateRunning");
     find(".pill").className = "pill " + (v.error ? "error" : v.running ? "ok" : "");
-    find(".track div").style.width = (v.running ? v.progress*100 : 0)+"%";
-    find("button").textContent = v.running ? "Dừng" : "Bắt đầu";
-    find("button").classList.toggle("stop",v.running);
+    find(".track div").style.width = (v.running ? v.progress * 100 : 0) + "%";
+    find("button").textContent = I18N.t(v.running ? "stop" : "start");
+    find("button").classList.toggle("stop", v.running);
   }
   renderRules(s);
   renderDrive(s.gdrive);
   const stats = [
-    ["Hồ sơ",model.active],["Vesktop",s.channel || "Chưa kết nối"],
-    ["Auto Chat",$("#activeRules").textContent+" · "+s.chat.count+" tin"],
-    ["Auto Click",model.click.interval_ms+" ms · "+s.click.count+" click"],
-    ["Tải Drive",$("#drive .hero .pill").textContent],
-    ["IPC socket",s.ipc ? "Đang hoạt động" : "Ngoại tuyến"],
+    [I18N.t("statProfile"), model.active],
+    [I18N.t("statVesktop"), s.channel || I18N.t("notConnected")],
+    [I18N.t("statAutoChat"), I18N.t("statChatVal", {rules: $("#activeRules").textContent, n: s.chat.count})],
+    [I18N.t("statAutoClick"), I18N.t("statClickVal", {ms: model.click.interval_ms, n: s.click.count})],
+    [I18N.t("statDrive"), $("#drive .hero .pill").textContent],
+    [I18N.t("statIpc"), I18N.t(s.ipc ? "ipcActive" : "ipcOffline")],
   ];
-  $("#stats").replaceChildren(...stats.flatMap(([label,value]) => {
+  $("#stats").replaceChildren(...stats.flatMap(([label, value]) => {
     const dt = document.createElement("dt"), dd = document.createElement("dd");
     dt.textContent = label;
     dd.textContent = dd.title = value;
-    return [dt,dd];
+    return [dt, dd];
   }));
 }
 function logs() {
   const filter = $("#filter").value.toLowerCase();
-  $("#lines").textContent = historyItems.slice().reverse().map(([time,text]) => time+"  "+text)
-    .filter(line => line.toLowerCase().includes(filter)).join("\n") || "Không có nhật ký";
+  $("#lines").textContent = historyItems.slice().reverse().map(([time, text]) => time + "  " + text)
+    .filter(line => line.toLowerCase().includes(filter)).join("\n") || I18N.t("noLogs");
 }
 $("#filter").oninput = logs;
-window.receive = (event,data) => {
+window.receive = (event, data) => {
   if (event === "studio") pdfStudio.receive(...data);
   if (event === "form") form(data);
   if (event === "state" && model) render(data);
   if (event === "preview" && cards.has(data[0])) cards.get(data[0]).querySelector(".preview span").textContent = data[1];
   if (event === "recent") recent(data);
   if (event === "paste") { $("#url").value = data; $("#url").oninput(); }
-  if (event === "fileId") {
-    $("#fileId").hidden = !$("#url").value;
-    $("#fileId").textContent = data ? "ID · "+data : "Liên kết không hợp lệ";
-  }
+  if (event === "fileId") { fileIdRaw = data; renderFileId(); }
   if (event === "history") { historyItems = data; logs(); }
   if (event === "log") { historyItems.push(data); historyItems = historyItems.slice(-500); logs(); }
   if ((event === "unread" || (event === "log" && data[2])) && current !== "log")
@@ -332,7 +359,7 @@ window.receive = (event,data) => {
     $("output").textContent = data;
     $("output").hidden = false;
     clearTimeout(toast);
-    toast = setTimeout(() => $("output").hidden = true,4000);
+    toast = setTimeout(() => $("output").hidden = true, 4000);
   }
 };
 document.addEventListener("keydown", e => {
@@ -346,9 +373,10 @@ document.addEventListener("keydown", e => {
   else if (key === "enter" && current === "studio") $("#makePdf").click();
   else if (key === "l") navigate(current === "log" ? previous : "log");
   else if (key === "enter" && current === "drive") $("#download").click();
-  else if (key === "enter" && ["chat","click"].includes(current)) send("toggle",{key:current});
+  else if (key === "enter" && ["chat", "click"].includes(current)) send("toggle", {key: current});
   else return;
   e.preventDefault();
 });
 const pdfStudio = createStudio(send, navigate);
+I18N.apply(document);
 send("ready");

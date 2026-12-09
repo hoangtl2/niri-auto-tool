@@ -8,7 +8,16 @@ function createStudio(send, navigate) {
   const options = {fit: "original", compress: "none", format: "png", dpi: 150};
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const EASE = "cubic-bezier(.22,1,.36,1)";
+  const OP_TITLE_KEYS = {
+    back: "moveLeftTitle",
+    forward: "moveRightTitle",
+    left: "rotateLeftTitle",
+    right: "rotateRightTitle",
+    duplicate: "duplicateTitle",
+    delete: "deletePageTitle",
+  };
   let seq = 0, busy = false, drag = null, settling = null;
+  let lastEvent = "idle", lastValue = null;
 
   function scrollContainer() {
     const m = grid.closest("main");
@@ -21,9 +30,9 @@ function createStudio(send, navigate) {
     grid.classList.toggle("selecting", selected > 0);
     const pdf = pages.filter(p => p.kind === "pdf").length;
     byId("pageCount").textContent = pages.length;
-    byId("pageSummary").textContent = pdf + " trang PDF · " + (pages.length - pdf) + " ảnh";
-    byId("selection").textContent = selected ? "Sẽ xuất " + selected + " trang đã chọn" : "Xuất toàn bộ";
-    byId("selectAll").textContent = selected ? "Bỏ chọn" : "Chọn tất cả";
+    byId("pageSummary").textContent = I18N.t("pageSummary", {pdf, img: pages.length - pdf});
+    byId("selection").textContent = selected ? I18N.t("exportSelected", {n: selected}) : I18N.t("exportAll");
+    byId("selectAll").textContent = I18N.t(selected ? "deselectAll" : "selectAll");
     byId("dropPages").hidden = !!pages.length;
     for (const id of ["selectAll", "clearPages", "makePdf", "makeImages"])
       byId(id).disabled = busy || !pages.length;
@@ -65,9 +74,17 @@ function createStudio(send, navigate) {
       card.querySelector("b").textContent = "#" + (index + 1);
       for (const b of card.querySelectorAll("button")) {
         const op = b.dataset.op;
-        b.setAttribute("aria-label", b.title + " · trang " + (index + 1));
+        const label = I18N.t(OP_TITLE_KEYS[op] || "");
+        b.title = label;
+        b.setAttribute("aria-label", I18N.t("pageAria", {action: label, n: index + 1}));
         if (op === "back") b.disabled = index === 0;
         else if (op === "forward") b.disabled = index === last;
+      }
+      const chk = card.querySelector("input");
+      if (chk) {
+        const selLabel = I18N.t("selectPageTitle");
+        chk.title = selLabel;
+        chk.setAttribute("aria-label", selLabel);
       }
     });
   }
@@ -255,7 +272,6 @@ function createStudio(send, navigate) {
     function tick(now) {
       if (drag !== state || !state.active) return;
 
-      // Auto-scroll near top/bottom edge of scroll container
       const scroller = scrollContainer();
       if (scroller) {
         const sr = scroller === document.scrollingElement
@@ -518,9 +534,11 @@ function createStudio(send, navigate) {
     for (const el of cards.values()) el._flip?.cancel();
     cards.clear();
     grid.replaceChildren();
+    lastEvent = "idle";
+    lastValue = null;
     byId("studioMessage").hidden = true;
     byId("studioStatus").className = "pill";
-    byId("studioStatus").textContent = "Sẵn sàng";
+    byId("studioStatus").textContent = I18N.t("stateReady");
     byId("studioProgress").style.width = "0%";
     summary();
   };
@@ -543,15 +561,38 @@ function createStudio(send, navigate) {
   byId("openResult").onclick = () => send("pdf_open_path");
   byId("openParent").onclick = () => send("pdf_open_path", {parent: true});
 
+  function renderStatusAndMessage() {
+    const status = byId("studioStatus");
+    const message = byId("studioMessage");
+    if (lastEvent === "idle") {
+      status.textContent = I18N.t("stateReady");
+      status.className = "pill";
+    } else {
+      status.textContent = busy
+        ? I18N.t("stateProcessing")
+        : lastEvent === "error"
+          ? I18N.t("stateError")
+          : I18N.t("stateComplete");
+      status.className = "pill " + (lastEvent === "error" ? "error" : "ok");
+    }
+    if (lastEvent === "complete" && lastValue) {
+      message.querySelector("span").textContent = lastValue.path
+        ? I18N.t("studioPdfSummary", {name: lastValue.name, pages: lastValue.pages, size: lastValue.size_mb})
+        : I18N.t("studioImgSummary", {count: lastValue.count, fmt: lastValue.format.toUpperCase(), dir: lastValue.dir});
+    }
+  }
+
   function receive(event, value) {
     if (event === "directory") { byId("pdfFolder").value = value; return; }
     if (event === "show") return navigate("studio");
-    const track = byId("studioProgress"), status = byId("studioStatus");
+    const track = byId("studioProgress");
     const message = byId("studioMessage");
     if (event === "progress") {
       track.style.width = (100 * value.current / value.total) + "%";
       return;
     }
+    lastEvent = event;
+    lastValue = value;
     if (event === "start") {
       busy = true;
       if (drag) drag.cancelDrag?.();
@@ -584,17 +625,21 @@ function createStudio(send, navigate) {
         message.hidden = true;
       } else {
         message.hidden = false;
-        message.querySelector("span").textContent = event === "error" ? value :
-          value.path ? value.name + " · " + value.pages + " trang · " + value.size_mb + " MB" :
-          value.count + " ảnh " + value.format.toUpperCase() + " · " + value.dir;
+        if (event === "error") message.querySelector("span").textContent = value;
       }
     }
     byId("openResult").hidden = event !== "complete" || !value.path;
     byId("openParent").hidden = event !== "complete";
-    status.textContent = busy ? "Đang xử lý" : event === "error" ? "Lỗi" : "Hoàn tất";
-    status.className = "pill " + (event === "error" ? "error" : "ok");
+    renderStatusAndMessage();
     summary();
   }
+
+  function refreshI18n() {
+    updateBadges();
+    renderStatusAndMessage();
+    summary();
+  }
+
   render();
-  return {receive};
+  return {receive, refreshI18n};
 }
