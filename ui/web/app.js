@@ -16,6 +16,8 @@ const icons = {
   edit: "M4 16 17 3l4 4L8 20l-5 1Z M14 6l4 4",
   eye: "M2 12Q12-4 22 12Q12 28 2 12ZM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
   power: "M12 2v10M6 5a9 9 0 1 0 12 0",
+  plus: "M12 5v14M5 12h14",
+  close: "M18 6 6 18M6 6l12 12",
 };
 let current = "chat", previous = "chat", model, operation, toast, lastState = null, fileIdRaw = null;
 let historyItems = [];
@@ -32,12 +34,23 @@ for (const key of ["chat", "click"]) {
   const chat = key === "chat";
   const hero = $("#" + key + " .hero");
   hero.innerHTML = `
-    <div class="head"><h2 data-i18n="${chat ? "autoChatTitle" : "autoClickTitle"}"></h2><span class="pill"></span></div>
-    <div class="metrics"><div><b>0</b><span data-i18n="${chat ? "sentUnit" : "clicksUnit"}"></span></div>
-    <div><span class="caption" data-i18n="timeLabel"></span><b class="timer">00:00</b></div></div>
-    <div class="track"><div></div></div>
-    <div class="actions"><button class="primary"></button>
-    ${chat ? '<span id="activeRules"></span><label><span data-i18n="autoStopMin"></span><input data-field="chat.max_duration_min" type="number" min="0" max="1000000"></label>' : ""}</div>`;
+    <div class="cmd-main">
+      <div class="cmd-title">
+        <h2 data-i18n="${chat ? "autoChatTitle" : "autoClickTitle"}"></h2>
+        <span class="pill"></span>
+        ${chat ? '<span id="activeRules" class="cmd-sub"></span>' : ""}
+      </div>
+      <div class="metrics">
+        <div class="metric-item"><b>0</b><span data-i18n="${chat ? "sentUnit" : "clicksUnit"}"></span></div>
+        <div class="metric-sep" aria-hidden="true"></div>
+        <div class="metric-item"><span class="caption" data-i18n="timeLabel"></span><b class="timer">00:00</b></div>
+      </div>
+      <div class="cmd-actions">
+        ${chat ? '<label class="cmd-limit"><span data-i18n="autoStopMin"></span><input data-field="chat.max_duration_min" type="number" min="0" max="1000000"></label>' : ""}
+        <button class="primary"></button>
+      </div>
+    </div>
+    <div class="track"><div></div></div>`;
   hero.querySelector("button").onclick = () => send("toggle", {key});
   if (chat) continue;
   const speeds = [50, 100, 250, 500];
@@ -53,9 +66,14 @@ for (const key of ["chat", "click"]) {
       `<label><span data-i18n="${i18nKey}"></span><input type="number" required data-field="${key}.${name}" min="${min}" max="${max}" step="1"></label>`).join("")}</div>
     `;
 }
-for (const icon of all("i")) {
-  icon.innerHTML = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[icon.dataset.icon]}"/></svg>`;
+function renderIcons(root = document) {
+  for (const icon of root.querySelectorAll("i[data-icon]")) {
+    const path = icons[icon.dataset.icon];
+    if (!path) continue;
+    icon.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+  }
 }
+renderIcons(document);
 function navigate(view) {
   if (current !== "log") previous = current;
   current = view;
@@ -80,6 +98,12 @@ function edit(section, key, value) {
 function highlights() {
   for (const b of all("[data-scale]")) b.classList.toggle("active", Number(b.dataset.scale) === model.gdrive.scale_factor);
   document.body.dataset.theme = model.theme;
+  $("#theme").selectedIndex = model.theme;
+  for (const b of all("[data-theme-pick]")) {
+    const active = Number(b.dataset.themePick) === model.theme;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-checked", String(active));
+  }
   document.body.classList.toggle("solid", !model.glass);
   $("#glass").textContent = model.glass ? "Glass" : "Matte";
   $("#lang").textContent = (model.lang || "vi").toUpperCase();
@@ -101,6 +125,7 @@ function applyLanguage() {
   if (lastState) render(lastState);
 }
 $("#theme").onchange = e => edit("app", "theme", e.target.selectedIndex);
+for (const b of all("[data-theme-pick]")) b.onclick = () => edit("app", "theme", Number(b.dataset.themePick));
 $("#glass").onclick = () => edit("app", "glass", !model.glass);
 $("#lang").onclick = () => edit("app", "lang", model.lang === "en" ? "vi" : "en");
 $("#background").onchange = e => edit("app", "background", e.target.checked);
@@ -165,6 +190,7 @@ function buildRules(rules) {
     find(".remove").onclick = () => send("rule", {op: "delete", id});
     highlight();
   }
+  renderIcons($("#rules"));
   I18N.apply($("#rules"));
 }
 function renderRules(s) {
@@ -191,7 +217,7 @@ function renderRules(s) {
   $("#addRule").disabled = chat.running;
   $("#chat .hero input").disabled = chat.running;
   $("#activeRules").textContent = I18N.t("activeRulesCount", {n: active});
-  $("#chat .caption").title = chat.upcoming || "";
+  $("#chat .hero .caption").title = chat.upcoming || "";
 }
 let downloading = false;
 $("#url").oninput = () => send("identify", {raw: $("#url").value});
@@ -216,7 +242,7 @@ function renderDrive(d) {
   $("#drive .track div").style.width = (d.total_pages ? 100 * d.current_page / d.total_pages : 0) + "%";
   $("#download").textContent = I18N.t(downloading ? "cancel" : "downloadPdf");
   $("#download").classList.toggle("stop", downloading);
-  for (const el of all(".options input,.options button")) el.disabled = downloading;
+  for (const el of all("#url,#paste,.options input,.options button")) el.disabled = downloading;
 }
 function recent(items) {
   $("#recent").replaceChildren();
@@ -317,8 +343,8 @@ function render(s) {
     find(".pill").textContent = v.error ? I18N.t("stateError") : !v.running ? I18N.t("stateIdle") : waiting ? I18N.t("stateCountdown") : I18N.t("stateRunning");
     find(".pill").className = "pill " + (v.error ? "error" : v.running ? "ok" : "");
     find(".track div").style.width = (v.running ? v.progress * 100 : 0) + "%";
-    find("button").textContent = I18N.t(v.running ? "stop" : "start");
-    find("button").classList.toggle("stop", v.running);
+    find("button.primary").textContent = I18N.t(v.running ? "stop" : "start");
+    find("button.primary").classList.toggle("stop", v.running);
   }
   renderRules(s);
   renderDrive(s.gdrive);
