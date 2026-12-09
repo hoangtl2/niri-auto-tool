@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Niri Auto Tool</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<header>
+  <strong class="brand"><svg viewBox="0 0 32 32" width="31" height="31"><path d="M3 26V6h6l13 14V6h7v20h-6L10 12v14Z" fill="currentColor"/></svg>NIRI AUTO TOOL <small>WAYLAND</small></strong>
+  <span class="pill" id="cdp">Vesktop</span><span class="pill" id="backend">Click</span>
+  <div class="tools">
+    <select id="theme" aria-label="Ambient"><option>Obsidian Aurora</option><option>Cyber Indigo</option><option>Crimson Pulse</option><option>Emerald Pulse</option><option>Pure Minimal</option></select>
+    <button id="glass">Glass</button>
+    <label title="Chạy ngầm khi đóng cửa sổ"><input type="checkbox" id="background">Chạy ngầm</label>
+    <button id="quit" title="Thoát hẳn (Ctrl+Q)" aria-label="Thoát hẳn"><i data-icon="power"></i></button>
+    <button id="close" title="Đóng cửa sổ" aria-label="Đóng cửa sổ">×</button>
+  </div>
+</header>
+<div class="layout">
+<aside>
+  <section class="connection">
+    <h3><i data-icon="link"></i>Vesktop CDP</h3>
+    <b id="channel">Chưa kết nối</b>
+    <label>Cổng CDP<input data-field="chat.cdp_port" type="number" min="1024" max="65535"></label>
+    <button id="restart" title="Khởi động lại & Kết nối Vesktop (CDP)">Khởi động lại &amp; Kết nối CDP</button>
+    <button id="check">Kiểm tra kết nối</button>
+  </section>
+  <nav>
+    <button data-view="chat" class="active"><i data-icon="chat"></i>Auto Chat<kbd>⌃ 1</kbd></button>
+    <button data-view="click"><i data-icon="mouse"></i>Auto Click<kbd>⌃ 2</kbd></button>
+    <button data-view="log"><i data-icon="log"></i>Nhật ký<kbd>⌃ L</kbd></button>
+    <button data-view="help"><i data-icon="keys"></i>Phím tắt &amp; Niri</button>
+  </nav>
+</aside>
+<main>
+  <article id="chat">
+    <section class="hero"></section>
+    <section>
+      <h3><i data-icon="edit"></i>Nội dung tin nhắn<small>Mỗi dòng một tin</small></h3>
+      <textarea data-field="chat.messages" id="messages" rows="4" placeholder="Nhập tin nhắn…" spellcheck="false"></textarea>
+      <div id="chips" class="choices"><button>{count}</button><button>{time}</button><button>{date}</button><button>{rand:a|b|c}</button></div>
+      <div class="preview"><i data-icon="eye"></i><span id="preview"></span></div>
+    </section>
+    <section id="chatSettings"></section>
+  </article>
+  <article id="click" hidden>
+    <section class="hero"></section>
+    <section><h3><i data-icon="mouse"></i>Công cụ Wayland<button id="backendCheck">Kiểm tra lại</button></h3>
+      <p id="detail"></p><button id="setup">Sao chép lệnh cài đặt</button>
+    </section>
+    <section id="clickSettings"></section>
+  </article>
+  <article id="log" hidden><section><h3><i data-icon="log"></i>Nhật ký hoạt động<button id="clear">Xóa</button></h3>
+    <input type="search" id="filter" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
+  <article id="help" hidden>
+    <section><h3>Phím tắt</h3>
+      <p>Ctrl+1 / Ctrl+2　 Auto Chat / Auto Click</p><p>Ctrl+Enter　 Bắt đầu / Dừng</p>
+      <p>Ctrl+L　 Nhật ký</p><p>Ctrl+Q　 Thoát hẳn</p>
+    </section>
+    <section><h3>~/.config/niri/config.kdl<button data-copy="kdl">Sao chép</button></h3>
+<pre id="kdl">binds {
+    Mod+Shift+F8 { spawn "niri-auto-tool" "--toggle-chat"; }
+    Mod+Shift+F9 { spawn "niri-auto-tool" "--toggle-click"; }
+    Mod+Shift+F10 { spawn "niri-auto-tool" "--stop-all"; }
+}</pre></section>
+    <section><h3>Waybar<button data-copy="waybar">Sao chép</button></h3>
+<pre id="waybar">{
+  "custom/niri-auto": {
+    "exec": "niri-auto-tool --status --json",
+    "return-type": "json",
+    "interval": 2,
+    "on-click": "niri-auto-tool --stop-all"
+  }
+}</pre></section>
+  </article>
+</main>
+<aside class="rail">
+  <section><h3><i data-icon="layers"></i>Hồ sơ<button id="add" title="Nhân bản hồ sơ">＋</button></h3>
+    <div id="profiles"></div>
+    <div class="actions"><button id="rename">Đổi tên</button><button id="delete">Xóa</button></div>
+  </section>
+  <section><h3><i data-icon="pulse"></i>Thông số nhanh</h3>
+    <dl id="stats"></dl>
+  </section>
+</aside>
+</div>
+<dialog><form><h3 id="heading"></h3><input id="name" maxlength="48" placeholder="Tên hồ sơ" autocomplete="off"><p id="hint"></p>
+<div class="actions"><button type="button" id="cancel">Hủy</button><button class="primary" id="confirm">Lưu</button></div></form></dialog>
+<output hidden></output>
+</body></html>

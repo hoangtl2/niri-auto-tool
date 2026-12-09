@@ -1,6 +1,6 @@
 # Niri Auto Tool (Vesktop Auto Chat + Focused Auto Click)
 
-Ứng dụng desktop giao diện **GTK4 + Libadwaita** dành riêng cho **Fedora Linux + Niri (Wayland)**:
+Ứng dụng desktop giao diện **GTK4 + Libadwaita + WebKitGTK 6.0** dành riêng cho **Fedora Linux + Niri (Wayland)**:
 
 1. **Auto Chat (Vesktop CDP — chạy ngầm không cần focus)**
    - Kết nối trực tiếp vào Vesktop (Flatpak `dev.vencord.Vesktop`) qua Chrome DevTools Protocol (`--remote-debugging-port=9222`).
@@ -15,8 +15,8 @@
 
 ## Cài đặt trên Fedora + Niri
 
-Cần Python 3.14, PyGObject, GTK4, Libadwaita và websockets của hệ thống.
-Nếu thiếu, cài trước bằng `sudo dnf install python3 python3-gobject gtk4 libadwaita python3-websockets`.
+Cần Python 3.14, PyGObject, GTK4, Libadwaita, WebKitGTK 6.0 và websockets của hệ thống.
+Nếu thiếu, cài trước bằng `sudo dnf install python3 python3-gobject gtk4 libadwaita webkitgtk6.0 python3-websockets`.
 
 ```bash
 ./install.sh
@@ -65,7 +65,7 @@ Khi chuyển preset, ứng dụng lưu cả hai tab. Dừng các tác vụ trư�
 Bấm vào biến dưới ô soạn tin để chèn tại con trỏ và xem trước dòng đầu.
 
 **Ctrl+1** và **Ctrl+2** chuyển tab, **Ctrl+Enter** bật/tắt tác vụ hiện tại,
-**Ctrl+L** mở nhật ký. Bật **Chạy ngầm khi đóng cửa sổ** trong menu để ẩn
+**Ctrl+L** mở nhật ký. Bật **Chạy ngầm khi đóng cửa sổ** trên thanh trên cùng để ẩn
 cửa sổ khi tác vụ đang chạy. Mở ứng dụng lần nữa để hiện lại hoặc dùng
 **Ctrl+Q** để dừng và thoát hẳn. Ứng dụng gửi thông báo khi tự dừng hoặc
 khi gửi lỗi ba lần liên tiếp.
@@ -81,10 +81,10 @@ lỗi liên tiếp và thử lại ở chu kỳ tiếp theo.
 
 ## Hướng dẫn dùng Auto Chat với Vesktop (Flatpak)
 
-1. Nếu Vesktop đang mở bình thường, hãy **thoát hẳn (Quit)** (không chỉ thu nhỏ xuống khay hệ thống).
-2. Bấm nút **Mở Vesktop (CDP)** ngay trong app (hoặc chạy `./scripts/launch-vesktop-cdp.sh`).
-3. Vào kênh Discord bạn muốn chat trong Vesktop, sau đó bạn có thể đẩy Vesktop sang workspace khác trên Niri.
-4. Trong **Niri Auto Tool**, bấm **Kiểm tra** -> thấy tên kênh hiện lên là kết nối thành công -> nhập danh sách câu chat -> bấm **Gửi thử 1 tin** hoặc **Bắt đầu Auto Chat**.
+1. Bấm **Khởi động lại & Kết nối CDP**. Nếu CDP đã sẵn sàng, ứng dụng dùng lại kết nối. Nếu chưa, thao tác này đóng rồi mở lại Vesktop, có thể ngắt cuộc gọi hoặc làm mất nội dung chưa lưu.
+2. Để kiểm tra mà không khởi động lại, bấm **Kiểm tra kết nối**. Dùng cổng mặc định 9222 hoặc chỉnh cổng trong thẻ Vesktop CDP.
+3. Mở kênh cần gửi, kiểm tra tên kênh rồi bấm **Gửi thử 1 tin** trước khi bật Auto Chat. Chỉ dùng CDP trên máy cục bộ và không chia sẻ cổng gỡ lỗi.
+4. Chọn một trong năm giao diện ở thanh trên cùng. **Glass** dùng nền trong suốt, **Solid** dùng nền đặc. Cấu hình được lưu khi thay đổi.
 
 ## Cài đặt Auto Click trên Fedora
 

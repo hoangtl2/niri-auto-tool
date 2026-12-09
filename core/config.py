@@ -44,6 +44,8 @@ class AppConfig:
     presets: dict[str, Preset]
     active_preset: str
     background: bool = False
+    glass: bool = True
+    theme: int = 0
 
     def __init__(self, chat=None, click=None, *, presets=None, active_preset="Default"):
         self.presets = presets or {"Default": Preset(chat or ChatConfig(), click or ClickConfig())}
@@ -116,6 +118,9 @@ def load_config(path: Path = CONFIG_FILE) -> AppConfig:
                    if name.strip()}
         cfg = AppConfig(presets=presets, active_preset=raw.get("active_preset"))
         cfg.background = raw.get("background") is True
+        cfg.glass = raw.get("glass") is not False
+        theme = raw.get("theme")
+        cfg.theme = theme if type(theme) is int and 0 <= theme < 5 else 0
         return cfg
     except (OSError, ValueError, TypeError, AttributeError, OverflowError):
         return AppConfig()
