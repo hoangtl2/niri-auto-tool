@@ -669,6 +669,7 @@ function createStudio(send, navigate) {
   byId("makeImages").onclick = () => exportPages("pdf_export_images");
   byId("openResult").onclick = () => send("pdf_open_path");
   byId("openParent").onclick = () => send("pdf_open_path", {parent: true});
+  byId("sendStudioDrop").onclick = () => send("pdf_send_to_drop");
 
   function renderStatusAndMessage() {
     const status = byId("studioStatus");
@@ -745,6 +746,7 @@ function createStudio(send, navigate) {
     }
     byId("openResult").hidden = event !== "complete" || !value.path;
     byId("openParent").hidden = event !== "complete";
+    byId("sendStudioDrop").hidden = event !== "complete" || !value.path;
     renderStatusAndMessage();
     summary();
   }
