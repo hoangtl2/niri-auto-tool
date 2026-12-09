@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import gc
 import io
 import re
 import subprocess
@@ -113,7 +114,10 @@ class GDriveDownloadWorker:
         images = []
         try:
             async with playwright() as pw:
-                browser = await pw.chromium.launch(headless=True)
+                browser = await pw.chromium.launch(
+                    headless=True,
+                    args=["--disable-dev-shm-usage", "--disable-gpu", "--disable-extensions"],
+                )
                 try:
                     self._check()
                     self._reading = asyncio.create_task(
@@ -129,6 +133,8 @@ class GDriveDownloadWorker:
         finally:
             for item in images:
                 item.close()
+            images.clear()
+            gc.collect()
 
     async def _read_pages(self, browser, file_id, cfg, image, images, filename):
         page = await browser.new_page(viewport={"width": 1920, "height": 1080},
