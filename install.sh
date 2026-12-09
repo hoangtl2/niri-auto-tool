@@ -12,6 +12,8 @@ done
 for file in main.py core/*.py ui/*.py niri_auto_tool/*.py ui/*.css; do
     install -m644 "$file" "$app/$file"
 done
+install -d "$app/ui/web"
+install -m644 ui/web/* "$app/ui/web/"
 install -m755 scripts/*.sh "$app/scripts/"
 cat > "$prefix/bin/niri-auto-tool" <<'WRAPPER'
 #!/bin/sh

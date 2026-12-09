@@ -11,7 +11,10 @@ import json
 import random
 import re
 from datetime import datetime
+import shutil
+import subprocess
 import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -77,12 +80,68 @@ def discover_vesktop_target(host: str = "127.0.0.1", port: int = 9222, timeout: 
         return 10
 
     best = max(pages, key=_score)
+    if _score(best) < 60:
+        raise CdpError("Không tìm thấy trang Vesktop trên cổng CDP.")
     return CdpTarget(
         target_id=str(best.get("id", "")),
         title=str(best.get("title", "Vesktop")),
         url=str(best.get("url", "")),
         ws_url=str(best["webSocketDebuggerUrl"]),
     )
+
+
+def restart_vesktop_with_cdp(port: int = 9222, wait_timeout: float = 15.0) -> CdpTarget:
+    """Reuse a live endpoint or restart the installed local Vesktop instance."""
+    if not 1024 <= port <= 65535:
+        raise CdpError("Cổng CDP phải từ 1024 đến 65535.")
+    try:
+        return discover_vesktop_target(port=port)
+    except CdpError:
+        pass
+
+    app = "dev.vencord.Vesktop"
+
+    def run(*args):
+        return subprocess.run(args, capture_output=True, text=True, timeout=3, check=False)
+
+    try:
+        flatpak = shutil.which("flatpak") and run("flatpak", "info", app).returncode == 0
+        if flatpak:
+            command = ["flatpak", "run", app]
+            run("flatpak", "kill", app)
+
+            def running():
+                return app in run("flatpak", "ps", "--columns=application").stdout.split()
+        elif shutil.which("vesktop"):
+            command = ["vesktop"]
+            names = ("vesktop.bin", "vesktop")
+            for name in names:
+                run("pkill", "-x", name)
+
+            def running():
+                return any(run("pgrep", "-x", name).returncode == 0 for name in names)
+        else:
+            raise CdpError("Không tìm thấy Vesktop. Hãy cài Vesktop trước.")
+        deadline = time.monotonic() + 3
+        while running():
+            if time.monotonic() >= deadline:
+                raise CdpError("Vesktop chưa thoát. Hãy thoát hẳn rồi thử lại.")
+            time.sleep(0.1)
+        proc = subprocess.Popen(
+            [*command, f"--remote-debugging-port={port}"], start_new_session=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        threading.Thread(target=proc.wait, daemon=True).start()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise CdpError(f"Không thể khởi động lại Vesktop: {exc}") from exc
+
+    deadline = time.monotonic() + wait_timeout
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            return discover_vesktop_target(port=port, timeout=min(remaining, 1))
+        except CdpError:
+            time.sleep(max(0, min(0.5, deadline - time.monotonic())))
+    raise CdpError(f"Vesktop chưa sẵn sàng trên cổng {port} sau {wait_timeout:g} giây.")
 
 
 class _CdpSession:
