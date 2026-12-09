@@ -32,26 +32,25 @@ const fields = {
 };
 for (const key of ["chat", "click"]) {
   const chat = key === "chat";
-  const hero = $("#" + key + " .hero");
-  hero.innerHTML = `
-    <div class="cmd-main">
-      <div class="cmd-title">
+  const box = $("#" + key + " .hero .hero-main");
+  box.innerHTML = `
+    <div class="hero-left">
+      <div class="title-row">
         <h2 data-i18n="${chat ? "autoChatTitle" : "autoClickTitle"}"></h2>
         <span class="pill"></span>
-        ${chat ? '<span id="activeRules" class="cmd-sub"></span>' : ""}
+        ${chat ? '<span id="activeRules" class="hero-sub"></span>' : ""}
       </div>
       <div class="metrics">
         <div class="metric-item"><b>0</b><span data-i18n="${chat ? "sentUnit" : "clicksUnit"}"></span></div>
         <div class="metric-sep" aria-hidden="true"></div>
-        <div class="metric-item"><span class="caption" data-i18n="timeLabel"></span><b class="timer">00:00</b></div>
-      </div>
-      <div class="cmd-actions">
-        ${chat ? '<label class="cmd-limit"><span data-i18n="autoStopMin"></span><input data-field="chat.max_duration_min" type="number" min="0" max="1000000"></label>' : ""}
-        <button class="primary"></button>
+        <div class="metric-item"><b class="timer">00:00</b><span class="caption" data-i18n="timeLabel"></span></div>
       </div>
     </div>
-    <div class="track"><div></div></div>`;
-  hero.querySelector("button").onclick = () => send("toggle", {key});
+    <div class="hero-actions">
+      ${chat ? '<label class="hero-limit"><span data-i18n="autoStopMin"></span><input data-field="chat.max_duration_min" type="number" min="0" max="1000000"></label>' : ""}
+      <button class="primary"></button>
+    </div>`;
+  box.querySelector("button.primary").onclick = () => send("toggle", {key});
   if (chat) continue;
   const speeds = [50, 100, 250, 500];
   $("#" + key + "Settings").innerHTML = `
@@ -88,6 +87,10 @@ for (const id of ["restart", "check", "clear", "setup", "quit", "close"]) {
 }
 $("#backendCheck").onclick = () => send("backend");
 for (const b of all("[data-copy]")) b.onclick = () => send("copy", {text: $("#" + b.dataset.copy).textContent});
+document.addEventListener("click", e => {
+  const menu = $("#presetMenu");
+  if (menu && menu.open && !menu.contains(e.target)) menu.open = false;
+});
 function edit(section, key, value) {
   if (section === "app") model[key] = value;
   else model[section][key] = value;
@@ -113,10 +116,49 @@ function highlights() {
     b.classList.toggle("active", model[k][fields[k][0][0]] === Number(b.value));
   }
 }
+function syncDefaultRuleCopy() {
+  if (!model || (lastState && lastState.chat && lastState.chat.running)) return;
+  const toEn = (model.lang || "vi") === "en";
+  for (const rule of model.chat.rules) {
+    const card = cards.get(rule.id);
+    if (!card) continue;
+    let nextName = rule.name;
+    if (toEn) {
+      nextName = nextName.replace(/^Tin nhắn (\d+)/, "Message $1").replace(/ · Bản sao/g, " · Copy");
+    } else {
+      nextName = nextName.replace(/^Message (\d+)/, "Tin nhắn $1").replace(/ · Copy/g, " · Bản sao");
+    }
+    if (nextName !== rule.name) {
+      rule.name = nextName;
+      const nameInput = card.querySelector('[data-key="name"]');
+      if (nameInput) nameInput.value = nextName;
+      send("edit", {section: "chat", id: rule.id, key: "name", value: nextName});
+    }
+    if (rule.messages.length === 1) {
+      const msg = rule.messages[0].trim();
+      const nextMsg = toEn && msg === "Xin chào mọi người!" ? "Hello everyone!" :
+        !toEn && msg === "Hello everyone!" ? "Xin chào mọi người!" : null;
+      if (nextMsg) {
+        rule.messages = [nextMsg];
+        const area = card.querySelector('[data-key="messages"]');
+        if (area) area.value = nextMsg;
+        const prev = card.querySelector(".preview span");
+        if (prev) prev.textContent = nextMsg;
+        send("edit", {section: "chat", id: rule.id, key: "messages", value: nextMsg});
+      }
+    }
+  }
+}
+function backendText(backend) {
+  if (backend.available) return I18N.t("backendReady", {backend: backend.backend || "ydotool"});
+  if (backend.backend === "ydotool") return I18N.t("backendDaemonOff");
+  return I18N.t("backendMissing");
+}
 function applyLanguage() {
   if (!model) return;
   I18N.setLang(model.lang || "vi");
   I18N.apply(document);
+  syncDefaultRuleCopy();
   highlights();
   recent(model.gdrive.recent_downloads);
   logs();
@@ -215,7 +257,7 @@ function renderRules(s) {
     card.querySelector(".remove").disabled = chat.running || cards.size === 1;
   }
   $("#addRule").disabled = chat.running;
-  $("#chat .hero input").disabled = chat.running;
+  $("#chat .hero input[data-field='chat.max_duration_min']").disabled = chat.running;
   $("#activeRules").textContent = I18N.t("activeRulesCount", {n: active});
   $("#chat .hero .caption").title = chat.upcoming || "";
 }
@@ -276,6 +318,7 @@ function form(data) {
   buildRules(data.chat.rules);
   $("#theme").selectedIndex = data.theme;
   $("#background").checked = data.background;
+  $("#activePresetLabel").textContent = data.active;
   for (const input of all("[data-field]")) {
     const [section, key] = input.dataset.field.split(".");
     const value = data[section][key];
@@ -286,7 +329,10 @@ function form(data) {
     const b = document.createElement("button");
     b.textContent = b.title = name;
     b.classList.toggle("active", name === data.active);
-    b.onclick = () => send("preset", {op: "switch", name});
+    b.onclick = () => {
+      $("#presetMenu").open = false;
+      send("preset", {op: "switch", name});
+    };
     return b;
   }));
   applyLanguage();
@@ -294,6 +340,7 @@ function form(data) {
 const dialog = $("dialog");
 for (const [id, op, key] of [["add", "duplicate", "dlgDup"], ["rename", "rename", "dlgRen"], ["delete", "delete", "dlgDel"]]) {
   $("#" + id).onclick = () => {
+    $("#presetMenu").open = false;
     operation = op;
     $("#heading").textContent = I18N.t(key);
     $("#hint").textContent = model.active;
@@ -324,7 +371,7 @@ function render(s) {
   $("#channel").classList.toggle("ok", !!s.channel);
   $("#cdp").classList.toggle("ok", !!s.channel);
   $("#backend").classList.toggle("ok", backend.available);
-  $("#detail").textContent = backend.detail;
+  $("#detail").textContent = backendText(backend);
   $("#setup").hidden = backend.available;
   const locked = s.busy || !!s.connecting;
   for (const b of all("#profiles button,#add,#rename,#delete")) b.disabled = locked;

@@ -22,7 +22,7 @@ function createStudio(send, navigate) {
   function scrollContainer() {
     const m = grid.closest("main");
     if (m && getComputedStyle(m).overflowY !== "visible") return m;
-    return grid.closest(".layout") || document.scrollingElement;
+    return grid.closest(".glass-shell") || document.scrollingElement;
   }
 
   function summary() {
@@ -66,11 +66,17 @@ function createStudio(send, navigate) {
     card.querySelector(".paper span").textContent = page.rotation ? page.rotation + "°" : "";
   }
 
+  function displayLabel(raw) {
+    return I18N.getLang() === "en" ? raw.replace(" · tr. ", " · p. ") : raw;
+  }
+
   function updateBadges() {
     const last = pages.length - 1;
     pages.forEach((page, index) => {
       const card = cards.get(page.key);
       if (!card) return;
+      const src = card.querySelector(".source");
+      if (src) src.textContent = src.title = displayLabel(page.label);
       card.querySelector("b").textContent = "#" + (index + 1);
       for (const b of card.querySelectorAll("button")) {
         const op = b.dataset.op;

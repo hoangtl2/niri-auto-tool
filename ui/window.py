@@ -33,7 +33,7 @@ from .telemetry import preview, progress, clock
 
 UI = Path(__file__).resolve().parent
 INDEX = (UI / "web/index.html").as_uri()
-THEME_BG = ("#141920", "#0e1311", "#1d2021", "#0b0b0c", "#f4f5ef")
+THEME_BG = ("#0c1118", "#0a100e", "#151311", "#0a0a0c", "#eef2ea")
 
 
 class MainWindow(Adw.ApplicationWindow):
@@ -81,6 +81,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.web.load_uri(INDEX)
         self.timer = GLib.timeout_add(150, self.tick)
         self.poll = GLib.timeout_add_seconds(6, self.refresh)
+
+    def tr(self, vi: str, en: str) -> str:
+        return en if self.cfg.lang == "en" else vi
 
     def recover(self, view, reason):
         self.ready = False
@@ -171,11 +174,11 @@ class MainWindow(Adw.ApplicationWindow):
                 self.emit("history", [])
             elif action == "copy":
                 self.get_clipboard().set(data["text"])
-                self.emit("notice", "Đã sao chép")
+                self.emit("notice", self.tr("Đã sao chép", "Copied"))
             elif action == "setup":
                 path = UI.parent / "scripts/setup-autoclick.sh"
                 self.get_clipboard().set("bash " + shlex.quote(str(path)))
-                self.emit("notice", "Đã sao chép lệnh cài đặt")
+                self.emit("notice", self.tr("Đã sao chép lệnh cài đặt", "Setup command copied"))
             elif action == "close":
                 self.close()
             elif action == "quit":
@@ -188,14 +191,17 @@ class MainWindow(Adw.ApplicationWindow):
 
     def change_rule(self, op, rid):
         if self.workers["chat"].is_running:
-            raise ValueError("Dừng Auto Chat trước khi thay đổi kịch bản.")
+            raise ValueError(self.tr("Dừng Auto Chat trước khi thay đổi kịch bản.",
+                                     "Stop Auto Chat before editing rules."))
         rules = self.cfg.chat.rules
         if op == "add":
-            rules.append(ChatRule(name=f"Tin nhắn {len(rules)+1}", messages=[""]))
+            name = self.tr(f"Tin nhắn {len(rules)+1}", f"Message {len(rules)+1}")
+            rules.append(ChatRule(name=name, messages=[""]))
         else:
             rule = next(r for r in rules if r.id == rid)
             if op == "duplicate":
-                rules.append(replace(rule, id=uuid4().hex, name=rule.name + " · Bản sao",
+                suffix = self.tr(" · Bản sao", " · Copy")
+                rules.append(replace(rule, id=uuid4().hex, name=rule.name + suffix,
                                      messages=rule.messages.copy()))
             elif op == "delete" and len(rules) > 1:
                 rules.remove(rule)
@@ -216,16 +222,16 @@ class MainWindow(Adw.ApplicationWindow):
             item = self.cfg.gdrive.recent_downloads[data["index"]]
             path = Path(item["path"])
             if path.suffix.lower() != ".pdf" or not path.is_file():
-                raise ValueError("Không tìm thấy PDF đã lưu.")
+                raise ValueError(self.tr("Không tìm thấy PDF đã lưu.", "Saved PDF not found."))
             open_saved(path.parent if data["folder"] else path)
         elif action == "cancel":
             self.drive.stop()
-            self.download["stage"] = "Đang hủy…"
+            self.download["stage"] = self.tr("Đang hủy…", "Cancelling…")
         elif not self.download["running"]:
             if not self.cfg.gdrive.output_dir.strip():
-                raise ValueError("Chọn thư mục lưu.")
+                raise ValueError(self.tr("Chọn thư mục lưu.", "Select an output folder."))
             self.drive.start(data["raw"], deepcopy(self.cfg.gdrive), data["filename"])
-            self.download = dict(running=True, stage="Mở liên kết…")
+            self.download = dict(running=True, stage=self.tr("Mở liên kết…", "Opening link…"))
 
     def pasted(self, clipboard, result):
         try:
@@ -248,13 +254,13 @@ class MainWindow(Adw.ApplicationWindow):
                 del recent[10:]
                 save_config(self.cfg)
                 self.emit("recent", recent)
-                text = "Đã lưu " + value["name"]
+                text = self.tr("Đã lưu ", "Saved ") + value["name"]
             else:
-                text = value or "Đã hủy tải PDF."
+                text = value or self.tr("Đã hủy tải PDF.", "PDF download cancelled.")
             self.download["stage"] = text
             self.log(text, event == "error")
             if event != "cancelled":
-                note = Gio.Notification.new("Tải Drive")
+                note = Gio.Notification.new(self.tr("Tải Drive", "Drive PDF"))
                 note.set_body(text)
                 self.get_application().send_notification("drive", note)
         self.publish()
@@ -268,7 +274,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def preset(self, op, name):
         if self.busy() or self.connecting not in (False, "poll"):
-            raise ValueError("Hãy chờ tác vụ hoàn tất trước khi đổi hồ sơ.")
+            raise ValueError(self.tr("Hãy chờ tác vụ hoàn tất trước khi đổi hồ sơ.",
+                                     "Wait for active tasks to finish before switching presets."))
         old = self.cfg.active_preset
         name = name.strip()
         if op == "rename":
@@ -299,9 +306,10 @@ class MainWindow(Adw.ApplicationWindow):
             return
         cfg = deepcopy(self.cfg.chat)
         if action == "test" and self.workers["chat"].is_running:
-            raise ValueError("Dừng Auto Chat trước khi gửi thử.")
+            raise ValueError(self.tr("Dừng Auto Chat trước khi gửi thử.", "Stop Auto Chat before sending a test."))
         if action == "restart" and self.workers["chat"].is_running:
-            raise ValueError("Dừng Auto Chat trước khi khởi động lại Vesktop.")
+            raise ValueError(self.tr("Dừng Auto Chat trước khi khởi động lại Vesktop.",
+                                     "Stop Auto Chat before restarting Vesktop."))
         self.probe += 1
         probe = self.probe
         self.connecting = False
@@ -330,7 +338,7 @@ class MainWindow(Adw.ApplicationWindow):
             if cfg.cdp_port == self.cfg.chat.cdp_port:
                 self.channel = title
                 if action != "poll":
-                    label = "Đã gửi thử" if action == "test" else "Đã kết nối"
+                    label = self.tr("Đã gửi thử", "Test sent") if action == "test" else self.tr("Đã kết nối", "Connected")
                     self.log(error or f"{label} · {title}", bool(error))
                     if not error:
                         self.emit("notice", label)
@@ -344,9 +352,9 @@ class MainWindow(Adw.ApplicationWindow):
             worker.stop()
             return
         if key == "chat" and self.testing:
-            raise ValueError("Đang gửi thử tin nhắn.")
+            raise ValueError(self.tr("Đang gửi thử tin nhắn.", "Test message is still sending."))
         if key == "chat" and self.connecting == "restart":
-            raise ValueError("Vesktop đang khởi động lại.")
+            raise ValueError(self.tr("Vesktop đang khởi động lại.", "Vesktop is restarting."))
         cfg = deepcopy(getattr(self.cfg, key))
         save_config(self.cfg)
         worker.start(cfg)
@@ -372,9 +380,10 @@ class MainWindow(Adw.ApplicationWindow):
             run["error"] = True
             self.emit("unread", True)
             if event == "failure" and value == 3:
-                notice = "Gửi thất bại 3 lần liên tiếp. Đang thử lại."
+                notice = self.tr("Gửi thất bại 3 lần liên tiếp. Đang thử lại.",
+                                 "Failed 3 times in a row. Retrying.")
         elif event == "complete":
-            notice = "Đã đạt giới hạn" if value == "count" else "Đã hết thời gian"
+            notice = self.tr("Đã đạt giới hạn", "Limit reached") if value == "count" else self.tr("Đã hết thời gian", "Timer finished")
         if notice:
             notification = Gio.Notification.new("Auto Chat" if key == "chat" else "Auto Click")
             notification.set_body(notice)
