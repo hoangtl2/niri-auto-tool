@@ -27,6 +27,7 @@ from core.vesktop_cdp import (
     AutoChatWorker, discover_vesktop_target, send_rule_test,
     restart_vesktop_with_cdp,
 )
+from .studio import Studio
 from .bridge import edit, form_state, script
 from .telemetry import preview, progress, clock
 
@@ -74,6 +75,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.web.connect("web-process-terminated", self.recover)
         self.appearance()
         self.set_content(self.web)
+        self.studio = Studio(self)
         self.connect("close-request", self.close_request)
         self.web.load_uri(INDEX)
         self.timer = GLib.timeout_add(150, self.tick)
@@ -128,9 +130,17 @@ class MainWindow(Adw.ApplicationWindow):
             action = data["action"]
             if action == "ready":
                 self.ready = True
+                self.studio.send("directory", str(self.studio.directory))
+                if self.studio.sources:
+                    self.studio.send("append", [asdict(p) for p in self.studio.sources.values()])
+                if self.studio.operation:
+                    self.studio.send("start", self.studio.operation)
                 self.form()
                 self.emit("history", list(self.logs))
                 self.refresh()
+            elif action.startswith("pdf_"):
+                self.studio.handle(data)
+                return
             elif action in ("drive", "cancel", "identify", "open", "paste"):
                 self.drive_action(data)
             elif action == "rule":
@@ -447,7 +457,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.save()
 
     def close_request(self, _window):
-        if self.cfg.background and (self.drive.is_running or self.busy()):
+        if self.cfg.background and (self.studio.operation or self.drive.is_running or self.busy()):
             save_config(self.cfg)
             self.set_visible(False)
             return True

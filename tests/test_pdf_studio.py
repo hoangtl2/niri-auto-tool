@@ -1,0 +1,119 @@
+"""Round trips through the system Poppler, Pillow and Ghostscript binaries."""
+
+import base64
+import io
+import subprocess
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+from PIL import Image
+
+from core.pdf_studio import (
+    PdfStudioWorker, export_pages_to_images, export_pages_to_pdf, inspect_and_load_files,
+)
+from ui.bridge import studio_pages
+
+
+class StudioTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.pdf = self.root / "Báo cáo.pdf"
+        self.png = self.root / "sample.png"
+        self.jpg = self.root / "portrait.jpg"
+        Image.new("RGBA", (160, 80), (255, 0, 0, 128)).save(self.png)
+        exif = Image.Exif()
+        exif[274] = 6
+        Image.new("RGB", (40, 100), "blue").save(self.jpg, exif=exif)
+        subprocess.run([
+            "gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pdfwrite",
+            "-sOutputFile=source.pdf", "-c", "<< /PageSize [216 360] >> setpagedevice",
+            "/Helvetica findfont 20 scalefont setfont",
+            "30 280 moveto (First) show showpage 30 280 moveto (Second) show showpage",
+        ], check=True, cwd=self.root)
+        (self.root / "source.pdf").rename(self.pdf)
+        self.pages = inspect_and_load_files([str(self.pdf), str(self.png), str(self.jpg)])
+
+    def info(self, path, *args):
+        return subprocess.check_output(["pdfinfo", *args, path], text=True)
+
+    def test_import(self):
+        self.assertEqual([p.kind for p in self.pages], ["pdf", "pdf", "image", "image"])
+        self.assertEqual([p.source_page for p in self.pages], [1, 2, 1, 1])
+        self.assertEqual(len({p.id for p in self.pages}), 4)
+        for p in self.pages:
+            with Image.open(io.BytesIO(base64.b64decode(p.thumb_data_url.split(",")[1]))) as thumb:
+                self.assertLessEqual(max(thumb.size), 200)
+                if p.source_path == str(self.jpg):
+                    self.assertEqual(thumb.size, (100, 40))
+
+    def test_order_duplicates_and_text(self):
+        first, second, image, _ = self.pages
+        order = [dict(id=p.id, rotation=r) for p, r in
+                 [(second, 90), (image, 270), (first, 0), (second, 180)]]
+        pages = studio_pages({p.id: p for p in self.pages}, order)
+        self.assertEqual(len({p.id for p in pages}), 4)
+        summary = export_pages_to_pdf(pages, str(self.root / "mixed.pdf"))
+        path = summary["path"]
+        self.assertRegex(self.info(path), r"Pages:\s+4\b")
+        self.assertRegex(self.info(path, "-f", "1", "-l", "4"), r"Page\s+1 rot:\s+90\b")
+        text = subprocess.check_output(["pdftotext", path, "-"], text=True)
+        self.assertEqual(text.split(), ["Second", "First", "Second"])
+        self.assertEqual(second.rotation, 0)
+
+    def test_a4_compression_and_collision(self):
+        result = export_pages_to_pdf(self.pages[2:], str(self.pdf), "a4", "ebook")
+        self.assertEqual(result["name"], "Báo cáo (1).pdf")
+        self.assertRegex(self.info(result["path"]), r"Pages:\s+2\b")
+        self.assertRegex(self.info(result["path"]), r"Page size:\s+595[.\d]* x 841[.\d]*")
+        self.assertIn("First", subprocess.check_output(["pdftotext", self.pdf, "-"], text=True))
+
+    def test_split_and_image_exports(self):
+        pages = [replace(self.pages[1], rotation=90), replace(self.pages[2], rotation=270)]
+        result = export_pages_to_pdf(pages[:1], str(self.root / "split.pdf"))
+        self.assertRegex(self.info(result["path"]), r"Pages:\s+1\b")
+        for fmt in ("png", "jpg"):
+            result = export_pages_to_images(pages, str(self.root), fmt, 150)
+            self.assertEqual(result["count"], 2)
+            folder = Path(result["dir"])
+            with Image.open(folder / f"page-001.{fmt}") as page:
+                self.assertEqual(page.size, (750, 450))
+            with Image.open(folder / f"page-002.{fmt}") as page:
+                self.assertEqual(page.size, (80, 160))
+                self.assertGreater(page.getpixel((0, 0))[1], 110)
+        self.assertEqual(folder.name, "Báo cáo (1)")
+
+    def test_invalid_sources_and_options(self):
+        bad = self.root / "bad.txt"
+        bad.write_text("unsupported")
+        with self.assertRaises(ValueError):
+            inspect_and_load_files([str(bad)])
+        with self.assertRaises(OSError):
+            inspect_and_load_files([str(self.root / "absent.png")])
+        with self.assertRaises(ValueError):
+            export_pages_to_pdf([], str(self.pdf))
+        with self.assertRaises(ValueError):
+            export_pages_to_pdf(self.pages, str(self.pdf), compress="invalid")
+        with self.assertRaises(ValueError):
+            export_pages_to_images(self.pages, str(self.root), "gif")
+        with self.assertRaises(ValueError):
+            studio_pages({}, [{"id": "unknown", "rotation": 0}])
+
+    def test_failed_export_cleans_staging(self):
+        before = set(self.root.iterdir())
+        with patch("core.pdf_studio._run", side_effect=RuntimeError("failed")):
+            with self.assertRaises(RuntimeError):
+                export_pages_to_pdf(self.pages[2:], str(self.root / "failed.pdf"))
+        self.assertEqual(set(self.root.iterdir()), before)
+
+    def test_worker_events(self):
+        events = []
+        worker = PdfStudioWorker(lambda event, value: events.append(event))
+        worker.start("load", [str(self.png)])
+        worker.thread.join(5)
+        self.assertEqual(events, ["stage", "progress", "complete"])
+        worker.start("load", [])
+        worker.thread.join(5)
+        self.assertEqual(events[-1], "error")

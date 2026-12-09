@@ -62,3 +62,18 @@ def edit(cfg, section, key, value, rid=None):
     else:
         raise ValueError("Giá trị không hợp lệ")
     setattr(obj, key, value)
+
+
+def studio_pages(sources, order):
+    """Resolve a WebKit selection without accepting replacement source paths."""
+    from dataclasses import replace
+    from uuid import uuid4
+
+    pages = []
+    for entry in order:
+        source = sources.get(entry["id"])
+        rotation = entry["rotation"]
+        if source is None or type(rotation) is not int or rotation not in (0, 90, 180, 270):
+            raise ValueError("Trang hoặc góc xoay không hợp lệ.")
+        pages.append(replace(source, id=uuid4().hex, rotation=rotation))
+    return pages
