@@ -15,6 +15,7 @@ const icons = {
   link: "M9 15l6-6M7 12l-2 2a4 4 0 0 0 6 6l3-3M17 12l2-2a4 4 0 0 0-6-6l-3 3",
   edit: "M4 16 17 3l4 4L8 20l-5 1Z M14 6l4 4",
   eye: "M2 12Q12-4 22 12Q12 28 2 12ZM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
+  shield: "M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4Z",
   power: "M12 2v10M6 5a9 9 0 1 0 12 0",
   plus: "M12 5v14M5 12h14",
   close: "M18 6 6 18M6 6l12 12",
@@ -92,11 +93,16 @@ document.addEventListener("click", e => {
   if (menu && menu.open && !menu.contains(e.target)) menu.open = false;
 });
 function edit(section, key, value) {
-  if (section === "app") model[key] = value;
-  else model[section][key] = value;
+  const modelValue = section === "chat" && key === "stop_keywords" ? String(value).split("\n") : value;
+  if (section === "app") model[key] = modelValue;
+  else model[section][key] = modelValue;
   send("edit", {section, key, value});
   highlights();
   if (section === "app" && key === "lang") applyLanguage();
+  if (section === "chat" && (key === "stop_guard_enabled" || key === "stop_keywords")) {
+    if (lastState && lastState.chat) delete lastState.chat.guard_stop;
+    renderGuard(lastState);
+  }
 }
 function highlights() {
   for (const b of all("[data-scale]")) b.classList.toggle("active", Number(b.dataset.scale) === model.gdrive.scale_factor);
@@ -164,6 +170,7 @@ function applyLanguage() {
   logs();
   if (fileIdRaw !== null) renderFileId();
   pdfStudio.refreshI18n();
+  renderGuard(lastState);
   if (lastState) render(lastState);
 }
 $("#theme").onchange = e => edit("app", "theme", e.target.selectedIndex);
@@ -235,6 +242,38 @@ function buildRules(rules) {
   renderIcons($("#rules"));
   I18N.apply($("#rules"));
 }
+function renderGuard(s) {
+  if (!model || !model.chat) return;
+  const running = !!(s && s.chat && s.chat.running);
+  const guardStop = !running && s && s.chat ? s.chat.guard_stop : null;
+  const enabled = !!model.chat.stop_guard_enabled;
+  const count = (model.chat.stop_keywords || []).filter(k => String(k).trim()).length;
+  $("#guardEnabled").disabled = running;
+  $("#guardKeywords").disabled = running;
+  const pill = $("#guardState");
+  if (guardStop) {
+    pill.textContent = I18N.t("guardStoppedPill");
+    pill.className = "pill error";
+  } else if (enabled && count > 0) {
+    pill.textContent = I18N.t("guardOn", {n: count});
+    pill.className = "pill ok";
+  } else {
+    pill.textContent = I18N.t("guardOff");
+    pill.className = "pill";
+  }
+  const alertBox = $("#guardAlert");
+  if (guardStop) {
+    alertBox.hidden = false;
+    alertBox.textContent = I18N.t("guardStoppedBanner", {
+      keyword: guardStop.keyword || "",
+      snippet: guardStop.snippet || "",
+    });
+  } else {
+    alertBox.hidden = true;
+    alertBox.textContent = "";
+  }
+}
+
 function renderRules(s) {
   const chat = s.chat;
   $("#chat .primary").disabled = s.testing || s.connecting === "restart";
@@ -260,6 +299,7 @@ function renderRules(s) {
   $("#chat .hero input[data-field='chat.max_duration_min']").disabled = chat.running;
   $("#activeRules").textContent = I18N.t("activeRulesCount", {n: active});
   $("#chat .hero .caption").title = chat.upcoming || "";
+  renderGuard(s);
 }
 let downloading = false;
 $("#url").oninput = () => send("identify", {raw: $("#url").value});

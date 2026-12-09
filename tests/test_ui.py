@@ -70,3 +70,28 @@ class NotificationTests(unittest.TestCase):
         with patch("core.duration.time.monotonic", side_effect=[0, 61]):
             worker._run_loop(ClickConfig(max_duration_min=1), "fake")
         event.assert_called_once_with("complete", "duration")
+
+    def test_chat_guard_stop_urgent_notification(self):
+        from gi.repository import Gio
+        from ui import window as win_mod
+        from ui.window import MainWindow
+
+        win = MainWindow.__new__(MainWindow)
+        win.cfg = AppConfig()
+        win.closing = win.hibernated = win.testing = win.connecting = False
+        win.ready = True
+        win.runs = {"chat": dict(start=0.0, since=0.0, delay=0.0, duration=0.0, limit=0, error=False)}
+        win.emit = Mock()
+        win.publish = Mock()
+        app = Mock()
+        win.get_application = Mock(return_value=app)
+        fake_note = Mock()
+        with patch.object(win_mod.Gio.Notification, "new", return_value=fake_note):
+            win.event("chat", "guard_stop", {"keyword": "captcha", "snippet": "verify now", "channel": "#bot"})
+
+        self.assertEqual(win.runs["chat"]["guard_stop"]["keyword"], "captcha")
+        self.assertFalse(win.runs["chat"]["error"])
+        fake_note.set_priority.assert_called_once_with(Gio.NotificationPriority.URGENT)
+        app.send_notification.assert_called_once_with("chat", fake_note)
+        win.emit.assert_any_call("unread", True)
+        win.emit.assert_any_call("notice", 'Đã tự dừng Auto Chat vì phát hiện "captcha".')

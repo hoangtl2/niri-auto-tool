@@ -39,6 +39,18 @@ def render_message_template(template: str, count: int, now: datetime | None = No
     return re.sub(r"\{(count|time|date|rand:([^{}]+))\}", replace, template)
 
 
+def match_stop_keyword(text: str, keywords: list[str]) -> str | None:
+    """Return the first matching stop keyword in normalized message text, or None."""
+    haystack = " ".join(text.lower().split())
+    if not haystack:
+        return None
+    for kw in keywords:
+        needle = " ".join(str(kw).lower().split())
+        if needle and needle in haystack:
+            return str(kw).strip()
+    return None
+
+
 @dataclass
 class CdpTarget:
     target_id: str
@@ -237,6 +249,58 @@ _CHECK_AND_PASTE_FALLBACK_JS = r"""
 """
 
 
+_READ_RECENT_MESSAGES_JS = r"""
+(() => {
+  const items = [...document.querySelectorAll('li[id^="chat-messages-"]')].slice(-25);
+  const messages = [];
+  for (const li of items) {
+    const m = li.id.match(/(\d+)$/);
+    if (!m) continue;
+    const parts = [];
+    for (const el of li.querySelectorAll('[id^="message-content-"], [id^="message-accessories-"]')) {
+      const t = (el.innerText || '').trim();
+      if (t) parts.push(t);
+    }
+    const text = parts.length ? parts.join('\n') : (li.innerText || '').trim();
+    if (text) messages.push({ id: m[1], text });
+  }
+  return { channel: document.title || '', messages };
+})()
+"""
+
+
+async def read_vesktop_recent_messages_async(
+    host: str = "127.0.0.1",
+    port: int = 9222,
+) -> tuple[str, list[tuple[int, str]]]:
+    """Read recent message IDs and text (including bot embeds) from the active Vesktop channel."""
+    target = discover_vesktop_target(host=host, port=port, timeout=2.0)
+    async with _CdpSession(target.ws_url) as cdp:
+        eval_res = await cdp.call(
+            "Runtime.evaluate",
+            {"expression": _READ_RECENT_MESSAGES_JS, "returnByValue": True},
+        )
+        val = eval_res.get("result", {}).get("value") or {}
+        channel = str(val.get("channel") or target.title)
+        out: list[tuple[int, str]] = []
+        for entry in val.get("messages") or []:
+            if not isinstance(entry, dict):
+                continue
+            raw_id = str(entry.get("id", ""))
+            text = str(entry.get("text", "")).strip()
+            if raw_id.isdigit() and text:
+                out.append((int(raw_id), text))
+        return channel, out
+
+
+def read_vesktop_recent_messages(
+    host: str = "127.0.0.1",
+    port: int = 9222,
+) -> tuple[str, list[tuple[int, str]]]:
+    """Synchronous wrapper around read_vesktop_recent_messages_async."""
+    return asyncio.run(read_vesktop_recent_messages_async(host=host, port=port))
+
+
 async def send_vesktop_message_async(
     message: str,
     host: str = "127.0.0.1",
@@ -387,6 +451,46 @@ class AutoChatWorker:
                 schedules.append(Schedule(rule, lines, start + offset, offset))
         failures = 0
         earliest = start
+        stop_keywords = cfg.active_stop_keywords()
+        seen_id: int | None = None
+        last_guard_check = 0.0
+        guarded_stop = False
+
+        def check_guard() -> dict | None:
+            nonlocal seen_id
+            if not stop_keywords:
+                return None
+            try:
+                channel_title, recent = read_vesktop_recent_messages(host=cfg.cdp_host, port=cfg.cdp_port)
+            except Exception:
+                return None
+            if seen_id is None:
+                seen_id = max((mid for mid, _ in recent), default=0)
+                return None
+            for mid, body in recent:
+                if mid <= seen_id:
+                    continue
+                seen_id = max(seen_id, mid)
+                hit = match_stop_keyword(body, stop_keywords)
+                if hit:
+                    return dict(
+                        keyword=hit,
+                        snippet=" ".join(body.split())[:140],
+                        channel=channel_title,
+                    )
+            return None
+
+        def trigger_guard(hit: dict) -> None:
+            nonlocal guarded_stop
+            guarded_stop = True
+            self._on_log(
+                f'[AutoChat · Dừng an toàn] Phát hiện "{hit["keyword"]}" tại {hit["channel"]}: {hit["snippet"]}'
+            )
+            self._event("guard_stop", hit)
+
+        if stop_keywords:
+            check_guard()
+            last_guard_check = monotonic()
 
         def publish():
             now = monotonic()
@@ -405,6 +509,11 @@ class AutoChatWorker:
                 if wait > 0:
                     if duration.wait(self._stop_event, min(wait, .25)):
                         break
+                    if stop_keywords and monotonic() - last_guard_check >= 1.5:
+                        last_guard_check = monotonic()
+                        if (hit := check_guard()) is not None:
+                            trigger_guard(hit)
+                            break
                     publish()
                     continue
                 rule = item.rule
@@ -415,6 +524,9 @@ class AutoChatWorker:
                 try:
                     with _SEND_LOCK:
                         if self._stop_event.is_set() or duration.expired():
+                            break
+                        if (hit := check_guard()) is not None:
+                            trigger_guard(hit)
                             break
                         channel = send_vesktop_message(msg, host=cfg.cdp_host, port=cfg.cdp_port)
                 except Exception as exc:
@@ -438,7 +550,7 @@ class AutoChatWorker:
                 if all(s.done for s in schedules):
                     break
                 self._on_status("Đang chạy", self.count)
-            if not self._stop_event.is_set():
+            if not self._stop_event.is_set() and not guarded_stop:
                 self._event("complete", "count" if all(s.done for s in schedules) else "duration")
         finally:
             self._on_status("Đã dừng", self.count)
