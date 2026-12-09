@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "niri-auto-tool"
+version = "1.0.0"
+description = "GTK desktop controls for Vesktop chat and focused clicks on Niri"
+requires-python = ">=3.14"
+dependencies = ["PyGObject", "websockets"]
+
+[project.scripts]
+niri-auto-tool = "niri_auto_tool.cli:main"
+
+[tool.setuptools]
+packages = ["core", "ui", "niri_auto_tool", "scripts"]
+
+[tool.setuptools.package-data]
+ui = ["*.css"]
+scripts = ["*.sh"]
+
+[tool.setuptools.data-files]
+"share/applications" = ["assets/dev.local.NiriAutoTool.desktop"]
+"share/icons/hicolor/scalable/apps" = ["assets/dev.local.NiriAutoTool.svg"]

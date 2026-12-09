@@ -1,0 +1,34 @@
+.hero {
+  background: @card_bg_color;
+  color: @window_fg_color;
+  border: 1px solid alpha(@window_fg_color, 0.10);
+  border-radius: 18px;
+  padding: 16px 18px 14px;
+  margin: 4px 18px 0;
+}
+.hero.status-running { border-color: alpha(@success_bg_color, 0.42); }
+.hero.status-countdown { border-color: alpha(@warning_bg_color, 0.45); }
+.hero.status-error { border-color: alpha(@error_bg_color, 0.55); }
+.badge, .channel {
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-weight: 600;
+  background: alpha(@window_fg_color, 0.07);
+}
+.status-idle .badge { background: alpha(@window_fg_color, 0.09); }
+.status-running .badge { background: alpha(@success_bg_color, 0.19); }
+.status-countdown .badge { background: alpha(@warning_bg_color, 0.19); }
+.status-error .badge, button.unread { background: alpha(@error_bg_color, 0.20); }
+.channel, button.token { background: alpha(@accent_bg_color, 0.12); }
+button.token { padding: 4px 10px; min-height: 22px; }
+button.token:hover { background: alpha(@accent_bg_color, 0.24); }
+.hero button.pill { padding: 8px 16px; }
+.hero progressbar trough, .hero progressbar progress { min-height: 4px; border-radius: 4px; }
+.status-running progress { background: @success_bg_color; }
+.status-countdown progress { background: @warning_bg_color; }
+.status-error progress { background: @error_bg_color; }
+.numbers, .hero, .log, spinbutton { font-variant-numeric: tabular-nums; }
+.total { font-weight: 800; font-size: 2.15em; }
+.presets { margin: 8px 18px; }
+.preview { margin: 6px 2px 14px; }
+.log { padding: 8px; border-radius: 10px; }

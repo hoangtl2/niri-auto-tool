@@ -1,0 +1,43 @@
+#!/bin/bash
+set -eu
+cd -- "$(dirname -- "$0")"
+prefix="$HOME/.local"
+app="$prefix/lib/niri-auto-tool"
+id=dev.local.NiriAutoTool
+icons="$prefix/share/icons/hicolor"
+install -d "$prefix/bin" "$app" "$prefix/share/applications" "$icons/scalable/apps"
+for dir in core ui niri_auto_tool scripts; do
+    install -d "$app/$dir"
+done
+for file in main.py core/*.py ui/*.py niri_auto_tool/*.py ui/*.css; do
+    install -m644 "$file" "$app/$file"
+done
+install -m755 scripts/*.sh "$app/scripts/"
+cat > "$prefix/bin/niri-auto-tool" <<'WRAPPER'
+#!/bin/sh
+exec /usr/bin/python3 "$HOME/.local/lib/niri-auto-tool/main.py" "$@"
+WRAPPER
+chmod 755 "$prefix/bin/niri-auto-tool"
+install -m644 "assets/$id.svg" "$icons/scalable/apps/"
+desktop="$prefix/share/applications/$id.desktop"
+while IFS= read -r line; do
+    if [[ $line == Exec=* ]]; then
+        printf 'Exec="%s/bin/niri-auto-tool"\n' "$prefix"
+    else
+        printf '%s\n' "$line"
+    fi
+done < "assets/$id.desktop" > "$desktop"
+if command -v update-desktop-database >/dev/null; then
+    update-desktop-database "$prefix/share/applications" || true
+fi
+if command -v gtk-update-icon-cache >/dev/null; then
+    gtk-update-icon-cache -ft "$icons" || true
+fi
+cat <<KDL
+# ~/.config/niri/config.kdl
+binds {
+    Mod+Shift+F8 { spawn "$prefix/bin/niri-auto-tool" "--toggle-chat"; }
+    Mod+Shift+F9 { spawn "$prefix/bin/niri-auto-tool" "--toggle-click"; }
+    Mod+Shift+F10 { spawn "$prefix/bin/niri-auto-tool" "--stop-all"; }
+}
+KDL

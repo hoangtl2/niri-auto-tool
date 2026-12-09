@@ -13,11 +13,71 @@
 
 ---
 
-## Cách chạy
+## Cài đặt trên Fedora + Niri
+
+Cần Python 3.14, PyGObject, GTK4, Libadwaita và websockets của hệ thống.
+Nếu thiếu, cài trước bằng `sudo dnf install python3 python3-gobject gtk4 libadwaita python3-websockets`.
 
 ```bash
-python3 main.py
+./install.sh
+~/.local/bin/niri-auto-tool
 ```
+
+Trình cài đặt chạy ngoại tuyến, không cần pip. Mở **Niri Auto Tool** từ Fuzzel,
+Rofi, Wofi hoặc GNOME. Chạy lại `./install.sh` để cập nhật.
+`./uninstall.sh` gỡ ứng dụng và giữ cấu hình. Khi phát triển, dùng `python3 main.py`.
+
+## Điều khiển từ Niri và Waybar
+
+Thêm `~/.local/bin` vào PATH của phiên Niri hoặc dùng đường dẫn tuyệt đối do
+trình cài đặt in ra. Thêm các phím sau vào `~/.config/niri/config.kdl` (gộp vào
+khối `binds` nếu đã có).
+
+```kdl
+binds {
+    Mod+Shift+F8 { spawn "niri-auto-tool" "--toggle-chat"; }
+    Mod+Shift+F9 { spawn "niri-auto-tool" "--toggle-click"; }
+    Mod+Shift+F10 { spawn "niri-auto-tool" "--stop-all"; }
+}
+```
+
+Mở ứng dụng trước khi bật/tắt chat, click hoặc dừng cả hai. Chạy lại
+`niri-auto-tool` để hiện cửa sổ. Xem trạng thái bằng `niri-auto-tool --status`.
+IPC dùng `$XDG_RUNTIME_DIR/niri-auto-tool.sock`, dự phòng `/tmp/niri-auto-tool-<uid>.sock`.
+Khi ứng dụng đóng, trạng thái vẫn trả về Idle và mã thoát 0.
+
+Thêm `custom/niri-auto` vào danh sách module Waybar và khai báo trong cấu hình JSONC.
+
+```jsonc
+"custom/niri-auto": {
+    "exec": "niri-auto-tool --status --json",
+    "return-type": "json",
+    "interval": 2,
+    "on-click": "niri-auto-tool --stop-all"
+}
+```
+
+## Cấu hình và mẫu tin nhắn
+
+Ứng dụng chuyển cấu hình cũ sang preset `Default` khi lưu lần tiếp theo.
+Chọn preset ở đầu cửa sổ. Menu bên cạnh cho phép nhân bản, đổi tên hoặc xóa.
+Khi chuyển preset, ứng dụng lưu cả hai tab. Dừng các tác vụ trước khi đổi preset.
+Bấm vào biến dưới ô soạn tin để chèn tại con trỏ và xem trước dòng đầu.
+
+**Ctrl+1** và **Ctrl+2** chuyển tab, **Ctrl+Enter** bật/tắt tác vụ hiện tại,
+**Ctrl+L** mở nhật ký. Bật **Chạy ngầm khi đóng cửa sổ** trong menu để ẩn
+cửa sổ khi tác vụ đang chạy. Mở ứng dụng lần nữa để hiện lại hoặc dùng
+**Ctrl+Q** để dừng và thoát hẳn. Ứng dụng gửi thông báo khi tự dừng hoặc
+khi gửi lỗi ba lần liên tiếp.
+
+Mỗi tab có thời gian tự dừng riêng
+(`max_duration_min`, tính cả đếm ngược, 0 nghĩa là không giới hạn).
+Thao tác đang thực hiện có thể hoàn tất trước khi dừng.
+
+Ví dụ `Xin chào {rand:bạn|mọi người}! #{count} — {date} {time} {rand:🌞|🌙}`.
+Số thứ tự bắt đầu từ 1, ngày theo YYYY-MM-DD, giờ địa phương theo HH:MM:SS.
+Mỗi nhóm ngẫu nhiên được chọn riêng. Nếu Vesktop tải lại, ứng dụng ghi số lần
+lỗi liên tiếp và thử lại ở chu kỳ tiếp theo.
 
 ## Hướng dẫn dùng Auto Chat với Vesktop (Flatpak)
 

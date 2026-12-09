@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Niri Auto Tool
+Comment=Control Vesktop chat and focused auto-clicking
+Exec=niri-auto-tool
+Icon=dev.local.NiriAutoTool
+Terminal=false
+Categories=Utility;
+Keywords=Niri;Vesktop;Chat;Click;

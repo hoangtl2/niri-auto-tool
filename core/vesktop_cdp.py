@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+import re
+from datetime import datetime
 import threading
 import urllib.error
 import urllib.request
@@ -17,7 +19,19 @@ from typing import Callable
 
 import websockets
 
+from .duration import Duration
 from .config import ChatConfig
+
+
+def render_message_template(template: str, count: int, now: datetime | None = None) -> str:
+    now = now or datetime.now()
+    values = {"count": str(count), "time": now.strftime("%H:%M:%S"), "date": now.date().isoformat()}
+
+    def replace(match: re.Match) -> str:
+        options = match.group(2)
+        return random.choice(options.split("|")) if options is not None else values[match.group(1)]
+
+    return re.sub(r"\{(count|time|date|rand:([^{}]+))\}", replace, template)
 
 
 @dataclass
@@ -240,9 +254,11 @@ class AutoChatWorker:
         on_log: Callable[[str], None] | None = None,
         on_status: Callable[[str, int], None] | None = None,
         on_stopped: Callable[[], None] | None = None,
+        on_event: Callable[[str, object], None] | None = None,
     ) -> None:
         self._on_log = on_log or (lambda _msg: None)
         self._on_status = on_status or (lambda _state, _count: None)
+        self._event = on_event or (lambda name, value: None)
         self._on_stopped = on_stopped or (lambda: None)
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -251,6 +267,10 @@ class AutoChatWorker:
     @property
     def is_running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
+
+    @property
+    def count(self) -> int:
+        return self._sent_count
 
     def start(self, cfg: ChatConfig) -> None:
         if self.is_running:
@@ -272,13 +292,14 @@ class AutoChatWorker:
         self._stop_event.set()
 
     def _run_loop(self, cfg: ChatConfig, messages: list[str]) -> None:
-        idx = 0
+        duration = Duration(cfg.max_duration_min)
+        failures = 0
         self._on_log(
             f"[AutoChat] Bắt đầu (chu kỳ {cfg.interval_sec:.1f}s ± {cfg.jitter_sec:.1f}s, "
             f"{len(messages)} câu, cổng {cfg.cdp_port})."
         )
         try:
-            while not self._stop_event.is_set():
+            while not self._stop_event.is_set() and not duration.expired():
                 if cfg.max_count > 0 and self._sent_count >= cfg.max_count:
                     self._on_log(f"[AutoChat] Đã đạt giới hạn {cfg.max_count} tin. Tự động dừng.")
                     break
@@ -286,29 +307,41 @@ class AutoChatWorker:
                 if cfg.random_order:
                     msg = random.choice(messages)
                 else:
-                    msg = messages[idx % len(messages)]
-                    idx += 1
+                    msg = messages[self._sent_count % len(messages)]
+                msg = render_message_template(msg, self._sent_count + 1)
 
                 try:
                     channel = send_vesktop_message(msg, host=cfg.cdp_host, port=cfg.cdp_port)
+                    if failures:
+                        self._on_log(f"[AutoChat] Đã kết nối lại sau {failures} lần lỗi.")
+                    failures = 0
                     self._sent_count += 1
+                    self._event("channel", channel)
                     preview = msg if len(msg) <= 45 else msg[:42] + "..."
                     self._on_log(f"[AutoChat] #{self._sent_count} -> ({channel}): {preview}")
                 except Exception as exc:
-                    self._on_log(f"[AutoChat] Lỗi gửi tin: {exc}")
+                    failures += 1
+                    self._event("failure", failures)
+                    self._on_log(f"[AutoChat] Lỗi liên tiếp {failures}: {exc}. Sẽ thử lại.")
 
                 if cfg.max_count > 0 and self._sent_count >= cfg.max_count:
                     self._on_log(f"[AutoChat] Hoàn thành {cfg.max_count} tin.")
                     break
 
                 delay = compute_next_delay(cfg.interval_sec, cfg.jitter_sec)
+                self._event("interval", delay)
                 remaining = delay
                 while remaining > 0 and not self._stop_event.is_set():
                     self._on_status(f"Chờ {remaining:.1f}s trước tin tiếp theo", self._sent_count)
                     step = min(0.25, remaining)
-                    if self._stop_event.wait(step):
+                    if duration.wait(self._stop_event, step):
                         break
                     remaining -= step
         finally:
+            if not self._stop_event.is_set():
+                if cfg.max_count and self.count >= cfg.max_count:
+                    self._event("complete", "count")
+                elif duration.reached:
+                    self._event("complete", "duration")
             self._on_status("Đã dừng", self._sent_count)
             self._on_stopped()
