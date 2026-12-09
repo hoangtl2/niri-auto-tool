@@ -78,7 +78,8 @@ def inspect_and_load_files(paths: list[str], *, emit=None) -> list[PageItem]:
             emit("stage", f"Đang đọc {path.name}…")
         if path.suffix.lower() == ".pdf":
             with TemporaryDirectory() as tmp:
-                _run("pdftoppm", "-jpeg", "-scale-to", "200", path, Path(tmp) / "preview")
+                _run("pdftoppm", "-jpeg", "-jpegopt", "quality=76", "-scale-to", "180",
+                     path, Path(tmp) / "preview")
                 thumbs = sorted(Path(tmp).glob("preview-*.jpg"),
                                 key=lambda p: int(p.stem.split("-")[-1]))
                 if not thumbs:
@@ -88,9 +89,9 @@ def inspect_and_load_files(paths: list[str], *, emit=None) -> list[PageItem]:
                                           f"{path.name} · tr. {number}", _thumb(thumb.read_bytes())))
         else:
             with _image(path) as img:
-                img.thumbnail((200, 200))
+                img.thumbnail((180, 180))
                 data = io.BytesIO()
-                img.save(data, "JPEG", quality=86)
+                img.save(data, "JPEG", quality=76)
                 items.append(PageItem(uuid4().hex, "image", str(path), 1, 0,
                                       path.name, _thumb(data.getvalue())))
         _notify(emit, index, len(paths))

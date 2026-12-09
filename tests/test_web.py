@@ -89,3 +89,104 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             edit(cfg, "app", "lang", "fr")
         self.assertEqual(cfg, AppConfig())
+
+
+class LowMemoryWindowTests(unittest.TestCase):
+    def test_low_memory_webview_settings(self):
+        import gi
+        gi.require_version("Gdk", "4.0")
+        gi.require_version("WebKit", "6.0")
+        from gi.repository import Gdk, WebKit
+        if Gdk.Display.get_default() is None:
+            self.skipTest("No graphical display available")
+        from ui.window import build_low_memory_webview
+
+        web, ctx, session, manager, signals = build_low_memory_webview(
+            lambda *a: None, lambda *a: False, lambda *a: None
+        )
+        try:
+            self.assertEqual(ctx.get_cache_model(), WebKit.CacheModel.DOCUMENT_VIEWER)
+            self.assertFalse(ctx.get_spell_checking_enabled())
+            self.assertTrue(session.is_ephemeral())
+            settings = web.get_settings()
+            for prop in (
+                "enable-page-cache", "enable-offline-web-application-cache",
+                "enable-webgl", "enable-webaudio",
+                "enable-webrtc", "enable-media", "enable-mediasource",
+                "enable-media-stream", "enable-encrypted-media",
+                "enable-site-specific-quirks", "enable-2d-canvas-acceleration",
+            ):
+                self.assertFalse(settings.get_property(prop), prop)
+        finally:
+            for obj, hid in signals:
+                obj.disconnect(hid)
+            web.terminate_web_process()
+
+    def test_dynamic_tick_and_hibernation_lifecycle(self):
+        from ui import window as win_mod
+        from ui.window import MainWindow
+
+        win = MainWindow.__new__(MainWindow)
+        win.cfg = AppConfig()
+        win.cfg.background = True
+        win.ready = True
+        win.closing = win.testing = win.connecting = win.hibernated = False
+        win.timer = 0
+        win.poll = 200
+        win.was_busy = True
+        win.workers = {"chat": Mock(is_running=False), "click": Mock(is_running=False)}
+        win.studio = Mock(operation=None)
+        win.drive = Mock(is_running=False)
+        sig_obj = Mock()
+        fake_web = Mock()
+        win.web = fake_web
+        win._web_context = object()
+        win._network_session = object()
+        win._user_content_manager = object()
+        win._web_signals = ((sig_obj, 77),)
+        win.set_content = Mock()
+        win.set_visible = Mock()
+        win.publish = Mock()
+        win._mount_webview = Mock()
+
+        with (
+            patch.object(win_mod.GLib, "timeout_add", return_value=101) as add_tick,
+            patch.object(win_mod.GLib, "timeout_add_seconds", return_value=202) as add_poll,
+            patch.object(win_mod.GLib, "source_remove") as remove_src,
+            patch.object(win_mod, "save_config") as save_cfg,
+        ):
+            win._ensure_tick()
+            self.assertEqual(win.timer, 101)
+            win._ensure_tick()
+            add_tick.assert_called_once()
+
+            # Once workers are idle, tick publishes final state and stops itself
+            self.assertFalse(win.tick())
+            self.assertEqual(win.timer, 0)
+            win.publish.assert_called_once()
+
+            # Close in background while busy -> hides window and hibernates WebView
+            win.workers["chat"].is_running = True
+            win.timer = 105
+            self.assertTrue(win.close_request(win))
+            save_cfg.assert_called_once()
+            win.set_visible.assert_called_once_with(False)
+            self.assertTrue(win.hibernated)
+            self.assertFalse(win.ready)
+            self.assertIsNone(win.web)
+            sig_obj.disconnect.assert_called_once_with(77)
+            fake_web.terminate_web_process.assert_called_once()
+            remove_src.assert_any_call(105)
+            remove_src.assert_any_call(200)
+
+            # Tick must not start while hibernated
+            win._ensure_tick()
+            self.assertEqual(win.timer, 0)
+
+            # Waking up while busy remounts webview, restarts poll & tick
+            win.wake_ui()
+            self.assertFalse(win.hibernated)
+            win._mount_webview.assert_called_once()
+            add_poll.assert_called_once()
+            self.assertEqual(win.poll, 202)
+            self.assertEqual(win.timer, 101)

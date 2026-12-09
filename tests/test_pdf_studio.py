@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -15,6 +15,7 @@ from core.pdf_studio import (
     PdfStudioWorker, export_pages_to_images, export_pages_to_pdf, inspect_and_load_files,
 )
 from ui.bridge import studio_pages
+from ui.studio import Studio
 
 
 class StudioTests(unittest.TestCase):
@@ -117,3 +118,39 @@ class StudioTests(unittest.TestCase):
         worker.start("load", [])
         worker.thread.join(5)
         self.assertEqual(events[-1], "error")
+
+    def test_studio_sync_release_and_restore(self):
+        win = Mock()
+        win.web = None
+        win.closing = False
+        studio = Studio(win)
+        studio.operation = "load"
+        studio.event("complete", self.pages[:2])
+        self.assertEqual(len(studio.sources), 2)
+        self.assertEqual(len(studio.layout), 2)
+
+        p1, p2 = self.pages[0], self.pages[1]
+        studio.handle({
+            "action": "pdf_sync",
+            "pages": [
+                {"id": p2.id, "rotation": 90, "selected": True},
+                {"id": p1.id, "rotation": 180, "selected": False},
+                {"id": p2.id, "rotation": 270, "selected": False},
+                {"id": "unknown", "rotation": 0, "selected": True},
+                {"id": p1.id, "rotation": 45, "selected": False},
+            ],
+        })
+        restored = studio.restore_payload()
+        self.assertEqual(
+            [(item["id"], item["rotation"], item["selected"]) for item in restored],
+            [(p2.id, 90, True), (p1.id, 180, False), (p2.id, 270, False)],
+        )
+        self.assertEqual(restored[0]["thumb_data_url"], p2.thumb_data_url)
+
+        studio.handle({"action": "pdf_release", "ids": [p1.id]})
+        self.assertNotIn(p1.id, studio.sources)
+        self.assertEqual([item["id"] for item in studio.restore_payload()], [p2.id, p2.id])
+
+        studio.handle({"action": "pdf_release", "ids": [p2.id]})
+        self.assertEqual(studio.sources, {})
+        self.assertEqual(studio.layout, [])

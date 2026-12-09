@@ -1,5 +1,6 @@
 """Native application lifecycle and local-only WebKit bridge."""
 
+import gc
 import json
 import shlex
 import threading
@@ -36,16 +37,65 @@ INDEX = (UI / "web/index.html").as_uri()
 THEME_BG = ("#0c1118", "#0a100e", "#151311", "#0a0a0c", "#eef2ea")
 
 
+def build_low_memory_webview(message_handler, policy_handler, recover_handler):
+    """Create an ephemeral WebKitGTK 6.0 WebView tuned for minimal RAM footprint."""
+    pressure = WebKit.MemoryPressureSettings.new()
+    pressure.set_memory_limit(140)
+    pressure.set_strict_threshold(0.80)
+    pressure.set_conservative_threshold(0.55)
+    pressure.set_kill_threshold(0.0)
+    pressure.set_poll_interval(5.0)
+
+    context = WebKit.WebContext(memory_pressure_settings=pressure)
+    context.set_cache_model(WebKit.CacheModel.DOCUMENT_VIEWER)
+    context.set_spell_checking_enabled(False)
+
+    session = WebKit.NetworkSession.new_ephemeral()
+    session.set_memory_pressure_settings(pressure)
+
+    settings = WebKit.Settings(
+        enable_page_cache=False,
+        enable_offline_web_application_cache=False,
+        enable_dns_prefetching=False,
+        enable_webgl=False,
+        enable_webaudio=False,
+        enable_webrtc=False,
+        enable_media=False,
+        enable_mediasource=False,
+        enable_media_stream=False,
+        enable_encrypted_media=False,
+        enable_site_specific_quirks=False,
+        enable_2d_canvas_acceleration=False,
+    )
+
+    manager = WebKit.UserContentManager()
+    manager.register_script_message_handler("niriBridge", None)
+    web = WebKit.WebView(
+        web_context=context,
+        network_session=session,
+        user_content_manager=manager,
+        settings=settings,
+    )
+    signals = (
+        (manager, manager.connect("script-message-received::niriBridge", message_handler)),
+        (web, web.connect("decide-policy", policy_handler)),
+        (web, web.connect("web-process-terminated", recover_handler)),
+    )
+    return web, context, session, manager, signals
+
+
 class MainWindow(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Niri Auto Tool")
         self.set_default_size(1220, 800)
         self.cfg = load_config()
-        self.ready = self.closing = self.testing = self.connecting = False
+        self.ready = self.closing = self.testing = self.connecting = self.hibernated = False
         self.logs = deque(maxlen=500)
         self.channel = ""
         self.probe = 0
         self.pending = 0
+        self.timer = 0
+        self.poll = 0
         self.runs = {}
         self.download = {"running": False}
         self.drive = GDriveDownloadWorker(lambda e, v: GLib.idle_add(self.drive_event, e, v))
@@ -68,26 +118,70 @@ class MainWindow(Adw.ApplicationWindow):
         css.load_from_path(str(UI / "style.css"))
         Gtk.StyleContext.add_provider_for_display(self.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.add_css_class("niri")
-        manager = WebKit.UserContentManager()
-        manager.register_script_message_handler("niriBridge", None)
-        manager.connect("script-message-received::niriBridge", self.message)
-        self.web = WebKit.WebView(user_content_manager=manager)
-        self.web.connect("decide-policy", self.policy)
-        self.web.connect("web-process-terminated", self.recover)
+        self.web = self._web_context = self._network_session = self._user_content_manager = None
+        self._web_signals = ()
+        self.studio = Studio(self)
+        self._mount_webview()
+        self.connect("close-request", self.close_request)
+        self.poll = GLib.timeout_add_seconds(6, self.refresh)
+
+    def _mount_webview(self):
+        self.web, self._web_context, self._network_session, self._user_content_manager, self._web_signals = (
+            build_low_memory_webview(self.message, self.policy, self.recover)
+        )
         self.appearance()
         self.set_content(self.web)
-        self.studio = Studio(self)
-        self.connect("close-request", self.close_request)
+        self.studio.attach_view(self.web)
         self.web.load_uri(INDEX)
-        self.timer = GLib.timeout_add(150, self.tick)
-        self.poll = GLib.timeout_add_seconds(6, self.refresh)
+
+    def _ensure_tick(self):
+        if not self.timer and not self.hibernated and not self.closing:
+            self.timer = GLib.timeout_add(150, self.tick)
+
+    def hibernate_ui(self):
+        if self.hibernated or self.closing:
+            return
+        self.hibernated = True
+        self.ready = False
+        for attr in ("timer", "poll"):
+            source = getattr(self, attr, 0)
+            if source:
+                GLib.source_remove(source)
+                setattr(self, attr, 0)
+        for obj, handler_id in self._web_signals:
+            try:
+                obj.disconnect(handler_id)
+            except Exception:
+                pass
+        self._web_signals = ()
+        web = self.web
+        self.web = None
+        self.set_content(None)
+        if web is not None:
+            web.terminate_web_process()
+        self._web_context = None
+        self._network_session = None
+        self._user_content_manager = None
+        gc.collect()
+
+    def wake_ui(self):
+        if self.closing:
+            return
+        if not self.hibernated and self.web is not None:
+            return
+        self.hibernated = False
+        self._mount_webview()
+        if not self.poll:
+            self.poll = GLib.timeout_add_seconds(6, self.refresh)
+        if self.busy():
+            self._ensure_tick()
 
     def tr(self, vi: str, en: str) -> str:
         return en if self.cfg.lang == "en" else vi
 
     def recover(self, view, reason):
         self.ready = False
-        if not self.closing:
+        if not self.closing and not self.hibernated and view is self.web:
             view.load_uri(INDEX)
 
     def policy(self, view, decision, kind):
@@ -102,13 +196,15 @@ class MainWindow(Adw.ApplicationWindow):
             self.add_css_class("glass")
         else:
             self.remove_css_class("glass")
+        if self.web is None:
+            return
         idx = self.cfg.theme if 0 <= self.cfg.theme < len(THEME_BG) else 0
         color = Gdk.RGBA()
         color.parse("transparent" if self.cfg.glass else THEME_BG[idx])
         self.web.set_background_color(color)
 
     def emit(self, name, payload):
-        if self.ready and not self.closing:
+        if self.ready and not self.closing and not self.hibernated and self.web is not None:
             self.web.evaluate_javascript(script(name, payload), -1, None, None, None, None, None)
 
     def log(self, text, error=False):
@@ -124,7 +220,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.emit("preview", [rule.id, preview("\n".join(rule.messages))])
 
     def message(self, manager, value):
-        if self.web.get_uri() == INDEX:
+        if self.web is not None and self.web.get_uri() == INDEX:
             GLib.idle_add(self.handle, value.to_string())
 
     def handle(self, raw):
@@ -136,13 +232,16 @@ class MainWindow(Adw.ApplicationWindow):
             if action == "ready":
                 self.ready = True
                 self.studio.send("directory", str(self.studio.directory))
-                if self.studio.sources:
-                    self.studio.send("append", [asdict(p) for p in self.studio.sources.values()])
+                payload = self.studio.restore_payload()
+                if payload:
+                    self.studio.send("append", payload)
                 if self.studio.operation:
                     self.studio.send("start", self.studio.operation)
                 self.form()
                 self.emit("history", list(self.logs))
                 self.refresh()
+                if self.busy():
+                    self._ensure_tick()
             elif action.startswith("pdf_"):
                 self.studio.handle(data)
                 return
@@ -317,6 +416,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.testing = True
         else:
             self.connecting = action
+        if action != "poll":
+            self._ensure_tick()
 
         def work():
             try:
@@ -362,6 +463,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.runs[key] = dict(start=now, since=now, delay=getattr(cfg, "start_delay_sec", 0),
                               duration=cfg.max_duration_min * 60, limit=getattr(cfg, "max_clicks", 0),
                               error=False)
+        self._ensure_tick()
         self.publish()
 
     def event(self, key, event, value):
@@ -391,8 +493,15 @@ class MainWindow(Adw.ApplicationWindow):
         self.publish()
 
     def tick(self):
-        if self.busy() or getattr(self, "was_busy", False):
+        if self.hibernated or self.closing:
+            self.timer = 0
+            return False
+        active = self.busy()
+        if active or getattr(self, "was_busy", False):
             self.publish()
+        if not active:
+            self.timer = 0
+            return False
         return True
 
     def publish(self):
@@ -460,17 +569,30 @@ class MainWindow(Adw.ApplicationWindow):
         for source in (self.timer, self.poll, self.pending):
             if source:
                 GLib.source_remove(source)
+        self.timer = self.poll = self.pending = 0
         for worker in self.workers.values():
             worker.stop()
         if self.ipc:
             self.ipc.stop()
             self.ipc = None
+        for obj, handler_id in self._web_signals:
+            try:
+                obj.disconnect(handler_id)
+            except Exception:
+                pass
+        self._web_signals = ()
+        if self.web is not None:
+            self.set_content(None)
+            self.web.terminate_web_process()
+            self.web = None
+        self._web_context = self._network_session = self._user_content_manager = None
         self.save()
 
     def close_request(self, _window):
         if self.cfg.background and (self.studio.operation or self.drive.is_running or self.busy()):
             save_config(self.cfg)
             self.set_visible(False)
+            self.hibernate_ui()
             return True
         self.shutdown()
         return False
@@ -484,4 +606,6 @@ class NiriAutoToolApp(Adw.Application):
     def do_activate(self) -> None:
         if self.win is None:
             self.win = MainWindow(self)
+        else:
+            self.win.wake_ui()
         self.win.present()

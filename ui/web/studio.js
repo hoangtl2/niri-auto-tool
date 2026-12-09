@@ -7,7 +7,9 @@ function createStudio(send, navigate) {
   const cards = new Map();
   const options = {fit: "original", compress: "none", format: "png", dpi: 150};
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
-  const EASE = "cubic-bezier(.22,1,.36,1)";
+  const EASE_OUT = "cubic-bezier(.23,1,.32,1)";
+  const EASE_SPRING = "cubic-bezier(.22,1.18,.36,1)";
+  const EASE_LAND = "cubic-bezier(.2,1.16,.32,1)";
   const OP_TITLE_KEYS = {
     back: "moveLeftTitle",
     forward: "moveRightTitle",
@@ -38,6 +40,12 @@ function createStudio(send, navigate) {
       byId(id).disabled = busy || !pages.length;
     byId("pickPages").disabled = byId("dropPages").disabled = busy;
     grid.inert = byId("exportSettings").inert = busy;
+  }
+
+  function syncLayout() {
+    send("pdf_sync", {
+      pages: pages.map(({id, rotation, selected}) => ({id, rotation, selected})),
+    });
   }
 
   function release(removed) {
@@ -110,36 +118,66 @@ function createStudio(send, navigate) {
     });
   }
 
-  function flip(mutate, {duration = 300, skip} = {}) {
+  function flip(mutate, {duration = null, skip, staggerOrigin} = {}) {
     const first = new Map();
     for (const [k, el] of cards) {
       if (el !== skip) first.set(k, el.getBoundingClientRect());
     }
     mutate();
+    for (const el of cards.values()) el._flip?.cancel();
     const gridRect = grid.getBoundingClientRect();
     const slots = [];
+    const moved = [];
     for (const page of pages) {
       const k = page.key;
       const el = cards.get(k);
       if (!el) continue;
       const a = first.get(k);
-      el._flip?.cancel();
       const b = el.getBoundingClientRect();
-      slots.push({
+      const slot = {
         key: k,
         left: b.left - gridRect.left,
         top: b.top - gridRect.top,
         width: b.width,
         height: b.height,
-      });
+      };
+      slots.push(slot);
       if (!a || el === skip || reduce.matches) continue;
       const dx = a.left - b.left, dy = a.top - b.top;
-      if (!dx && !dy) continue;
-      el._flip = el.animate(
-        [{transform: `translate(${dx}px,${dy}px)`}, {transform: "none"}],
-        {duration, easing: EASE}
-      );
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+      const cx = slot.left + slot.width / 2;
+      const cy = slot.top + slot.height / 2;
+      const distFromOrigin = staggerOrigin
+        ? Math.hypot(cx - staggerOrigin.x, cy - staggerOrigin.y)
+        : 0;
+      moved.push({el, dx, dy, distFromOrigin});
     }
+    if (staggerOrigin && moved.length > 1) {
+      moved.sort((u, v) => u.distFromOrigin - v.distFromOrigin);
+    }
+    moved.forEach(({el, dx, dy}, rank) => {
+      const dist = Math.hypot(dx, dy);
+      const dur = duration ?? Math.round(Math.min(340, Math.max(210, 185 + dist * 0.22)));
+      const delay = staggerOrigin && moved.length > 1
+        ? (rank === 0 ? 0 : Math.min(68, Math.round(rank * 15 * Math.pow(0.88, rank))))
+        : 0;
+      const keyframes = dist > 36
+        ? [
+            {transform: `translate3d(${dx}px,${dy}px,0) scale(1)`},
+            {transform: `translate3d(${(dx * 0.36).toFixed(2)}px,${(dy * 0.36 - 3).toFixed(2)}px,0) scale(0.985)`, offset: 0.45},
+            {transform: "translate3d(0,0,0) scale(1)"},
+          ]
+        : [
+            {transform: `translate3d(${dx}px,${dy}px,0)`},
+            {transform: "translate3d(0,0,0)"},
+          ];
+      el._flip = el.animate(keyframes, {
+        duration: dur,
+        delay,
+        easing: EASE_SPRING,
+        fill: delay ? "backwards" : "none",
+      });
+    });
     return slots;
   }
 
@@ -155,14 +193,15 @@ function createStudio(send, navigate) {
     (action && !action.disabled ? action : target.querySelector("input")).focus();
   }
 
-  function movePage(from, to, duration = 300) {
+  function movePage(from, to, duration = null, staggerOrigin = null, skip = null) {
     if (from === to || to < 0 || to >= pages.length) return [];
     const slots = flip(() => {
       pages.splice(to, 0, pages.splice(from, 1)[0]);
       syncDomOrder();
       updateBadges();
-    }, {duration});
+    }, {duration, staggerOrigin, skip});
     summary();
+    syncLayout();
     return slots;
   }
 
@@ -190,12 +229,17 @@ function createStudio(send, navigate) {
       startY,
       clientX: startX,
       clientY: startY,
+      lastClientX: startX,
+      lastClientY: startY,
+      lastNow: 0,
+      smoothVx: 0,
+      rot: 0,
+      scale: 1,
+      scaleVel: 0,
       startRect: null,
       avatar: null,
       slots: [],
       rafId: 0,
-      liftStart: 0,
-      liftRatio: 0,
       tx: 0,
       ty: 0,
     };
@@ -211,13 +255,16 @@ function createStudio(send, navigate) {
 
     function activate() {
       state.active = true;
-      for (const el of cards.values()) el._flip?.finish();
+      for (const el of cards.values()) {
+        el.classList.remove("just-landed");
+        el._flip?.finish();
+      }
       const rect = card.getBoundingClientRect();
       state.startRect = rect;
       state.slots = measureSlots();
 
       const avatar = card.cloneNode(true);
-      avatar.classList.remove("placeholder");
+      avatar.classList.remove("placeholder", "just-landed");
       avatar.classList.add("drag-avatar");
       const avCheck = avatar.querySelector("input");
       if (avCheck) avCheck.checked = page.selected;
@@ -237,7 +284,9 @@ function createStudio(send, navigate) {
       card.classList.add("placeholder");
       document.body.classList.add("dragging-page");
       try { card.setPointerCapture(pointerId); } catch {}
-      state.liftStart = performance.now();
+      state.lastNow = performance.now();
+      state.lastClientX = state.clientX;
+      state.lastClientY = state.clientY;
       state.rafId = requestAnimationFrame(tick);
     }
 
@@ -248,16 +297,30 @@ function createStudio(send, navigate) {
       state.tx = dx;
       state.ty = dy;
       if (reduce.matches) {
-        state.liftRatio = 1;
+        state.rot = 0;
+        state.scale = 1.02;
         state.avatar.style.transform = `translate3d(${dx}px,${dy}px,0) scale(1.02)`;
         return;
       }
-      const raw = Math.min(1, (now - state.liftStart) / 180);
-      const t = 1 - Math.pow(1 - raw, 3);
-      state.liftRatio = t;
-      const s = 1 + 0.04 * t;
-      const r = -1.2 * t;
-      state.avatar.style.transform = `translate3d(${dx}px,${dy}px,0) scale(${s}) rotate(${r}deg)`;
+      const dt = Math.min(0.05, Math.max(0.004, (now - state.lastNow) / 1000));
+      const vx = (state.clientX - state.lastClientX) / dt;
+      state.lastNow = now;
+      state.lastClientX = state.clientX;
+      state.lastClientY = state.clientY;
+
+      state.smoothVx += (vx - state.smoothVx) * (1 - Math.exp(-14 * dt));
+      const absVx = Math.abs(state.smoothVx);
+      const sway = state.smoothVx * 0.0075 + (absVx > 10 && absVx < 80 ? Math.sign(state.smoothVx) * 0.6 : 0);
+      const targetRot = Math.max(-9, Math.min(9, sway));
+      state.rot += (targetRot - state.rot) * (1 - Math.exp(-16 * dt));
+
+      const targetScale = 1.055;
+      const force = (targetScale - state.scale) * 340;
+      state.scaleVel = (state.scaleVel + force * dt) * Math.exp(-22 * dt);
+      state.scale += state.scaleVel * dt;
+
+      state.avatar.style.transform =
+        `translate3d(${dx.toFixed(1)}px,${dy.toFixed(1)}px,0) scale(${state.scale.toFixed(4)}) rotate(${state.rot.toFixed(2)}deg)`;
     }
 
     function findHitSlot() {
@@ -298,7 +361,25 @@ function createStudio(send, navigate) {
       const curIndex = pages.indexOf(state.page);
       const hit = findHitSlot();
       if (hit !== -1 && curIndex !== -1 && hit !== curIndex) {
-        state.slots = movePage(curIndex, hit, 260);
+        const s = state.slots[hit];
+        const staggerOrigin = s ? {x: s.left + s.width / 2, y: s.top + s.height / 2} : null;
+        state.slots = movePage(curIndex, hit, null, staggerOrigin, card);
+        const avBadge = state.avatar?.querySelector("b");
+        if (avBadge) {
+          avBadge.textContent = "#" + (hit + 1);
+          if (!reduce.matches) {
+            avBadge.animate(
+              [{transform: "scale(1.14)"}, {transform: "scale(1)"}],
+              {duration: 160, easing: EASE_OUT}
+            );
+          }
+        }
+        if (!reduce.matches) {
+          card.animate(
+            [{transform: "scale(0.955)", opacity: 0.72}, {transform: "scale(1)", opacity: 1}],
+            {duration: 180, easing: EASE_OUT}
+          );
+        }
       }
 
       state.rafId = requestAnimationFrame(tick);
@@ -318,7 +399,9 @@ function createStudio(send, navigate) {
       if (restoreOrigin) {
         const curIndex = pages.indexOf(state.page);
         if (curIndex !== -1 && curIndex !== state.originIndex) {
-          state.slots = movePage(curIndex, state.originIndex, 260);
+          const s = state.slots[state.originIndex];
+          const originPt = s ? {x: s.left + s.width / 2, y: s.top + s.height / 2} : null;
+          state.slots = movePage(curIndex, state.originIndex, null, originPt, card);
         }
       }
 
@@ -341,6 +424,19 @@ function createStudio(send, navigate) {
         card.classList.remove("placeholder");
         document.body.classList.remove("dragging-page");
         render();
+        if (!reduce.matches && !restoreOrigin && card.isConnected) {
+          card.classList.add("just-landed");
+          const impulse = card.animate(
+            [
+              {transform: "scale(1.024)"},
+              {transform: "scale(0.996)", offset: 0.55},
+              {transform: "scale(1)"},
+            ],
+            {duration: 190, easing: EASE_OUT}
+          );
+          const clearLanded = () => card.classList.remove("just-landed");
+          impulse.finished.then(clearLanded, clearLanded);
+        }
       };
 
       if (reduce.matches) {
@@ -348,11 +444,13 @@ function createStudio(send, navigate) {
         return;
       }
 
+      const dist = Math.hypot(targetDx - state.tx, targetDy - state.ty);
+      const dur = Math.round(Math.min(290, Math.max(185, 165 + dist * 0.18)));
       const fromTransform = avatar.style.transform || `translate3d(${state.tx}px,${state.ty}px,0)`;
       const toTransform = `translate3d(${targetDx}px,${targetDy}px,0) scale(1) rotate(0deg)`;
       anim = avatar.animate(
         [{transform: fromTransform}, {transform: toTransform}],
-        {duration: 240, easing: EASE, fill: "forwards"}
+        {duration: dur, easing: EASE_LAND, fill: "forwards"}
       );
       settling = {
         finalize,
@@ -415,6 +513,7 @@ function createStudio(send, navigate) {
     checkbox.onchange = () => {
       page.selected = checkbox.checked;
       summary();
+      syncLayout();
     };
     applyRotation(card, page);
 
@@ -426,6 +525,7 @@ function createStudio(send, navigate) {
         if (op === "left" || op === "right") {
           page.rotation = (page.rotation + (op === "left" ? -90 : 90) + 360) % 360;
           applyRotation(card, page);
+          syncLayout();
           return;
         }
         let next = index;
@@ -448,10 +548,11 @@ function createStudio(send, navigate) {
           if (!reduce.matches) {
             cloneCard.animate(
               [{opacity: 0, transform: "scale(.94)"}, {opacity: 1, transform: "scale(1)"}],
-              {duration: 220, easing: EASE}
+              {duration: 220, easing: EASE_OUT}
             );
           }
           summary();
+          syncLayout();
           focusCard(next, op);
           return;
         }
@@ -480,11 +581,12 @@ function createStudio(send, navigate) {
           } else {
             const out = card.animate(
               [{opacity: 1, transform: "scale(1)"}, {opacity: 0, transform: "scale(.92)"}],
-              {duration: 180, easing: EASE, fill: "forwards"}
+              {duration: 180, easing: EASE_OUT, fill: "forwards"}
             );
             out.finished.then(() => card.remove(), () => card.remove());
           }
           summary();
+          syncLayout();
           focusCard(index, op);
         }
       };
@@ -556,6 +658,7 @@ function createStudio(send, navigate) {
       if (card) card.querySelector("input").checked = select;
     }
     summary();
+    syncLayout();
   };
   function exportPages(action) {
     const selected = pages.filter(p => p.selected);
@@ -613,18 +716,24 @@ function createStudio(send, navigate) {
       if (event === "append") {
         const added = [];
         for (const page of value) {
-          const entry = {...page, key: "k" + (++seq), selected: false};
+          const entry = {
+            ...page,
+            rotation: Number(page.rotation) || 0,
+            selected: Boolean(page.selected),
+            key: "k" + (++seq),
+          };
           pages.push(entry);
           added.push(entry);
         }
         render();
+        syncLayout();
         if (!reduce.matches) {
           added.forEach((entry, i) => {
             const el = cards.get(entry.key);
             if (!el) return;
             el.animate(
               [{opacity: 0, transform: "translateY(8px)"}, {opacity: 1, transform: "none"}],
-              {duration: 240, easing: EASE, delay: Math.min(i, 7) * 30, fill: "backwards"}
+              {duration: 240, easing: EASE_OUT, delay: Math.min(i, 7) * 30, fill: "backwards"}
             );
           });
         }
