@@ -5,42 +5,46 @@
 <h1 align="center">Niri Auto Tool</h1>
 
 <p align="center">
-  Bộ công cụ desktop gọn nhẹ dành cho <strong>Fedora Linux + Niri (Wayland)</strong> — Auto Chat chạy ngầm trên Vesktop, Auto Click, Tải PDF Google Drive và PDF Studio kéo thả.
+  Bộ công cụ desktop gọn nhẹ cho <strong>Fedora Linux + Niri (Wayland)</strong> — Auto Chat chạy ngầm trên Vesktop, Auto Click, Tải PDF Google Drive và PDF Studio kéo thả.
 </p>
 
 <p align="center">
-  <code>Fedora Linux</code> · <code>Niri Wayland</code> · <code>GTK4 + WebKitGTK 6.0</code> · <code>Python 3.14</code>
+  <img src="https://img.shields.io/badge/Fedora-Linux-51A2DA?style=flat-square&logo=fedora&logoColor=white" alt="Fedora Linux" />
+  <img src="https://img.shields.io/badge/Niri-Wayland-70B5D9?style=flat-square" alt="Niri Wayland" />
+  <img src="https://img.shields.io/badge/GTK4-WebKitGTK_6.0-52B788?style=flat-square" alt="GTK4 + WebKitGTK 6.0" />
+  <img src="https://img.shields.io/badge/Lang-VI_%2F_EN-9CB0C7?style=flat-square" alt="VI / EN" />
 </p>
 
 ---
 
-## Tính năng
+## Tính năng chính
 
-| Phím tắt | Công cụ | Mô tả |
+| Phím tắt | Công cụ | Điểm nổi bật |
 |---|---|---|
-| `Ctrl+1` | **Auto Chat (Vesktop CDP)** | Đa kịch bản độc lập, gửi tiếng Việt có dấu chạy ngầm không chiếm focus, hỗ trợ biến `{count}`, `{time}`, `{date}`, `{rand:a\|b\|c}`. |
-| `Ctrl+2` | **Auto Click** | Click chuột trái/phải/giữa qua `ydotool` / `dotool`, chỉnh tốc độ (ms), độ lệch ngẫu nhiên, đếm ngược và tự dừng. |
-| `Ctrl+3` | **Tải Drive** | Dán link/ID tải PDF view-only từ Google Drive qua Playwright (`2x` / `1x`), theo dõi tiến độ từng trang, mở thẳng sang PDF Studio. |
-| `Ctrl+4` | **PDF Studio** | Nhập PDF/ảnh, kéo thả đổi thứ tự mượt (FLIP), xoay giữ nguyên văn bản, tách trang, nén Ghostscript và xuất PDF ↔ ảnh. |
+| `Ctrl+1` | **Auto Chat** | Đa kịch bản độc lập gửi ngầm qua Vesktop CDP (hỗ trợ `{count}`, `{time}`, `{date}`, `{rand:a\|b\|c}`), **Tự dừng an toàn** khi phát hiện từ khóa cảnh báo (tự lọc ký tự ẩn `\u200b`) kèm popup khẩn cấp. |
+| `Ctrl+2` | **Auto Click** | Click trái/phải/giữa qua `ydotool` / `dotool`, chỉnh chu kỳ (ms), độ lệch ngẫu nhiên, đếm ngược và giới hạn tự dừng. |
+| `Ctrl+3` | **Tải Drive** | Dán link/ID tải PDF view-only từ Google Drive (`2x` / `1x`), theo dõi từng trang, mở thẳng sang PDF Studio. |
+| `Ctrl+4` | **PDF Studio** | Kéo thả sắp xếp trang mượt với vật lý FLIP, xoay trang giữ nguyên chữ, chọn lọc/tách trang, nén Ghostscript và xuất PDF ↔ ảnh. |
 
-Ngoài ra còn có **giao diện 2 cột Nordic Slate** (kèm 4 bảng màu *Forest Moss, Gruvbox Warm, Monochrome Swiss, Matcha Cream*), chế độ **Glass / Matte**, quản lý **Hồ sơ (Presets)** và **Chạy ngầm** khi đóng cửa sổ.
+- **Liquid Glass UI:** Thanh điều hướng nổi gọn gàng, 5 bảng màu (*Nordic, Forest, Amber, Monochrome, Matcha Light*), chế độ **Glass / Matte**, **Hồ sơ (Presets)** và chuyển **VI / EN**.
+- **Ngủ đông nền tiết kiệm RAM:** Bật **Chạy ngầm** sẽ tự giải phóng WebView khi đóng cửa sổ (`~119 MB` PSS) trong khi các tác vụ nền vẫn chạy liên tục.
+- **Thông báo gốc Wayland:** Đẩy trực tiếp qua `org.freedesktop.Notifications` (tương thích `inir-shell`, `mako`, `dunst`, `swaync`), có nút thử thông báo 1 chạm.
 
 ## Cài đặt nhanh
 
 ```bash
 ./install.sh          # Cài vào ~/.local/bin/niri-auto-tool (offline, không cần pip)
-niri-auto-tool        # Mở ứng dụng (hoặc mở từ Fuzzel / Rofi / Wofi / GNOME)
+niri-auto-tool        # Mở ứng dụng (hoặc từ Fuzzel / Rofi / Wofi)
 ```
 
-- Cài `ydotool` cho **Auto Click** (chạy 1 lần trên Fedora): `bash scripts/setup-autoclick.sh`
-- Gỡ cài đặt (giữ lại cấu hình): `./uninstall.sh`
+- Cài `ydotool` cho **Auto Click** (chạy 1 lần): `bash scripts/setup-autoclick.sh` · Gỡ cài đặt: `./uninstall.sh`
 
 <details>
-<summary>Gói hệ thống cần thiết (nếu máy chưa có sẵn)</summary>
+<summary>Gói hệ thống cần thiết (nếu máy chưa cài sẵn)</summary>
 
 ```bash
 sudo dnf install python3 python3-gobject gtk4 libadwaita webkitgtk6.0 python3-websockets
-# Cho PDF Studio & Tải Drive (tùy chọn):
+# Tùy chọn cho PDF Studio & Tải Drive:
 sudo dnf install python3-pillow poppler-utils ghostscript
 python3 -m playwright install chromium
 ```
@@ -49,7 +53,7 @@ python3 -m playwright install chromium
 
 ## Tích hợp Niri & Waybar
 
-Thêm vào `~/.config/niri/config.kdl`:
+Thêm vào `~/.config/niri/config.kdl` (CLI hỗ trợ `--toggle-chat`, `--toggle-click`, `--stop-all`, `--status --json`):
 
 ```kdl
 binds {
@@ -58,8 +62,6 @@ binds {
     Mod+Shift+F10 { spawn "niri-auto-tool" "--stop-all"; }
 }
 ```
-
-Module **Waybar** (CLI cũng hỗ trợ `--status`, `--status --json`, `--stop-all`):
 
 ```jsonc
 "custom/niri-auto": {
@@ -70,7 +72,7 @@ Module **Waybar** (CLI cũng hỗ trợ `--status`, `--status --json`, `--stop-a
 }
 ```
 
-## Phím tắt trong ứng dụng
+## Phím tắt
 
 | Tổ hợp | Thao tác |
 |---|---|

@@ -92,6 +92,10 @@ class RuleTests(unittest.TestCase):
 
     def test_match_stop_keyword(self):
         self.assertEqual(chat.match_stop_keyword("  Please   solve  CAPTCHA now ", ["", "captcha", "verify"]), "captcha")
+        self.assertEqual(
+            chat.match_stop_keyword("Pl\u200bease comp\u200blete y\u200bour cap\u200btcha", ["captcha"]),
+            "captcha",
+        )
         self.assertEqual(chat.match_stop_keyword("Yêu cầu Xác Minh  nhân phẩm", ["xác minh"]), "xác minh")
         self.assertIsNone(chat.match_stop_keyword("Normal chat message", ["   ", "captcha"]))
         self.assertIsNone(chat.match_stop_keyword("", ["captcha"]))

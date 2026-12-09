@@ -39,13 +39,16 @@ def render_message_template(template: str, count: int, now: datetime | None = No
     return re.sub(r"\{(count|time|date|rand:([^{}]+))\}", replace, template)
 
 
+_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u2060\ufeff\u00ad]")
+
+
 def match_stop_keyword(text: str, keywords: list[str]) -> str | None:
     """Return the first matching stop keyword in normalized message text, or None."""
-    haystack = " ".join(text.lower().split())
+    haystack = " ".join(_ZERO_WIDTH_RE.sub("", text).lower().split())
     if not haystack:
         return None
     for kw in keywords:
-        needle = " ".join(str(kw).lower().split())
+        needle = " ".join(_ZERO_WIDTH_RE.sub("", str(kw)).lower().split())
         if needle and needle in haystack:
             return str(kw).strip()
     return None
