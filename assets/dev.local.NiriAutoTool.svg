@@ -1,7 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <rect x="8" y="10" width="112" height="112" rx="27" fill="#1a5fb4"/>
-  <rect x="8" y="6" width="112" height="110" rx="27" fill="#3584e4"/>
-  <path fill="#fff" d="M39 29h50a14 14 0 0 1 14 14v22a14 14 0 0 1-14 14H55L34 94V78q-9-3-9-13V43a14 14 0 0 1 14-14"/>
-  <path stroke="#3584e4" stroke-width="7" stroke-linecap="round" d="M43 46h41M43 61h16"/>
-  <path fill="#8ff0a4" stroke="#1a5fb4" stroke-width="5" stroke-linejoin="round" d="m72 60 36 25-15 3 8 15-10 5-8-16-10 11Z"/>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1e2734"/>
+      <stop offset="100%" stop-color="#11161d"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#8ecae6"/>
+      <stop offset="100%" stop-color="#5ca7d1"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#bg)" stroke="#334357" stroke-width="1.5"/>
+  <rect x="10" y="10" width="108" height="108" rx="26" fill="none" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
+  <rect x="34" y="36" width="14" height="56" rx="7" fill="#e6edf5"/>
+  <rect x="76" y="36" width="14" height="56" rx="7" fill="#e6edf5"/>
+  <line x1="41" y1="43" x2="83" y2="85" stroke="url(#beam)" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="99" cy="29" r="9" fill="#6cc49b" fill-opacity="0.22"/>
+  <circle cx="99" cy="29" r="5.5" fill="#6cc49b"/>
 </svg>
