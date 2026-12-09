@@ -4,6 +4,7 @@ const all = selector => [...document.querySelectorAll(selector)];
 const send = (action, data = {}) =>
   window.webkit.messageHandlers.niriBridge.postMessage(JSON.stringify({action, ...data}));
 const icons = {
+  studio: "M5 2h9l5 5v15H5ZM14 2v6h5M8 13h8M8 17h5",
   drive: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   chat: "M4 4h16v13H9l-5 4Z M8 9h8 M8 13h5",
   mouse: "M5 9a7 7 0 0 1 14 0v6a7 7 0 0 1-14 0Z M12 3v6",
@@ -205,6 +206,13 @@ function recent(items) {
       b.onclick = () => send("open",{index,folder});
       row.append(b);
     }
+    const studio = document.createElement("button");
+    studio.textContent = "Sửa / Nén PDF";
+    studio.onclick = () => {
+      navigate("studio");
+      send("pdf_add_paths", {paths:[item.path]});
+    };
+    row.append(studio);
     $("#recent").append(row);
   });
 }
@@ -306,6 +314,7 @@ function logs() {
 }
 $("#filter").oninput = logs;
 window.receive = (event,data) => {
+  if (event === "studio") pdfStudio.receive(...data);
   if (event === "form") form(data);
   if (event === "state" && model) render(data);
   if (event === "preview" && cards.has(data[0])) cards.get(data[0]).querySelector(".preview span").textContent = data[1];
@@ -333,10 +342,13 @@ document.addEventListener("keydown", e => {
   else if (dialog.open) return;
   else if (key === "1" || key === "2") navigate(key === "1" ? "chat" : "click");
   else if (key === "3") navigate("drive");
+  else if (key === "4") navigate("studio");
+  else if (key === "enter" && current === "studio") $("#makePdf").click();
   else if (key === "l") navigate(current === "log" ? previous : "log");
   else if (key === "enter" && current === "drive") $("#download").click();
   else if (key === "enter" && ["chat","click"].includes(current)) send("toggle",{key:current});
   else return;
   e.preventDefault();
 });
+const pdfStudio = createStudio(send, navigate);
 send("ready");

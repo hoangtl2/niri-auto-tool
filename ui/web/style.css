@@ -168,3 +168,35 @@ input[type=number]::-webkit-inner-spin-button {opacity:.45}
 #drive .track {margin-top:18px}
 @media(max-width:1250px){header:has(#drivePill:not([hidden])) .brand small{display:none}}
 @media(max-width:500px){.rule .fields{grid-template-columns:1fr 1fr}.caption{max-width:11ch}}
+#studio .actions, #studioMessage, .sheetTitle {flex-wrap:wrap}
+#studio .hero button, .sheetTitle button {padding:8px 12px;font-size:12px}
+#studio .hero .actions button:last-child {margin-left:auto}
+#studioMessage {display:flex;align-items:center;gap:8px;margin-top:15px;color:var(--muted)}
+#studioMessage span {flex:1;min-width:130px;overflow-wrap:anywhere}
+.sheetTitle {margin:20px 2px 12px}
+.sheetTitle h3 {margin:0 auto 0 0}
+#selection, #dropPages span, #studio legend {font-size:12px;color:var(--muted)}
+#dropPages {display:flex;width:100%;flex-direction:column;align-items:center;gap:9px;padding:36px 12px;border:1px dashed var(--accent);background:var(--tint);border-radius:16px}
+#dropPages svg {color:var(--accent);margin-bottom:5px}
+#pageGrid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(186px,100%),1fr));gap:12px;margin-bottom:16px}
+.sheet {background:var(--panel);border:1px solid var(--line);padding:9px;border-radius:14px;cursor:grab;min-width:0}
+.sheet:has(:checked),.sheet:hover {border-color:var(--accent)}
+.sheet.moving {opacity:.45}
+.sheet.destination {outline:2px solid var(--accent);background:var(--tint)}
+.paper {position:relative;display:grid;place-items:center;aspect-ratio:1;background:#090b154d;border-radius:9px;overflow:hidden}
+.paper img {width:88%;height:88%;position:absolute;object-fit:contain;transition:transform .2s ease-out;filter:drop-shadow(0 3px 5px #0004)}
+.paper b,.paper span,.paper input {position:absolute;top:6px;left:6px;background:#131729ed;color:#fff;font-size:11px;border-radius:6px;padding:3px 6px}
+.paper span {top:auto;bottom:6px}
+.paper span:empty {display:none}
+.paper input[type=checkbox] {appearance:auto;accent-color:var(--accent);padding:0;width:18px;height:18px;left:auto;right:6px}
+.paper input[type=checkbox]::before {display:none}
+.source {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:9px 2px;font-size:12px}
+.sheetTools {display:grid;grid-template-columns:repeat(6,1fr);gap:2px}
+.sheetTools button {font-size:16px;padding:3px 0;border-color:transparent;border-radius:6px}
+.sheetTools button:last-child:hover {color:var(--red)}
+#pdfFolder {flex:1;min-width:120px}
+#studio fieldset {border:0;padding:0;min-width:0;margin:14px 0 0}
+#studio legend {padding:0}
+#studio .choices {margin:7px 0 0}
+#exportSettings label[for] {margin-bottom:6px}
+#exportSettings fieldset + fieldset {margin-left:8px}

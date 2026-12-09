@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
 <title>Niri Auto Tool</title>
 <link rel="stylesheet" href="style.css">
+<script defer src="studio.js"></script>
 <script defer src="app.js"></script>
 </head>
 <body>
@@ -34,6 +35,7 @@
     <button data-view="chat" class="active"><i data-icon="chat"></i>Auto Chat<kbd>⌃ 1</kbd></button>
     <button data-view="click"><i data-icon="mouse"></i>Auto Click<kbd>⌃ 2</kbd></button>
     <button data-view="drive"><i data-icon="drive"></i>Tải Drive<kbd>⌃ 3</kbd></button>
+    <button data-view="studio"><i data-icon="studio"></i>PDF Studio<kbd>⌃ 4</kbd></button>
     <button data-view="log"><i data-icon="log"></i>Nhật ký<kbd>⌃ L</kbd></button>
     <button data-view="help"><i data-icon="keys"></i>Phím tắt &amp; Niri</button>
   </nav>
@@ -91,11 +93,68 @@
     </section>
     <section id="clickSettings"></section>
   </article>
+  <article id="studio" hidden>
+    <section class="hero">
+      <div class="head"><h2>PDF Studio</h2><span id="studioStatus" class="pill">Sẵn sàng</span></div>
+      <div class="metrics"><div><b id="pageCount">0</b><span>trang</span></div>
+        <div><span id="pageSummary">0 trang PDF · 0 ảnh</span></div></div>
+      <div class="track"><div id="studioProgress"></div></div>
+      <div class="actions">
+        <button id="pickPages" class="primary">＋ Thêm PDF / Ảnh</button>
+        <button id="makePdf">Xuất PDF</button><button id="makeImages">Xuất thành Ảnh</button>
+        <button id="clearPages">Xóa tất cả</button>
+      </div>
+      <div id="studioMessage" hidden><span></span>
+        <button id="openResult">Mở PDF</button><button id="openParent">Mở thư mục</button>
+      </div>
+    </section>
+    <div class="head sheetTitle"><h3>Trang tài liệu</h3><span id="selection"></span>
+      <button id="selectAll">Chọn tất cả</button></div>
+    <button id="dropPages">
+      <svg width="48" height="48" viewBox="0 0 48 48" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round">
+        <path d="M11 5h17l9 9v29H11zM28 5v10h9M24 34V21m-6 6 6-6 6 6"/>
+      </svg>
+      <strong>Kéo thả PDF hoặc ảnh vào đây</strong>
+      <span>Hoặc bấm để chọn tệp · PDF, PNG, JPG, WebP, BMP</span>
+    </button>
+    <div id="pageGrid" role="list" aria-label="Trang tài liệu"></div>
+    <template id="pageTemplate">
+      <div role="listitem" class="sheet" draggable="true">
+        <div class="paper"><img draggable="false" alt=""><b></b><span></span>
+          <input type="checkbox" title="Chọn trang để xuất" aria-label="Chọn trang để xuất"></div>
+        <div class="source"></div>
+        <div class="sheetTools">
+          <button data-op="back" title="Di chuyển sang trái">←</button>
+          <button data-op="forward" title="Di chuyển sang phải">→</button>
+          <button data-op="left" title="Xoay trái">↺</button>
+          <button data-op="right" title="Xoay phải">↻</button>
+          <button data-op="duplicate" title="Nhân bản">⧉</button>
+          <button data-op="delete" title="Xóa trang">×</button>
+        </div>
+      </div>
+    </template>
+    <section id="exportSettings" class="options">
+      <h3><i data-icon="studio"></i>Thiết lập xuất</h3>
+      <label>Tên tệp PDF<input id="pdfName" value="merged-document.pdf" maxlength="180"></label>
+      <label for="pdfFolder">Thư mục lưu</label>
+      <div class="actions"><input id="pdfFolder" placeholder="~/Downloads"><button id="pickFolder">Chọn thư mục</button></div>
+      <fieldset><legend>Kích thước trang ảnh</legend>
+        <div class="choices" data-option="fit"><button value="original">Giữ nguyên tỉ lệ</button><button value="a4">Khổ A4</button></div>
+      </fieldset>
+      <fieldset><legend>Nén PDF</legend>
+        <div class="choices" data-option="compress"><button value="none">Không nén</button><button value="printer">Nét cao (Printer)</button><button value="ebook">Cân bằng (Ebook)</button><button value="screen">Nhẹ nhất (Screen)</button></div>
+      </fieldset>
+      <div class="actions">
+        <fieldset><legend>Định dạng ảnh</legend><div class="choices" data-option="format"><button value="png">PNG</button><button value="jpg">JPG</button></div></fieldset>
+        <fieldset><legend>Độ phân giải (DPI)</legend><div class="choices" data-option="dpi"><button>150</button><button>200</button><button>300</button></div></fieldset>
+      </div>
+    </section>
+  </article>
   <article id="log" hidden><section><h3><i data-icon="log"></i>Nhật ký hoạt động<button id="clear">Xóa</button></h3>
     <input type="search" id="filter" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
   <article id="help" hidden>
     <section><h3>Phím tắt</h3>
-      <p>Ctrl+1 / Ctrl+2 / Ctrl+3　 Auto Chat / Auto Click / Tải Drive</p><p>Ctrl+Enter　 Bắt đầu / Dừng</p>
+      <p>Ctrl+1 / Ctrl+2 / Ctrl+3　 Auto Chat / Auto Click / Tải Drive</p><p>Ctrl+4　 PDF Studio</p><p>Ctrl+Enter　 Bắt đầu / Dừng</p>
       <p>Ctrl+L　 Nhật ký</p><p>Ctrl+Q　 Thoát hẳn</p>
     </section>
     <section><h3>~/.config/niri/config.kdl<button data-copy="kdl">Sao chép</button></h3>

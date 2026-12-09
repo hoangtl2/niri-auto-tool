@@ -117,3 +117,21 @@ không đăng nhập Google. PDF được ghép từ ảnh xem trước nên kh�
 hay liên kết của bản gốc. Tài liệu dài ở chế độ 2x có thể dùng nhiều bộ nhớ.
 Tệp trùng tên được thêm số thứ tự. Danh sách gần đây lưu tối đa 10 mục trên máy.
 **Hủy** chỉ dừng tải. `--stop-all` dừng cả Auto Chat, Auto Click và tải Drive.
+
+## PDF Studio (Ctrl+4)
+
+PDF Studio xử lý tệp cục bộ bằng Pillow, Poppler và Ghostscript. Trên Fedora,
+nếu thiếu công cụ, dùng `sudo dnf install python3-pillow poppler-utils ghostscript`.
+
+- Kéo PDF, PNG, JPG, WebP hoặc BMP vào cửa sổ hoặc bấm **Thêm PDF / Ảnh**.
+  Trong **Tải Drive**, nút **Sửa / Nén PDF** thêm tài liệu vừa tải vào cùng không gian làm việc.
+- Kéo trang để đổi thứ tự hoặc dùng các nút mũi tên. Có thể xoay, nhân bản và xóa từng trang.
+  Tích chọn trang để tách thành tệp mới. Khi không chọn trang nào, ứng dụng xuất tất cả.
+- **Xuất PDF** (Ctrl+Enter) giữ nguyên nội dung trang PDF khi không nén. Ảnh có thể giữ
+  kích thước gốc hoặc đặt trên giấy A4 có lề. Các mức nén Ghostscript có thể giảm chất
+  lượng ảnh và không đảm bảo kích thước tệp nhỏ hơn.
+- **Xuất thành Ảnh** tạo thư mục riêng với các tệp `page-001.png` hoặc `page-001.jpg`.
+  DPI áp dụng khi kết xuất trang PDF. Ảnh đầu vào giữ độ phân giải gốc.
+
+Giữ các tệp nguồn tại chỗ đến khi xuất xong. Bố cục trang chỉ tồn tại trong phiên làm
+việc hiện tại. Tệp và thư mục trùng tên được thêm số thứ tự, không ghi đè bản cũ.

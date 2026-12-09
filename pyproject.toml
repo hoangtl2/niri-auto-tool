@@ -11,6 +11,7 @@ dependencies = ["PyGObject", "websockets"]
 
 [project.optional-dependencies]
 drive = ["playwright", "Pillow"]
+studio = ["Pillow"]
 
 [project.scripts]
 niri-auto-tool = "niri_auto_tool.cli:main"
