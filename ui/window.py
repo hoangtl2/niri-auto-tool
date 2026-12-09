@@ -257,6 +257,8 @@ class MainWindow(Adw.ApplicationWindow):
                     self.appearance()
                 if data["key"] == "cdp_port":
                     self.channel = ""
+                if data["section"] == "chat" and data["key"] in ("stop_guard_enabled", "stop_keywords"):
+                    self.runs.get("chat", {}).pop("guard_stop", None)
                 if self.pending:
                     GLib.source_remove(self.pending)
                 self.pending = GLib.timeout_add(400, self.save)
@@ -469,8 +471,11 @@ class MainWindow(Adw.ApplicationWindow):
     def event(self, key, event, value):
         if self.closing:
             return
-        run = self.runs[key]
+        run = self.runs.setdefault(
+            key, dict(start=time.monotonic(), since=time.monotonic(), delay=0, duration=0, limit=0, error=False)
+        )
         notice = None
+        urgent = False
         if event == "rules":
             run.update(rules=value["rules"], sampled=time.monotonic())
         elif event == "interval":
@@ -478,6 +483,16 @@ class MainWindow(Adw.ApplicationWindow):
         elif event == "channel":
             self.channel = value
             run["error"] = False
+        elif event == "guard_stop":
+            run["guard_stop"] = value
+            run["error"] = False
+            self.emit("unread", True)
+            notice = self.tr(
+                f'Đã tự dừng Auto Chat vì phát hiện "{value["keyword"]}".',
+                f'Auto Chat stopped: detected "{value["keyword"]}".',
+            )
+            self.emit("notice", notice)
+            urgent = True
         elif event in ("failure", "error"):
             run["error"] = True
             self.emit("unread", True)
@@ -489,6 +504,8 @@ class MainWindow(Adw.ApplicationWindow):
         if notice:
             notification = Gio.Notification.new("Auto Chat" if key == "chat" else "Auto Click")
             notification.set_body(notice)
+            if urgent:
+                notification.set_priority(Gio.NotificationPriority.URGENT)
             self.get_application().send_notification(key, notification)
         self.publish()
 
@@ -521,6 +538,8 @@ class MainWindow(Adw.ApplicationWindow):
                               progress=progress(wait, run["delay"]) if left else fraction)
         chat = state["chat"]
         run = self.runs.get("chat", {})
+        if "guard_stop" in run:
+            chat["guard_stop"] = run["guard_stop"]
         chat["rules"] = [dict(r, next_in_sec=max(0, r["next_in_sec"] - (now - run["sampled"])))
                          for r in run.get("rules", [])]
         pending = [r for r in chat["rules"] if not r["done"]]

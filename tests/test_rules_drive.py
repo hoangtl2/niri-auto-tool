@@ -90,6 +90,119 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(payload["gdrive"]["scale_factor"], 1)
         self.assertNotEqual(cfg.chat.messages, ["A", "B"])
 
+    def test_match_stop_keyword(self):
+        self.assertEqual(chat.match_stop_keyword("  Please   solve  CAPTCHA now ", ["", "captcha", "verify"]), "captcha")
+        self.assertEqual(chat.match_stop_keyword("Yêu cầu Xác Minh  nhân phẩm", ["xác minh"]), "xác minh")
+        self.assertIsNone(chat.match_stop_keyword("Normal chat message", ["   ", "captcha"]))
+        self.assertIsNone(chat.match_stop_keyword("", ["captcha"]))
+
+    def test_guard_config_roundtrip_and_bridge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            cfg = AppConfig()
+            edit(cfg, "chat", "stop_guard_enabled", True)
+            edit(cfg, "chat", "stop_keywords", "captcha\nxác minh\nverify")
+            save_config(cfg, path)
+            loaded = load_config(path)
+            self.assertTrue(loaded.chat.stop_guard_enabled)
+            self.assertEqual(loaded.chat.stop_keywords, ["captcha", "xác minh", "verify"])
+            self.assertEqual(loaded.chat.active_stop_keywords(), ["captcha", "xác minh", "verify"])
+            payload = form_state(loaded)
+            self.assertTrue(payload["chat"]["stop_guard_enabled"])
+            self.assertEqual(payload["chat"]["stop_keywords"], ["captcha", "xác minh", "verify"])
+
+    def test_guard_ignores_existing_and_stops_on_new_before_send(self):
+        now = 0.0
+        sent, events = [], []
+        worker = chat.AutoChatWorker(on_event=lambda k, v: events.append((k, v)))
+        reads = iter([
+            ("#bot", [(10, "Old captcha message already in channel")]),
+            ("#bot", [(10, "Old captcha message already in channel")]),
+            ("#bot", [(10, "Old captcha"), (11, "Beep! Please complete CAPTCHA verification")]),
+        ])
+
+        def wait(seconds):
+            nonlocal now
+            now += seconds
+            return False
+
+        def send(text, **kwargs):
+            sent.append(text)
+            return "#bot"
+
+        cfg = ChatConfig(
+            rules=[ChatRule(messages=["ping {count}"], interval_sec=1.0, jitter_sec=0.0, max_count=3)],
+            stop_guard_enabled=True,
+            stop_keywords=["captcha", "verify"],
+        )
+        with (
+            patch.object(chat, "monotonic", side_effect=lambda: now),
+            patch.object(worker._stop_event, "wait", side_effect=wait),
+            patch.object(chat, "read_vesktop_recent_messages", side_effect=lambda **kw: next(reads)),
+            patch.object(chat, "send_vesktop_message", side_effect=send),
+        ):
+            worker._run_loop(cfg)
+
+        self.assertEqual(sent, ["ping 1"])
+        guard_events = [v for k, v in events if k == "guard_stop"]
+        self.assertEqual(len(guard_events), 1)
+        self.assertEqual(guard_events[0]["keyword"], "captcha")
+        self.assertEqual(guard_events[0]["channel"], "#bot")
+        self.assertFalse(any(k == "complete" for k, _ in events))
+
+    def test_guard_stops_during_wait_interval(self):
+        now = 0.0
+        sent, events = [], []
+        worker = chat.AutoChatWorker(on_event=lambda k, v: events.append((k, v)))
+        step = {"n": 0}
+
+        def read_msgs(**kwargs):
+            step["n"] += 1
+            if step["n"] < 3:
+                return "#bot", [(20, "All quiet")]
+            return "#bot", [(20, "All quiet"), (21, "Bot: Are you human?")]
+
+        def wait(seconds):
+            nonlocal now
+            now += seconds
+            return False
+
+        cfg = ChatConfig(
+            rules=[ChatRule(messages=["hello"], interval_sec=10.0, jitter_sec=0.0, max_count=5)],
+            stop_guard_enabled=True,
+            stop_keywords=["are you human"],
+        )
+        with (
+            patch.object(chat, "monotonic", side_effect=lambda: now),
+            patch.object(worker._stop_event, "wait", side_effect=wait),
+            patch.object(chat, "read_vesktop_recent_messages", side_effect=read_msgs),
+            patch.object(chat, "send_vesktop_message", side_effect=lambda msg, **kw: (sent.append(msg), "#bot")[1]),
+        ):
+            worker._run_loop(cfg)
+
+        self.assertEqual(sent, ["hello"])
+        self.assertLess(now, 5.0)
+        guard_events = [v for k, v in events if k == "guard_stop"]
+        self.assertEqual(len(guard_events), 1)
+        self.assertEqual(guard_events[0]["keyword"], "are you human")
+        self.assertFalse(any(k == "complete" for k, _ in events))
+
+    def test_guard_disabled_never_reads(self):
+        events = []
+        worker = chat.AutoChatWorker(on_event=lambda k, v: events.append((k, v)))
+        cfg = ChatConfig(
+            rules=[ChatRule(messages=["hi"], interval_sec=1.0, jitter_sec=0.0, max_count=1)],
+            stop_guard_enabled=False,
+            stop_keywords=["captcha"],
+        )
+        with (
+            patch.object(chat, "read_vesktop_recent_messages") as reader,
+            patch.object(chat, "send_vesktop_message", return_value="#bot"),
+        ):
+            worker._run_loop(cfg)
+        reader.assert_not_called()
+        self.assertEqual(events[-1], ("complete", "count"))
+
 
 class DriveTests(unittest.TestCase):
     def test_ids(self):

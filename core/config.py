@@ -41,14 +41,19 @@ class ChatConfig:
     cdp_host: str
     cdp_port: int
     max_duration_min: int
+    stop_guard_enabled: bool
+    stop_keywords: list[str]
     rules: list[ChatRule]
 
     def __init__(self, cdp_host="127.0.0.1", cdp_port=9222, messages=None,
                  interval_sec=15., jitter_sec=2., random_order=False, max_count=0,
-                 max_duration_min=0, *, rules=None):
+                 max_duration_min=0, *, rules=None,
+                 stop_guard_enabled=False, stop_keywords=None):
         self.cdp_host = cdp_host
         self.cdp_port = cdp_port
         self.max_duration_min = max(0, int(max_duration_min))
+        self.stop_guard_enabled = bool(stop_guard_enabled)
+        self.stop_keywords = [str(k) for k in (stop_keywords or [])][:50]
         self.rules = rules or [ChatRule(
             id="rule-1", messages=["Xin chào mọi người!"] if messages is None else messages,
             interval_sec=interval_sec, jitter_sec=jitter_sec,
@@ -59,6 +64,11 @@ class ChatConfig:
             if not isinstance(rule.id, str) or not rule.id.strip() or rule.id in seen:
                 rule.id = uuid4().hex
             seen.add(rule.id)
+
+    def active_stop_keywords(self) -> list[str]:
+        if not self.stop_guard_enabled:
+            return []
+        return [k.strip() for k in self.stop_keywords if k.strip()]
 
     # Legacy callers address the first schedule through the original fields.
     def _first(key):
@@ -152,6 +162,8 @@ def _parse_preset(raw: dict) -> Preset:
                 rules.append(ChatRule(**{k: v for k, v in item.items() if k in ChatRule.__annotations__}))
             except (TypeError, ValueError, OverflowError):
                 continue
+    raw_stop_keywords = chat_data.get("stop_keywords")
+    stop_keywords = [str(k) for k in raw_stop_keywords][:50] if isinstance(raw_stop_keywords, list) else []
     chat = ChatConfig(
         rules=rules,
         cdp_host=str(chat_data.get("cdp_host", "127.0.0.1")),
@@ -162,6 +174,8 @@ def _parse_preset(raw: dict) -> Preset:
         random_order=bool(chat_data.get("random_order", False)),
         max_duration_min=max(0, int(chat_data.get("max_duration_min", 0))),
         max_count=max(0, int(chat_data.get("max_count", 0))),
+        stop_guard_enabled=bool(chat_data.get("stop_guard_enabled", False)),
+        stop_keywords=stop_keywords,
     )
     click = ClickConfig(
         button=str(click_data.get("button", "left"))
