@@ -56,7 +56,21 @@ NEW_TOOLS_CREATED: 3/4
 - [x] DONE 9.2 Auto Chat / Auto Click ergonomics, quick profiles & accessibility polish
 
 ## Audit 3 (After Round 9)
-- [ ] A3 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+- [x] DONE A3 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
 
-## Round 10+ — Continuous Evolution (Max 4 New Tools Total)
-- [ ] Planned dynamically after Audit 3
+## Round 10 — New Tool #4 (Final Cap 4/4): Niri Workspace & Window Hub
+- [ ] 10.1 Niri IPC workspace/window snapshot, safe compositor actions & persistent macro backend
+- [ ] 10.2 Liquid Glass Niri Hub UI (`Ctrl+9`), Command Palette, VI/EN i18n & tests
+
+## Round 11 — Deep RAM Optimization & Existing Tool Depth
+- [ ] 11.1 WebView & background timer/state diffing RAM reductions + Local Drop/Media edge-case polish
+- [ ] 11.2 PDF Studio / Screen OCR / Clipboard Vault depth & keyboard workflow upgrades
+
+## Round 12 — Liquid Glass Motion, Contrast & Accessibility Polish
+- [ ] 12.1 Micro-interactions, theme contrast audit (Matcha Light + dark themes) & reduced-motion polish
+
+## Audit 4 (After Round 12)
+- [ ] A4 Full audit: RAM/perf check, 10-tab Dock & Liquid Glass polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 13+ — Continuous Evolution (Cap 4/4 Reached — Zero New Tools, Pure Optimization/Depth/Glass)
+- [ ] Planned dynamically after Audit 4

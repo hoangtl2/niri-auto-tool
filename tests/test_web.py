@@ -783,7 +783,7 @@ class LowMemoryWindowTests(unittest.TestCase):
         win = Mock(cfg=AppConfig())
         win.cfg.background = True
         win.studio.operation = win.media.operation = None
-        win.drive.is_running = win.drop.is_running = False
+        win.drive.is_running = win.drop.is_running = win.vault.watcher.is_running = False
         win.ocr.is_running = True
         win.busy.return_value = False
         with patch("ui.window.save_config") as save:
@@ -997,6 +997,7 @@ class LowMemoryWindowTests(unittest.TestCase):
         win.studio = Mock(operation=None)
         win.media = Mock(operation=None)
         win.ocr = Mock(is_running=False)
+        win.vault = Mock(watcher=Mock(is_running=False))
         win.drive = Mock(is_running=False)
         win.drop = Mock(is_running=False)
         sig_obj = Mock()

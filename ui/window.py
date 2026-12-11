@@ -874,7 +874,8 @@ class MainWindow(Adw.ApplicationWindow):
     def close_request(self, _window):
         if self.cfg.background and (
             self.studio.operation or self.media.operation or self.drive.is_running
-            or self.drop.is_running or self.ocr.is_running or self.busy()
+            or self.drop.is_running or self.ocr.is_running
+            or self.vault.watcher.is_running or self.busy()
         ):
             save_config(self.cfg)
             self.set_visible(False)
