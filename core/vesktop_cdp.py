@@ -68,6 +68,15 @@ class CdpError(RuntimeError):
     """Raised when CDP discovery or command execution fails."""
 
 
+class ChannelMismatchError(CdpError):
+    pass
+
+
+def channel_matches_lock(current_title: str, lock: str, current_url: str = "") -> bool:
+    expected = lock.strip().casefold()
+    return not expected or expected in current_title.casefold() or expected in current_url.casefold()
+
+
 def discover_vesktop_target(host: str = "127.0.0.1", port: int = 9222, timeout: float = 3.0) -> CdpTarget:
     """Query the Chromium remote debugging endpoint and pick the Discord/Vesktop page."""
     url = f"http://{host}:{port}/json/list"
@@ -224,6 +233,7 @@ _FOCUS_TEXTBOX_JS = r"""
   return {
     ok: true,
     channel: document.title || '',
+    url: window.location.href || '',
     beforeLen: (el.innerText || '').trim().length,
   };
 })()
@@ -316,6 +326,7 @@ async def send_vesktop_message_async(
     message: str,
     host: str = "127.0.0.1",
     port: int = 9222,
+    expected_channel: str = "",
 ) -> str:
     """Send a single chat message to the active Discord channel in Vesktop without stealing OS focus.
 
@@ -327,10 +338,10 @@ async def send_vesktop_message_async(
 
     target = discover_vesktop_target(host=host, port=port)
     async with _CdpSession(target.ws_url) as cdp:
-        return await _send_on_session(cdp, target.title, text)
+        return await _send_on_session(cdp, target.title, text, expected_channel)
 
 
-async def _send_on_session(cdp, target_title, text):
+async def _send_on_session(cdp, target_title, text, expected_channel: str = ""):
     eval_res = await cdp.call(
         "Runtime.evaluate",
         {"expression": _FOCUS_TEXTBOX_JS, "returnByValue": True},
@@ -338,6 +349,10 @@ async def _send_on_session(cdp, target_title, text):
     val = eval_res.get("result", {}).get("value") or {}
     if not val.get("ok"):
         raise CdpError(val.get("reason", "Không thể truy cập ô chat trong Vesktop."))
+    channel = str(val.get("channel") or target_title)
+    url = str(val.get("url") or "")
+    if expected_channel and not channel_matches_lock(channel, expected_channel, url):
+        raise ChannelMismatchError(f"Đang chờ kênh {expected_channel!r} (kênh hiện tại: {channel!r}).")
 
     # Primary method: native Chromium Input.insertText (handles Vietnamese Unicode cleanly)
     await cdp.call("Input.insertText", {"text": text})
@@ -369,14 +384,18 @@ async def _send_on_session(cdp, target_title, text):
             "nativeVirtualKeyCode": 13,
         },
     )
-    return str(val.get("channel") or target_title)
+    return channel
 
 
-def send_vesktop_message(message: str, host: str = "127.0.0.1", port: int = 9222) -> str:
+def send_vesktop_message(
+    message: str, host: str = "127.0.0.1", port: int = 9222, expected_channel: str = "",
+) -> str:
     """Synchronous wrapper around send_vesktop_message_async."""
     if client := _active_client(host, port):
-        return client.send(message)
-    return asyncio.run(send_vesktop_message_async(message=message, host=host, port=port))
+        return client.send(message, expected_channel=expected_channel)
+    return asyncio.run(send_vesktop_message_async(
+        message=message, host=host, port=port, expected_channel=expected_channel,
+    ))
 
 
 class PersistentCdpClient:
@@ -403,16 +422,18 @@ class PersistentCdpClient:
                     self.session = _CdpSession(self.target.ws_url)
                     await self.session.__aenter__()
                 return await operation(self.session, self.target.title, *args)
+            except ChannelMismatchError:
+                raise
             except (OSError, WebSocketException, CdpError):
                 await self._disconnect()
                 if attempt:
                     raise
 
-    def send(self, message):
+    def send(self, message, expected_channel: str = ""):
         text = message.strip()
         if not text:
             raise CdpError("Nội dung tin nhắn đang trống.")
-        return self.runner.run(self._invoke(_send_on_session, text))
+        return self.runner.run(self._invoke(_send_on_session, text, expected_channel))
 
     def read_recent(self):
         return self.runner.run(self._invoke(_read_recent_on_session))
@@ -537,6 +558,10 @@ class AutoChatWorker:
                 offset = len(schedules) * .5
                 schedules.append(Schedule(rule, lines, start + offset, offset))
         failures = 0
+        lock_warned = False
+        send_options = dict(host=cfg.cdp_host, port=cfg.cdp_port)
+        if cfg.target_channel_lock:
+            send_options["expected_channel"] = cfg.target_channel_lock
         earliest = start
         stop_keywords = cfg.active_stop_keywords()
         seen_id: int | None = None
@@ -619,12 +644,24 @@ class AutoChatWorker:
                         if (hit := check_guard()) is not None:
                             trigger_guard(hit)
                             break
-                        channel = send_vesktop_message(msg, host=cfg.cdp_host, port=cfg.cdp_port)
+                        channel = send_vesktop_message(msg, **send_options)
+                except ChannelMismatchError as exc:
+                    self._event("channel_locked", {"expected": cfg.target_channel_lock, "detail": str(exc)})
+                    if not lock_warned:
+                        self._on_log(f"[AutoChat] {exc}")
+                        lock_warned = True
+                    now = monotonic()
+                    item.delay = 2.0
+                    item.next_run_at = now + 2.0
+                    earliest = now + .35
+                    publish()
+                    continue
                 except Exception as exc:
                     failures += 1
                     self._event("failure", failures)
                     self._on_log(f"[{rule.name}] Lỗi liên tiếp {failures}: {exc}. Sẽ thử lại.")
                 else:
+                    lock_warned = False
                     if failures:
                         self._on_log(f"[AutoChat] Đã kết nối lại sau {failures} lần lỗi.")
                     failures = 0

@@ -43,17 +43,19 @@ class ChatConfig:
     max_duration_min: int
     stop_guard_enabled: bool
     stop_keywords: list[str]
+    target_channel_lock: str
     rules: list[ChatRule]
 
     def __init__(self, cdp_host="127.0.0.1", cdp_port=9222, messages=None,
                  interval_sec=15., jitter_sec=2., random_order=False, max_count=0,
                  max_duration_min=0, *, rules=None,
-                 stop_guard_enabled=False, stop_keywords=None):
+                 stop_guard_enabled=False, stop_keywords=None, target_channel_lock: str = ""):
         self.cdp_host = cdp_host
         self.cdp_port = cdp_port
         self.max_duration_min = max(0, int(max_duration_min))
         self.stop_guard_enabled = bool(stop_guard_enabled)
         self.stop_keywords = [str(k) for k in (stop_keywords or [])][:50]
+        self.target_channel_lock = str(target_channel_lock).strip()[:120]
         self.rules = rules or [ChatRule(
             id="rule-1", messages=["Xin chào mọi người!"] if messages is None else messages,
             interval_sec=interval_sec, jitter_sec=jitter_sec,
@@ -191,6 +193,7 @@ def _parse_preset(raw: dict) -> Preset:
         max_count=max(0, int(chat_data.get("max_count", 0))),
         stop_guard_enabled=bool(chat_data.get("stop_guard_enabled", False)),
         stop_keywords=stop_keywords,
+        target_channel_lock=chat_data.get("target_channel_lock", ""),
     )
     click = ClickConfig(
         button=str(click_data.get("button", "left"))

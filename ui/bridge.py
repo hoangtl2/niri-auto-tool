@@ -29,7 +29,9 @@ def script(event: str, payload) -> str:
 
 def edit(cfg, section, key, value, rid=None):
     obj = {"chat": cfg.chat, "click": cfg.click, "app": cfg, "gdrive": cfg.gdrive}[section]
-    if section == "chat" and key not in ("cdp_port", "max_duration_min", "stop_guard_enabled", "stop_keywords"):
+    if section == "chat" and key not in (
+        "cdp_port", "max_duration_min", "stop_guard_enabled", "stop_keywords", "target_channel_lock",
+    ):
         obj = next((r for r in cfg.chat.rules if r.id == rid), None) if rid else cfg.chat.rules[0]
         if obj is None:
             raise ValueError("Không tìm thấy kịch bản")
@@ -43,6 +45,8 @@ def edit(cfg, section, key, value, rid=None):
         value = bool(value)
     elif section == "chat" and key == "stop_keywords":
         value = str(value).split("\n")[:50]
+    elif section == "chat" and key == "target_channel_lock":
+        value = str(value).strip()[:120]
     elif section == "chat" and key == "name":
         value = str(value)[:80]
     elif section == "chat" and key == "enabled":

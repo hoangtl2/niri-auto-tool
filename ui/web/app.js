@@ -147,13 +147,26 @@ for (const id of ["restart", "check", "clear", "setup", "quit", "close"]) {
 }
 $("#backendCheck").onclick = () => send("backend");
 $("#testNotify").onclick = () => send("test_notify");
+const channelLockInput = $("#channelLock");
+function setChannelLock(value) {
+  channelLockInput.value = value;
+  channelLockInput.oninput();
+  channelLockInput.value = model.chat.target_channel_lock;
+}
+$("#lockCurrentChannel").onclick = () => setChannelLock(lastState.channel);
+$("#clearChannelLock").onclick = () => setChannelLock("");
 for (const b of all("[data-copy]")) b.onclick = () => send("copy", {text: $("#" + b.dataset.copy).textContent});
 document.addEventListener("click", e => {
   const menu = $("#presetMenu");
   if (menu && menu.open && !menu.contains(e.target)) menu.open = false;
 });
 function edit(section, key, value) {
-  const modelValue = section === "chat" && key === "stop_keywords" ? String(value).split("\n") : value;
+  let modelValue = value;
+  if (section === "chat" && key === "stop_keywords") {
+    modelValue = String(value).split("\n");
+  } else if (section === "chat" && key === "target_channel_lock") {
+    modelValue = Array.from(value.trim()).slice(0, 120).join("");
+  }
   if (section === "app") model[key] = modelValue;
   else model[section][key] = modelValue;
   send("edit", {section, key, value});
@@ -166,6 +179,10 @@ function edit(section, key, value) {
   if (section === "chat" && (key === "stop_guard_enabled" || key === "stop_keywords")) {
     if (lastState && lastState.chat) delete lastState.chat.guard_stop;
     renderGuard(lastState);
+  }
+  if (section === "chat" && key === "target_channel_lock") {
+    if (lastState) delete lastState.chat.channel_locked;
+    renderChannelLock(lastState);
   }
 }
 function highlights() {
@@ -241,7 +258,10 @@ function applyLanguage() {
   if (current === "studio") flushStudioLanguage();
   if (current === "log") logs();
   if (lastState) render(lastState);
-  else if (current === "chat") renderGuard(null);
+  else if (current === "chat") {
+    renderGuard(null);
+    renderChannelLock(null);
+  }
 }
 function flushStudioLanguage() {
   if (!studioLanguageDirty) return;
@@ -267,7 +287,9 @@ for (const input of all("[data-field]")) {
     edit(section, key, input.type === "checkbox" ? input.checked :
       input.type === "number" ? input.valueAsNumber : input.value);
   };
-  if (input.type === "number") input.onblur = () => input.value = model[section][key];
+  if (input.type === "number" || input === channelLockInput) {
+    input.onblur = () => input.value = model[section][key];
+  }
 }
 const cards = new Map();
 $("#addRule").onclick = () => send("rule", {op: "add"});
@@ -317,6 +339,18 @@ function buildRules(rules) {
   }
   renderIcons($("#rules"));
   I18N.apply($("#rules"));
+}
+function renderChannelLock(s) {
+  const running = !!s?.chat.running;
+  const status = running ? s.chat.channel_locked : null;
+  channelLockInput.disabled = running;
+  $("#lockCurrentChannel").disabled = running || !s?.channel;
+  $("#clearChannelLock").disabled = running || !model.chat.target_channel_lock;
+  const pill = $("#channelLockPill");
+  pill.hidden = !status;
+  pill.title = status?.detail || "";
+  const label = status ? I18N.t("channelLockWaiting") : "";
+  if (pill.textContent !== label) pill.textContent = label;
 }
 function renderGuard(s) {
   if (!model || !model.chat) return;
@@ -676,6 +710,7 @@ function render(s) {
     $("#check").disabled = !!s.connecting || s.testing;
     $("#check").textContent = I18N.t(s.connecting === "check" ? "checkingCdp" : "checkCdp");
     renderHero("chat", s.chat);
+    renderChannelLock(s);
     renderRules(s);
     renderGuard(s);
   } else if (current === "click") {

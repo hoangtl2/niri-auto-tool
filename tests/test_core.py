@@ -33,6 +33,7 @@ class TestConfig(unittest.TestCase):
                     jitter_sec=2.5,
                     random_order=True,
                     max_count=20,
+                    target_channel_lock="  #chào  ",
                 ),
                 click=ClickConfig(
                     button="right",
@@ -47,6 +48,7 @@ class TestConfig(unittest.TestCase):
             save_config(original, cfg_path)
             loaded = load_config(cfg_path)
             self.assertEqual(loaded, original)
+            self.assertEqual(loaded.chat.target_channel_lock, "#chào")
 
     def test_load_directory_defaults_for_legacy_and_invalid_config(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -198,6 +200,47 @@ class TestAutoClick(unittest.TestCase):
 
 
 class TestVesktopCdp(unittest.TestCase):
+    def test_channel_matches_lock(self):
+        title = "#Chung | Server"
+        url = "https://discord.com/channels/123/456"
+        for lock in ("", "   ", "Chung", " #cHuNg ", "456", "DISCORD.COM/channels/123/456"):
+            with self.subTest(lock=lock):
+                self.assertTrue(cdp.channel_matches_lock(title, lock, url))
+        self.assertFalse(cdp.channel_matches_lock(title, "#other", url))
+
+    def test_send_rejects_channel_mismatch_before_inserting_text(self):
+        session = MagicMock()
+        session.call = AsyncMock(return_value={"result": {"value": {
+            "ok": True, "channel": "#other", "url": "https://discord.com/channels/123/456",
+        }}})
+        with self.assertRaises(cdp.ChannelMismatchError) as raised:
+            asyncio.run(cdp._send_on_session(session, "#expected", "hello", expected_channel="#expected"))
+        self.assertIn("#expected", str(raised.exception))
+        self.assertIn("#other", str(raised.exception))
+        session.call.assert_awaited_once_with(
+            "Runtime.evaluate", {"expression": cdp._FOCUS_TEXTBOX_JS, "returnByValue": True},
+        )
+
+    def test_channel_mismatch_keeps_persistent_session_open(self):
+        target = CdpTarget("1", "#general", "", "ws://local")
+        session = MagicMock()
+        focused = {"ok": True, "channel": "#other"}
+        session.call = AsyncMock(return_value={"result": {"value": focused}})
+        with (
+            patch.object(cdp, "discover_vesktop_target", return_value=target) as discover,
+            patch.object(cdp, "_CdpSession", return_value=session) as connect,
+            cdp._persistent_cdp_context("localhost", 1234),
+        ):
+            with self.assertRaises(cdp.ChannelMismatchError):
+                cdp.send_vesktop_message("hello", "localhost", 1234, expected_channel="#general")
+            session.__aexit__.assert_not_awaited()
+            focused["channel"] = "#general"
+            self.assertEqual(cdp.send_vesktop_message(
+                "hello", "localhost", 1234, expected_channel="#general",
+            ), "#general")
+            discover.assert_called_once()
+            connect.assert_called_once()
+
     def test_session_reuse_and_reconnect(self):
         first, second = MagicMock(), MagicMock()
         first.call = AsyncMock(side_effect=[{}, {}, ConnectionResetError("reset")])
@@ -286,14 +329,17 @@ class TestVesktopCdp(unittest.TestCase):
             async def call(self, method: str, params: dict | None = None, timeout: float = 8.0) -> dict:
                 calls.append((method, params))
                 if method == "Runtime.evaluate":
-                    return {"result": {"value": {"ok": True, "channel": "#chung | Server"}}}
+                    return {"result": {"value": {
+                        "ok": True, "channel": "#chung | Server",
+                        "url": "https://discord.com/channels/1/456",
+                    }}}
                 return {}
 
         with (
             patch("core.vesktop_cdp.discover_vesktop_target", return_value=fake_target),
             patch("core.vesktop_cdp._CdpSession", _FakeSession),
         ):
-            ch = asyncio.run(send_vesktop_message_async("Xin chào tiếng Việt!"))
+            ch = asyncio.run(send_vesktop_message_async("Xin chào tiếng Việt!", expected_channel="456"))
 
         self.assertEqual(ch, "#chung | Server")
         methods = [m for m, _ in calls]

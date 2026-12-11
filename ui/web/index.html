@@ -97,6 +97,17 @@
             <button id="check">Kiểm tra</button>
           </div>
         </div>
+        <div class="channel-lock-bar">
+          <label for="channelLock">
+            <i data-icon="shield" aria-hidden="true"></i>
+            <span data-i18n="channelLockLabel">Khóa kênh</span>
+          </label>
+          <input id="channelLock" type="text" data-field="chat.target_channel_lock" maxlength="120"
+                 data-i18n-ph="channelLockPh" placeholder="Tên, ID hoặc URL kênh">
+          <button id="lockCurrentChannel" type="button" data-i18n="channelLockCurrent" disabled>Khóa kênh này</button>
+          <button id="clearChannelLock" type="button" data-i18n="channelLockClear" disabled>Bỏ khóa</button>
+          <span id="channelLockPill" class="pill" role="status" hidden></span>
+        </div>
         <div class="track"><div></div></div>
       </section>
 

@@ -334,6 +334,8 @@ class MainWindow(Adw.ApplicationWindow):
                     self.channel = ""
                 if data["section"] == "chat" and data["key"] in ("stop_guard_enabled", "stop_keywords"):
                     self.runs.get("chat", {}).pop("guard_stop", None)
+                if data["section"] == "chat" and data["key"] == "target_channel_lock":
+                    self.runs.get("chat", {}).pop("channel_locked", None)
                 if self.pending:
                     GLib.source_remove(self.pending)
                 self.pending = GLib.timeout_add(400, self.save)
@@ -549,6 +551,9 @@ class MainWindow(Adw.ApplicationWindow):
         worker = self.workers[key]
         if worker.is_running:
             worker.stop()
+            if key == "chat":
+                self.runs.get("chat", {}).pop("channel_locked", None)
+                self.publish()
             return
         if key == "chat" and self.testing:
             raise ValueError(self.tr("Đang gửi thử tin nhắn.", "Test message is still sending."))
@@ -579,6 +584,10 @@ class MainWindow(Adw.ApplicationWindow):
             run.update(since=time.monotonic(), delay=value)
         elif event == "channel":
             self.channel = value
+            run["error"] = False
+            run.pop("channel_locked", None)
+        elif event == "channel_locked":
+            run["channel_locked"] = value
             run["error"] = False
         elif event == "guard_stop":
             run["guard_stop"] = value
@@ -652,6 +661,10 @@ class MainWindow(Adw.ApplicationWindow):
                               progress=progress(wait, run["delay"]) if left else fraction)
         chat = state["chat"]
         run = self.runs.get("chat", {})
+        if not chat["running"]:
+            run.pop("channel_locked", None)
+        if "channel_locked" in run:
+            chat["channel_locked"] = run["channel_locked"]
         if "guard_stop" in run:
             chat["guard_stop"] = run["guard_stop"]
         chat["rules"] = [dict(r, next_in_sec=max(0, r["next_in_sec"] - (now - run["sampled"])))

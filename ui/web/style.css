@@ -601,6 +601,24 @@ button.primary:hover:not(:disabled) { background: var(--accent); border-color: t
 .cdp-controls button { padding: 6px 12px; border-radius: 999px; font-size: 12px; }
 #restart { color: var(--accent); background: var(--tint); border-color: color-mix(in srgb, var(--accent) 34%, transparent); }
 
+.channel-lock-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: inset 0 1px 0 var(--specular);
+}
+.channel-lock-bar label { color: var(--muted); font-size: 12px; font-weight: 600; }
+.channel-lock-bar label i { color: var(--accent); }
+.channel-lock-bar input { flex: 1 1 170px; min-width: 0; padding: 5px 10px; font-size: 12px; }
+.channel-lock-bar button { padding: 6px 12px; border-radius: 999px; font-size: 12px; }
+#channelLockPill { color: var(--accent); background: var(--tint); }
+
 /* Recessed Segmented Controls */
 .choices {
   display: inline-flex;

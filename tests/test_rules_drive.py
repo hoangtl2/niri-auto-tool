@@ -29,6 +29,7 @@ class RuleTests(unittest.TestCase):
                              interval_sec=23, jitter_sec=3, random_order=True, max_count=4))
             self.assertEqual(cfg.chat.max_duration_min, 12)
             self.assertEqual(cfg.chat.cdp_port, 9999)
+            self.assertEqual(cfg.chat.target_channel_lock, "")
             cfg.chat.rules.append(ChatRule(name="Hai", enabled=False))
             cfg.gdrive.recent_downloads = [{"path": str(i)} for i in range(12)]
             save_config(cfg, path)
@@ -85,6 +86,44 @@ class RuleTests(unittest.TestCase):
             chat.send_rule_test(ChatRule(messages=[" ", "Chào {count}"]), "localhost", 9999)
             send.assert_called_once_with("Chào 1", host="localhost", port=9999)
 
+    def test_channel_lock_retries_each_rule_without_counting_as_failure(self):
+        now = 0.
+        attempts, events, logs = [], [], []
+        worker = chat.AutoChatWorker(on_event=lambda k, v: events.append((k, v)), on_log=logs.append)
+        mismatch = chat.ChannelMismatchError("Waiting for #target (current: #other)")
+
+        def wait(seconds):
+            nonlocal now
+            now += seconds
+            return now > 8
+
+        def send(text, *, host, port, expected_channel):
+            self.assertEqual((host, port, expected_channel), ("127.0.0.1", 9222, "#target"))
+            attempts.append((text, round(now, 2), worker.count))
+            if len(attempts) not in (4, 6):
+                raise mismatch
+            return "#target"
+
+        rules = [ChatRule(messages=[text], max_count=1) for text in ("A{count}", "B{count}")]
+        with (
+            patch.object(chat, "monotonic", side_effect=lambda: now),
+            patch.object(worker._stop_event, "wait", side_effect=wait),
+            patch.object(chat, "send_vesktop_message", side_effect=send),
+        ):
+            worker._run_loop(ChatConfig(rules=rules, target_channel_lock="#target"))
+
+        self.assertEqual(attempts, [
+            ("A1", 0., 0), ("B1", .5, 0), ("A1", 2., 0),
+            ("B1", 2.5, 0), ("A1", 4., 1), ("A1", 6., 1),
+        ])
+        lock_events = [value for kind, value in events if kind in ("channel_locked", "channel")]
+        locked = {"expected": "#target", "detail": str(mismatch)}
+        self.assertEqual(lock_events, [locked, locked, locked, "#target", locked, "#target"])
+        self.assertNotIn("failure", [kind for kind, _ in events])
+        self.assertEqual(sum(str(mismatch) in line for line in logs), 2)
+        self.assertEqual(worker.count, 2)
+        self.assertEqual(events[-1], ("complete", "count"))
+
     def test_bridge(self):
         cfg = AppConfig()
         cfg.chat.rules.append(ChatRule(id="two"))
@@ -94,6 +133,21 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(payload["chat"]["rules"][1]["messages"], ["A", "B"])
         self.assertEqual(payload["gdrive"]["scale_factor"], 1)
         self.assertNotEqual(cfg.chat.messages, ["A", "B"])
+
+    def test_channel_lock_config_roundtrip_and_bridge(self):
+        lock = "#" + "à" * 119
+        padded = f"  {lock}extra\t"
+        self.assertEqual(ChatConfig(target_channel_lock=padded).target_channel_lock, lock)
+        cfg = AppConfig()
+        edit(cfg, "chat", "target_channel_lock", padded)
+        self.assertEqual(cfg.chat.target_channel_lock, lock)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            save_config(cfg, path)
+            loaded = load_config(path)
+        self.assertEqual(form_state(loaded)["chat"]["target_channel_lock"], lock)
+        edit(loaded, "chat", "target_channel_lock", "  ")
+        self.assertEqual(loaded.chat.target_channel_lock, "")
 
     def test_match_stop_keyword(self):
         self.assertEqual(chat.match_stop_keyword("  Please   solve  CAPTCHA now ", ["", "captcha", "verify"]), "captcha")
