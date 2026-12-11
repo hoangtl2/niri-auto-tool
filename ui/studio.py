@@ -232,6 +232,7 @@ class Studio:
                     raise ValueError(self.window.tr("Chưa có tệp PDF để gửi.", "No exported PDF to share."))
             elif action in ("pdf_export_pdf", "pdf_export_images"):
                 pages = studio_pages(self.sources, data["order"])
+                scan_filter = str(data.get("scan_filter", "none"))
                 directory = Path(data["directory"]).expanduser()
                 if not directory.is_absolute():
                     raise ValueError("Chọn đường dẫn thư mục tuyệt đối.")
@@ -241,9 +242,10 @@ class Studio:
                     name = sanitize_pdf_filename(data["filename"] or "merged-document.pdf")
                     self.start("pdf", pages, str(directory / name), data["fit"], data["compress"],
                                split_every=data.get("split_every", 0), page_numbers=bool(data.get("page_numbers", False)),
-                               watermark=str(data.get("watermark", "")))
+                               watermark=str(data.get("watermark", "")), scan_filter=scan_filter)
                 else:
-                    self.start("images", pages, str(directory), data["format"], data["dpi"])
+                    self.start("images", pages, str(directory), data["format"], data["dpi"],
+                               scan_filter=scan_filter)
         except (ValueError, KeyError, TypeError, OSError) as exc:
             self.send("error", str(exc))
 

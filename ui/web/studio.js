@@ -21,7 +21,7 @@ function createStudio(send, navigate) {
   let anchorIndex = -1;
   const snapshot = () => pages.map(page => ({...page}));
   const cards = new Map();
-  const options = {fit: "original", compress: "none", format: "png", dpi: 150};
+  const options = {fit: "original", compress: "none", format: "png", dpi: 150, scan_filter: "none"};
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const EASE_OUT = "cubic-bezier(.23,1,.32,1)";
   const EASE_SPRING = "cubic-bezier(.22,1.18,.36,1)";

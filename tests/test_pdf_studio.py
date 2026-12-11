@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageChops, UnidentifiedImageError
 
 from core import pdf_studio
 from core.config import AppConfig, StudioConfig, load_config, save_config
@@ -36,13 +36,28 @@ class StudioTests(unittest.TestCase):
             "gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pdfwrite",
             "-sOutputFile=source.pdf", "-c", "<< /PageSize [216 360] >> setpagedevice",
             "/Helvetica findfont 20 scalefont setfont",
-            "30 280 moveto (First) show showpage 30 280 moveto (Second) show showpage",
+            "1 0 0 setrgbcolor 30 280 moveto (First) show showpage",
+            "0 0 1 setrgbcolor 30 280 moveto (Second) show showpage",
         ], check=True, cwd=self.root)
         (self.root / "source.pdf").rename(self.pdf)
         self.pages = inspect_and_load_files([str(self.pdf), str(self.png), str(self.jpg)])
 
     def info(self, path, *args):
         return subprocess.check_output(["pdfinfo", *args, path], text=True)
+
+    def scan_page(self):
+        path = self.root / "scan.png"
+        with Image.new("RGB", (160, 80), (240, 230, 220)) as image:
+            image.paste("black", (0, 0, 20, 80))
+            image.paste("white", (140, 0, 160, 80))
+            image.save(path)
+        return replace(self.pages[2], source_path=str(path))
+
+    def assert_grayscale(self, image):
+        with image.convert("RGB") as rgb:
+            red, green, blue = rgb.split()
+            self.assertIsNone(ImageChops.difference(red, green).getbbox())
+            self.assertIsNone(ImageChops.difference(red, blue).getbbox())
 
     def test_directory_restored_and_persisted_on_export(self):
         initial = self.root / "previous exports"
@@ -58,7 +73,7 @@ class StudioTests(unittest.TestCase):
         ) as persist:
             for action, options in (
                 ("pdf_export_pdf", dict(filename="export.pdf", fit="original", compress=False)),
-                ("pdf_export_images", dict(format="png", dpi=150)),
+                ("pdf_export_images", dict(format="png", dpi=150, scan_filter="clean_scan")),
             ):
                 with self.subTest(action=action):
                     directory = self.root / action
@@ -69,6 +84,7 @@ class StudioTests(unittest.TestCase):
                     self.assertEqual(load_config(config_path).studio.output_dir, str(directory))
                     persist.assert_called_once_with(cfg)
                     start.assert_called_once()
+                    self.assertEqual(start.call_args.kwargs["scan_filter"], options.get("scan_filter", "none"))
                     persist.reset_mock()
                     start.reset_mock()
 
@@ -188,6 +204,77 @@ class StudioTests(unittest.TestCase):
         self.assertRegex(self.info(result["path"]), r"Pages:\s+2\b")
         self.assertRegex(self.info(result["path"]), r"Page size:\s+595[.\d]* x 841[.\d]*")
         self.assertIn("First", subprocess.check_output(["pdftotext", self.pdf, "-"], text=True))
+
+    def test_apply_scan_filter(self):
+        with Image.new("RGB", (2, 2), "red") as image:
+            self.assertIs(pdf_studio._apply_scan_filter(image, "none"), image)
+            with pdf_studio._apply_scan_filter(image, "grayscale") as grayscale:
+                self.assertEqual(grayscale.mode, "RGB")
+                self.assertEqual(grayscale.getpixel((0, 0)), (76, 76, 76))
+        with Image.new("L", (20, 10), 232) as gray:
+            gray.paste(0, (0, 0, 3, 10))
+            gray.paste(255, (17, 0, 20, 10))
+            with pdf_studio._apply_scan_filter(gray, "none") as unfiltered:
+                self.assertEqual(unfiltered.mode, "RGB")
+                self.assertEqual(unfiltered.getpixel((10, 5)), (232, 232, 232))
+            with pdf_studio._apply_scan_filter(gray, "clean_scan") as clean:
+                self.assertEqual(clean.mode, "RGB")
+                self.assertEqual(clean.getpixel((10, 5)), (255, 255, 255))
+                self.assertEqual(clean.getpixel((0, 5)), (0, 0, 0))
+
+    def test_grayscale_pdf_keeps_selectable_text(self):
+        events = []
+        target = self.root / "grayscale.pdf"
+        result = export_pages_to_pdf(self.pages[:3], str(target), scan_filter="grayscale",
+                                     emit=lambda event, value: events.append((event, value)))
+        text = subprocess.check_output(["pdftotext", result["path"], "-"], text=True)
+        self.assertEqual(text.split(), ["First", "Second"])
+        self.assertEqual(events[-1], ("progress", dict(current=5, total=5)))
+        rendered = self.root / "grayscale"
+        subprocess.run(["pdftoppm", "-r", "72", "-png", result["path"], rendered], check=True)
+        for index in (1, 2, 3):
+            with Image.open(self.root / f"grayscale-{index}.png") as image:
+                self.assert_grayscale(image)
+                self.assertLess(image.getextrema()[0][0], 200)
+
+    def test_clean_scan_pdf_from_image_and_pdf_pages(self):
+        pages = [replace(self.scan_page(), rotation=270), replace(self.pages[1], rotation=90)]
+        target = self.root / "clean.pdf"
+        with patch.object(pdf_studio, "_extract_pages", wraps=pdf_studio._extract_pages) as extract:
+            result = export_pages_to_pdf(pages, str(target), scan_filter="clean_scan")
+        extract.assert_not_called()
+        text = subprocess.check_output(["pdftotext", result["path"], "-"], text=True)
+        self.assertFalse(text.strip())
+        rendered = self.root / "clean"
+        subprocess.run(["pdftoppm", "-r", "200", "-png", result["path"], rendered], check=True)
+        with Image.open(self.root / "clean-1.png") as image:
+            self.assertEqual(image.getpixel((image.width // 2, image.height // 2)), (255, 255, 255))
+            self.assertLess(image.getextrema()[0][0], 20)
+        with Image.open(self.root / "clean-2.png") as image:
+            self.assertEqual(image.size, (1000, 600))
+            self.assert_grayscale(image)
+            self.assertLess(image.getextrema()[0][0], 100)
+
+    def test_scan_filter_image_exports(self):
+        pages = [self.pages[0], self.scan_page()]
+        for scan_filter, background in (("grayscale", 232), ("clean_scan", 255)):
+            with self.subTest(scan_filter=scan_filter):
+                result = export_pages_to_images(pages, str(self.root), scan_filter=scan_filter)
+                folder = Path(result["dir"])
+                with Image.open(folder / "page-001.png") as page:
+                    self.assert_grayscale(page)
+                    self.assertLess(page.getextrema()[0][0], 100)
+                with Image.open(folder / "page-002.png") as page:
+                    self.assert_grayscale(page)
+                    self.assertEqual(page.getpixel((80, 40)), (background,) * 3)
+
+    def test_invalid_scan_filter(self):
+        with Image.new("RGB", (1, 1)) as image, self.assertRaises(ValueError):
+            pdf_studio._apply_scan_filter(image, "sepia")
+        with self.assertRaises(ValueError):
+            export_pages_to_pdf(self.pages, str(self.root / "invalid.pdf"), scan_filter="sepia")
+        with self.assertRaises(ValueError):
+            export_pages_to_images(self.pages, str(self.root), scan_filter="sepia")
 
     def test_split_and_image_exports(self):
         pages = [replace(self.pages[1], rotation=90), replace(self.pages[2], rotation=270)]
