@@ -10,6 +10,7 @@ import random
 import shutil
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from typing import Callable
 
@@ -77,15 +78,37 @@ def detect_click_backend() -> ClickBackendInfo:
     )
 
 
-def build_click_command(backend: str, button: str) -> tuple[list[str], str | None]:
-    """Return (argv, stdin_text) for emitting a single click."""
+def build_click_command(
+    backend: str, button: str, repeat: int = 1, next_delay_ms: int = 0
+) -> tuple[list[str], str | None]:
+    """Return (argv, stdin_text) for emitting clicks."""
     if backend == "ydotool":
         code = YDOTOOL_BUTTON_CODES.get(button, "0xC0")
+        if repeat > 1:
+            return ([
+                "ydotool", "click", "--repeat", str(int(repeat)),
+                "--next-delay", str(max(10, int(next_delay_ms))), code,
+            ], None)
         return (["ydotool", "click", code], None)
     if backend == "dotool":
         btn = DOTOOL_BUTTON_NAMES.get(button, "left")
         return (["dotool"], f"click {btn}\n")
     raise ValueError(f"Unsupported backend: {backend}")
+
+
+def compute_ydotool_batch(
+    interval_ms: int, jitter_ms: int, remaining_clicks: int = 0, remaining_sec: float | None = None
+) -> int:
+    """Size a batch for a fixed interval within the remaining click and time budgets."""
+    if jitter_ms > 0 or interval_ms >= 250:
+        return 1
+    interval = max(10, int(interval_ms))
+    batch = max(1, min(10, 300 // interval))
+    if remaining_clicks > 0:
+        batch = min(batch, remaining_clicks)
+    if remaining_sec is not None:
+        batch = min(batch, max(1, int(remaining_sec * 1000 // interval)))
+    return batch
 
 
 _click_local = threading.local()
@@ -95,11 +118,44 @@ class _ClickSession:
     def __init__(self, backend):
         self.backend = backend
         self.proc = None
+        self.ydotool_path = (shutil.which("ydotool") or "ydotool") if backend == "ydotool" else "ydotool"
+        self.batch_supported = True
 
     def __enter__(self):
         self.previous = getattr(_click_local, "session", None)
         _click_local.session = self
         return self
+
+    def run_ydotool(
+        self, argv: list[str], stop_event: threading.Event | None = None
+    ) -> tuple[int, str, bool]:
+        if argv[0] == "ydotool":
+            argv = [self.ydotool_path, *argv[1:]]
+        repeat_count = int(argv[argv.index("--repeat") + 1]) if "--repeat" in argv else 1
+        next_delay_sec = int(argv[argv.index("--next-delay") + 1]) / 1000 if "--next-delay" in argv else 0
+        timeout = max(3.0, repeat_count * next_delay_sec + 3.0)
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                # Drain both pipes while waiting so a full pipe cannot block the child.
+                remaining = max(0.0, deadline - time.monotonic())
+                stdout, stderr = proc.communicate(timeout=min(0.05, remaining))
+                return proc.returncode, (stderr or stdout or "").strip(), False
+            except subprocess.TimeoutExpired:
+                cancelled = stop_event is not None and stop_event.is_set()
+                if cancelled or time.monotonic() >= deadline:
+                    break
+
+        proc.terminate()
+        try:
+            proc.communicate(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+        if cancelled:
+            return 0, "", True
+        raise subprocess.TimeoutExpired(argv, timeout)
 
     def write(self, command):
         if self.proc is None:
@@ -157,6 +213,43 @@ def emit_single_click(backend: str, button: str) -> None:
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or "").strip()
         raise RuntimeError(f"{backend} trả về mã {proc.returncode}: {err}")
+
+
+def emit_click_batch(
+    backend: str, button: str, count: int = 1, interval_ms: int = 0,
+    stop_event: threading.Event | None = None,
+) -> int:
+    """Emit a batch and return the number of clicks that can be counted."""
+    if count <= 1 or backend != "ydotool":
+        emit_single_click(backend, button)
+        return 1
+
+    session = getattr(_click_local, "session", None)
+    if session is None or session.backend != backend:
+        session = _ClickSession(backend)
+    if session.batch_supported:
+        argv, _ = build_click_command(backend, button, repeat=count, next_delay_ms=interval_ms)
+        rc, err, cancelled = session.run_ydotool(argv, stop_event)
+        if cancelled:
+            return 0
+        if rc == 0:
+            return count
+        unsupported_diagnostics = ("unknown option", "unrecognized", "invalid option", "usage:")
+        if not any(diagnostic in err.lower() for diagnostic in unsupported_diagnostics):
+            raise RuntimeError(f"{backend} trả về mã {rc}: {err}")
+        session.batch_supported = False
+
+    interval_sec = interval_ms / 1000.0
+    emitted = 0
+    while emitted < count and (stop_event is None or not stop_event.is_set()):
+        emit_single_click(backend, button)
+        emitted += 1
+        if emitted < count:
+            if stop_event is None:
+                time.sleep(interval_sec)
+            elif stop_event.wait(interval_sec):
+                break
+    return emitted
 
 
 def compute_click_delay_sec(interval_ms: int, jitter_ms: int) -> float:
@@ -227,15 +320,36 @@ class AutoClickWorker:
             self._on_log(
                 f"[AutoClick] Bắt đầu ({cfg.button}, {cfg.interval_ms}ms ± {cfg.jitter_ms}ms, backend={backend})."
             )
-            with _ClickSession(backend):
+            with _ClickSession(backend) as session:
                 while not self._stop_event.is_set() and not duration.expired():
                     if cfg.max_clicks > 0 and self._click_count >= cfg.max_clicks:
                         self._on_log(f"[AutoClick] Đã đạt giới hạn {cfg.max_clicks} lần click.")
                         break
                     try:
-                        emit_single_click(backend, cfg.button)
-                        self._click_count += 1
-                        if self._click_count == 1 or self._click_count % 5 == 0 or cfg.interval_ms >= 250:
+                        batch = 1
+                        if backend == "ydotool" and session.batch_supported:
+                            remaining_clicks = max(0, cfg.max_clicks - self._click_count)
+                            remaining_sec = (
+                                None if duration.end == float("inf")
+                                else max(0.0, duration.end - time.monotonic())
+                            )
+                            batch = compute_ydotool_batch(
+                                cfg.interval_ms, cfg.jitter_ms, remaining_clicks, remaining_sec
+                            )
+                        if batch == 1:
+                            emit_single_click(backend, cfg.button)
+                            emitted = 1
+                        else:
+                            emitted = emit_click_batch(backend, cfg.button, batch, cfg.interval_ms, self._stop_event)
+                        if emitted == 0:
+                            break
+                        previous_count = self._click_count
+                        self._click_count += emitted
+                        if (
+                            previous_count == 0
+                            or self._click_count // 5 > previous_count // 5
+                            or cfg.interval_ms >= 250
+                        ):
                             self._on_status(f"Đang click ({cfg.button})...", self._click_count)
                     except Exception as exc:
                         self._event("error", str(exc))

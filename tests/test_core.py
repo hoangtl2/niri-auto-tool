@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from core import autoclick, vesktop_cdp as cdp
 
-from core.autoclick import build_click_command, compute_click_delay_sec
+from core.autoclick import build_click_command, compute_click_delay_sec, compute_ydotool_batch
 from core.config import AppConfig, ChatConfig, ClickConfig, DropConfig, StudioConfig, load_config, save_config
 from core.vesktop_cdp import (
     CdpTarget,
@@ -92,6 +92,18 @@ class TestAutoClick(unittest.TestCase):
         self.assertEqual(build_click_command("ydotool", "left"), (["ydotool", "click", "0xC0"], None))
         self.assertEqual(build_click_command("ydotool", "right"), (["ydotool", "click", "0xC1"], None))
         self.assertEqual(build_click_command("ydotool", "middle"), (["ydotool", "click", "0xC2"], None))
+        self.assertEqual(
+            build_click_command("ydotool", "left", repeat=1, next_delay_ms=50),
+            (["ydotool", "click", "0xC0"], None),
+        )
+        self.assertEqual(
+            build_click_command("ydotool", "right", repeat=5, next_delay_ms=50),
+            (["ydotool", "click", "--repeat", "5", "--next-delay", "50", "0xC1"], None),
+        )
+        self.assertEqual(
+            build_click_command("ydotool", "left", repeat=2, next_delay_ms=0),
+            (["ydotool", "click", "--repeat", "2", "--next-delay", "10", "0xC0"], None),
+        )
 
     def test_build_click_command_dotool(self) -> None:
         self.assertEqual(build_click_command("dotool", "left"), (["dotool"], "click left\n"))
@@ -100,6 +112,89 @@ class TestAutoClick(unittest.TestCase):
         for _ in range(30):
             d = compute_click_delay_sec(10, 50)
             self.assertGreaterEqual(d, 0.01)
+
+    def test_compute_ydotool_batch(self) -> None:
+        self.assertEqual(compute_ydotool_batch(50, 0), 6)
+        self.assertEqual(compute_ydotool_batch(5, 0), 10)
+        self.assertEqual(compute_ydotool_batch(50, 1), 1)
+        self.assertEqual(compute_ydotool_batch(250, 0), 1)
+        self.assertEqual(compute_ydotool_batch(50, 0, remaining_clicks=4), 4)
+        self.assertEqual(compute_ydotool_batch(50, 0, remaining_clicks=4, remaining_sec=0.16), 3)
+        self.assertEqual(compute_ydotool_batch(50, 0, remaining_sec=0.01), 1)
+
+    def test_ydotool_worker_batches_to_click_limit(self) -> None:
+        event = MagicMock()
+        status = MagicMock()
+        worker = autoclick.AutoClickWorker(on_event=event, on_status=status)
+        cfg = ClickConfig(interval_ms=50, jitter_ms=0, start_delay_sec=0, max_clicks=10)
+        with (
+            patch.object(autoclick.shutil, "which", return_value="/usr/bin/ydotool") as which,
+            patch.object(autoclick.subprocess, "Popen") as spawn,
+            patch.object(worker._stop_event, "wait", return_value=False) as wait,
+        ):
+            spawn.return_value.communicate.return_value = ("", "")
+            spawn.return_value.returncode = 0
+            worker._run_loop(cfg, "ydotool")
+
+        which.assert_called_once_with("ydotool")
+        self.assertEqual([c.args[0] for c in spawn.call_args_list], [
+            ["/usr/bin/ydotool", "click", "--repeat", "6", "--next-delay", "50", "0xC0"],
+            ["/usr/bin/ydotool", "click", "--repeat", "4", "--next-delay", "50", "0xC0"],
+        ])
+        wait.assert_called_once_with(0.05)
+        self.assertEqual(worker.count, 10)
+        self.assertEqual([c.args[1] for c in status.call_args_list], [6, 10, 10])
+        event.assert_called_once_with("complete", "count")
+
+    def test_ydotool_unrecognized_repeat_falls_back_for_session(self) -> None:
+        stop = autoclick.threading.Event()
+        with (
+            patch.object(autoclick.subprocess, "Popen") as spawn,
+            patch.object(autoclick, "emit_single_click") as click,
+            patch.object(stop, "wait", return_value=False) as wait,
+            autoclick._ClickSession("ydotool") as session,
+        ):
+            spawn.return_value.communicate.return_value = ("", "Unrecognized option '--repeat'")
+            spawn.return_value.returncode = 1
+            self.assertEqual(autoclick.emit_click_batch("ydotool", "left", 3, 50, stop), 3)
+            self.assertFalse(session.batch_supported)
+            self.assertEqual(autoclick.emit_click_batch("ydotool", "left", 2, 50, stop), 2)
+            spawn.assert_called_once()
+            self.assertIn("--repeat", spawn.call_args.args[0])
+            self.assertEqual(click.call_args_list, [call("ydotool", "left")] * 5)
+            self.assertEqual(wait.call_args_list, [call(0.05)] * 3)
+
+    def test_ydotool_worker_stops_mid_batch(self) -> None:
+        cfg = ClickConfig(interval_ms=50, start_delay_sec=0, max_clicks=10)
+        for needs_kill in (False, True):
+            with self.subTest(needs_kill=needs_kill):
+                event = MagicMock()
+                stopped = MagicMock()
+                worker = autoclick.AutoClickWorker(on_event=event, on_stopped=stopped)
+                with patch.object(autoclick.subprocess, "Popen") as spawn:
+                    proc = spawn.return_value
+
+                    def communicate(timeout=None):
+                        if timeout == 0.05:
+                            worker.stop()
+                            raise autoclick.subprocess.TimeoutExpired("ydotool", timeout)
+                        if timeout is not None and needs_kill:
+                            raise autoclick.subprocess.TimeoutExpired("ydotool", timeout)
+                        return "", ""
+
+                    proc.communicate.side_effect = communicate
+                    worker._run_loop(cfg, "ydotool")
+
+                self.assertEqual(worker.count, 0)
+                event.assert_not_called()
+                stopped.assert_called_once_with()
+                proc.terminate.assert_called_once_with()
+                if needs_kill:
+                    proc.kill.assert_called_once_with()
+                    proc.communicate.assert_called_with()
+                else:
+                    proc.kill.assert_not_called()
+                    proc.communicate.assert_called_with(timeout=0.5)
 
 
 class TestVesktopCdp(unittest.TestCase):
