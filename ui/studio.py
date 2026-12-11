@@ -5,6 +5,7 @@ import re
 import threading
 from tempfile import TemporaryDirectory
 from pathlib import Path
+from uuid import uuid4
 
 import gi
 
@@ -14,7 +15,9 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 
 from core.config import AppConfig, save_config
 from core.gdrive_pdf import open_saved, sanitize_pdf_filename
-from core.pdf_studio import IMAGE_TYPES, PdfStudioWorker, _validate_pdf_password, render_page_preview
+from core.pdf_studio import (
+    IMAGE_TYPES, PageItem, PdfStudioWorker, _blank_image, _validate_pdf_password, render_page_preview,
+)
 from .bridge import studio_pages
 from .notify import send_desktop_notification
 
@@ -211,6 +214,25 @@ class Studio:
         except OSError as exc:
             self.send("error", str(exc))
 
+    def add_blank(self):
+        if self.operation:
+            return
+        if self._thumbs is None:
+            self._thumbs = TemporaryDirectory(prefix="niri-auto-thumbs-")
+        translate = getattr(self.window, "tr", None)
+        label = translate("Trang trắng", "Blank page") if callable(translate) else None
+        if not isinstance(label, str):
+            label = "Trang trắng"
+        page_id = uuid4().hex
+        thumb = Path(self._thumbs.name) / f"{page_id}.jpg"
+        with _blank_image(0, (128, 180)) as image:
+            image.save(thumb, "JPEG")
+        item = PageItem(page_id, "blank", "", 1, 0, label,
+                        thumb_data_url=f"niri-thumb://{thumb.name}", thumb_path=str(thumb))
+        self.sources[item.id] = item
+        self.layout.append(dict(id=item.id, rotation=item.rotation, selected=False))
+        self.send("append", [self.page_payload(item)])
+
     def handle(self, data):
         action = data["action"]
         try:
@@ -220,6 +242,8 @@ class Studio:
                 self.close_preview()
             elif action == "pdf_pick_files":
                 self.pick(False)
+            elif action == "pdf_add_blank":
+                self.add_blank()
             elif action == "pdf_pick_output_dir":
                 self.pick(True)
             elif action == "pdf_pick_unlock":
@@ -271,6 +295,13 @@ class Studio:
                 else:
                     raise ValueError(self.window.tr("Chưa có tệp PDF để gửi.", "No exported PDF to share."))
             elif action in ("pdf_export_pdf", "pdf_export_images"):
+                if action == "pdf_export_pdf":
+                    raw_nup = data.get("nup", 1)
+                    if type(raw_nup) not in (int, str):
+                        raise ValueError("Bố cục trang PDF không hợp lệ.")
+                    nup = int(raw_nup)
+                    if nup not in (1, 2, 4):
+                        raise ValueError("Bố cục trang PDF không hợp lệ.")
                 pages = studio_pages(self.sources, data["order"])
                 scan_filter = str(data.get("scan_filter", "none"))
                 directory = Path(data["directory"]).expanduser()
@@ -283,7 +314,7 @@ class Studio:
                     self.start("pdf", pages, str(directory / name), data["fit"], data["compress"],
                                split_every=data.get("split_every", 0), page_numbers=bool(data.get("page_numbers", False)),
                                watermark=str(data.get("watermark", "")), scan_filter=scan_filter,
-                               user_password=str(data.get("password", "")))
+                               user_password=str(data.get("password", "")), nup=nup)
                 else:
                     self.start("images", pages, str(directory), data["format"], data["dpi"],
                                scan_filter=scan_filter)

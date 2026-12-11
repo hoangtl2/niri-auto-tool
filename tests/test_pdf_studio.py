@@ -16,8 +16,8 @@ from PIL import Image, ImageChops, UnidentifiedImageError
 from core import pdf_studio
 from core.config import AppConfig, StudioConfig, load_config, save_config
 from core.pdf_studio import (
-    PdfStudioWorker, export_pages_to_images, export_pages_to_pdf, inspect_and_load_files,
-    unlock_pdf,
+    PageItem, PdfStudioWorker, export_pages_to_images, export_pages_to_pdf, inspect_and_load_files,
+    render_page_preview, unlock_pdf,
 )
 from ui.bridge import studio_pages
 from ui.studio import Studio
@@ -175,6 +175,80 @@ class StudioTests(unittest.TestCase):
                 self.assertLessEqual(max(jpeg.size), 100)
                 self.assertEqual(jpeg.width > jpeg.height, page.kind == "image")
                 jpeg.load()
+
+    def test_blank_page_exports_and_preview(self):
+        blank = PageItem("blank", "blank", "", 1, 0, "Blank page")
+        rotated = replace(blank, rotation=90)
+        pdf = export_pages_to_pdf([blank, rotated], str(self.root / "blanks.pdf"))
+        self.assertEqual(pdf["pages"], 2)
+        info = self.info(pdf["path"], "-f", "1", "-l", "2")
+        self.assertRegex(info, r"Page\s+1 size:\s+595\.2 x 841\.92 pts")
+        self.assertRegex(info, r"Page\s+2 size:\s+841\.92 x 595\.2 pts")
+
+        only = export_pages_to_images([blank, rotated], str(self.root))
+        mixed = export_pages_to_images([rotated, self.pages[2]], str(self.root), "jpg", 300)
+        preview = render_page_preview(blank, self.root / "preview.jpg", max_dim=100)
+        self.assertEqual(Path(only["dir"]).name, "blank-pages")
+        self.assertEqual(Path(mixed["dir"]).name, "sample")
+        self.assertEqual((only["count"], mixed["count"]), (2, 2))
+        with Image.open(Path(mixed["dir"]) / "page-002.jpg") as image:
+            self.assertEqual(image.size, (160, 80))
+        for path, size, fmt in (
+            (Path(only["dir"]) / "page-001.png", (1240, 1754), "PNG"),
+            (Path(only["dir"]) / "page-002.png", (1754, 1240), "PNG"),
+            (Path(mixed["dir"]) / "page-001.jpg", (3508, 2480), "JPEG"),
+            (preview, (71, 100), "JPEG"),
+        ):
+            with self.subTest(path=path), Image.open(path) as image:
+                self.assertEqual((image.size, image.format, image.mode), (size, fmt, "RGB"))
+                self.assertEqual(image.getextrema(), ((255, 255),) * 3)
+
+        for fields in (dict(source_path=str(self.pdf)), dict(source_page=True),
+                       dict(source_page=2), dict(rotation=45)):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                export_pages_to_images([replace(blank, **fields)], str(self.root))
+
+    def test_studio_add_blank(self):
+        for native_label, expected_label in [(Mock(), "Trang trắng"), ("Blank page", "Blank page")]:
+            with self.subTest(label=expected_label):
+                window = Mock(web=None)
+                window.tr.return_value = native_label
+                studio = Studio(window)
+                self.addCleanup(studio.cleanup)
+                studio.handle({"action": "pdf_add_blank"})
+                item, = studio.sources.values()
+                self.assertEqual((item.kind, item.source_path, item.source_page, item.rotation, item.label),
+                                 ("blank", "", 1, 0, expected_label))
+                self.assertEqual(studio.layout, [dict(id=item.id, rotation=0, selected=False)])
+                window.emit.assert_called_once_with("studio", ["append", [studio.page_payload(item)]])
+                name = f"{item.id}.jpg"
+                thumb = studio.resolve_thumb_path(name)
+                self.assertEqual(thumb, Path(item.thumb_path))
+                self.assertEqual(item.thumb_data_url, f"niri-thumb://{name}")
+                with Image.open(thumb) as image:
+                    self.assertEqual((image.size, image.format), ((128, 180), "JPEG"))
+                    self.assertEqual(image.getextrema(), ((255, 255),) * 3)
+                studio.handle({"action": "pdf_release", "ids": [item.id]})
+                self.assertFalse(thumb.exists())
+
+    def test_studio_export_nup(self):
+        studio = Studio(Mock(web=None))
+        page = self.pages[0]
+        studio.sources[page.id] = page
+        request = dict(action="pdf_export_pdf", directory=str(self.root), filename="export.pdf",
+                       order=[dict(id=page.id, rotation=0)], fit="original", compress="none")
+        with patch.object(studio, "start") as start, patch.object(studio, "send") as send:
+            for options, expected in [({}, 1), ({"nup": 2}, 2), ({"nup": "4"}, 4)]:
+                studio.handle(dict(request, **options))
+                self.assertEqual(start.call_args.kwargs["nup"], expected)
+            self.assertEqual(start.call_count, 3)
+            send.assert_not_called()
+            start.reset_mock()
+            for invalid in (True, 0, 3, 2.5, "abc", None):
+                with self.subTest(invalid=invalid):
+                    studio.handle(dict(request, nup=invalid))
+                    self.assertEqual(send.call_args.args[0], "error")
+            start.assert_not_called()
 
     def test_preview_lifecycle(self):
         win = Mock(web=None, closing=False)
@@ -454,6 +528,36 @@ class StudioTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 export_pages_to_pdf(self.pages[:3], str(self.root / "book.pdf"), split_every=2)
         self.assertEqual(set(self.root.iterdir()), before)
+
+    def test_nup_sheet_count_and_orientation(self):
+        blank = PageItem("blank", "blank", "", 1, 90, "Blank page")
+        for nup, pages, size in (
+            (2, self.pages, r"841\.92 x 595\.2"),
+            (4, self.pages + [blank], r"595\.2 x 841\.92"),
+        ):
+            with self.subTest(nup=nup):
+                result = export_pages_to_pdf(pages, str(self.root / f"{nup}-up.pdf"), nup=nup)
+                self.assertEqual(result["pages"], 2)
+                info = self.info(result["path"], "-f", "1", "-l", "2")
+                self.assertRegex(info, r"Pages:\s+2\b")
+                for sheet in (1, 2):
+                    self.assertRegex(info, rf"Page\s+{sheet} size:\s+{size} pts")
+
+    def test_nup_splits_and_finalizes_composed_sheets(self):
+        result = export_pages_to_pdf(self.pages, str(self.root / "handout.pdf"), nup=2,
+                                     split_every=1, compress="ebook", scan_filter="grayscale",
+                                     page_numbers=True, watermark="Draft", user_password="secret123")
+        self.assertEqual((result["files"], result["pages"]), (2, 2))
+        for number, path in enumerate(result["paths"], 1):
+            self.assertRegex(self.info(path, "-upw", "secret123"), r"Pages:\s+1\b")
+            content = subprocess.check_output(["pdftotext", "-raw", "-upw", "secret123", path, "-"], text=True)
+            self.assertIn(f"{number} / 2", content)
+            self.assertIn("Draft", "".join(content.split()))
+
+    def test_invalid_nup(self):
+        for nup in (0, 3, True, "2"):
+            with self.subTest(nup=nup), self.assertRaises(ValueError):
+                export_pages_to_pdf(self.pages, str(self.root / "invalid.pdf"), nup=nup)
 
     def test_invalid_split(self):
         for split in [-1, "2", True, 10001]:

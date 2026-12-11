@@ -25,7 +25,7 @@ function createStudio(send, navigate) {
   let anchorIndex = -1;
   const snapshot = () => pages.map(page => ({...page}));
   const cards = new Map();
-  const options = {fit: "original", compress: "none", format: "png", dpi: 150, scan_filter: "none"};
+  const options = {fit: "original", compress: "none", format: "png", dpi: 150, scan_filter: "none", nup: 1};
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const EASE_OUT = "cubic-bezier(.23,1,.32,1)";
   const EASE_SPRING = "cubic-bezier(.22,1.18,.36,1)";
@@ -63,14 +63,16 @@ function createStudio(send, navigate) {
     for (const id of ["rotateSelectedLeft", "rotateSelectedRight", "deleteSelected"])
       byId(id).disabled = !selected;
     const pdf = pages.filter(p => p.kind === "pdf").length;
+    const img = pages.filter(p => p.kind === "image").length;
+    const blank = pages.filter(p => p.kind === "blank").length;
     byId("pageCount").textContent = pages.length;
-    byId("pageSummary").textContent = I18N.t("pageSummary", {pdf, img: pages.length - pdf});
+    byId("pageSummary").textContent = I18N.t("pageSummary", {pdf, img, blank});
     byId("selection").textContent = selected ? I18N.t("exportSelected", {n: selected}) : I18N.t("exportAll");
     byId("selectAll").textContent = I18N.t(selected ? "deselectAll" : "selectAll");
     byId("dropPages").hidden = !!pages.length;
     for (const id of ["selectAll", "clearPages", "makePdf", "makeImages"])
       byId(id).disabled = busy || !pages.length;
-    byId("pickPages").disabled = byId("dropPages").disabled = busy;
+    byId("pickPages").disabled = byId("dropPages").disabled = byId("addBlankPage").disabled = busy;
     grid.inert = byId("exportSettings").inert = busy;
     pdfPassword.disabled = togglePdfPassword.disabled = byId("pickUnlockPdf").disabled = unlockPassword.disabled = busy;
     updateUnlockButton();
@@ -150,8 +152,9 @@ function createStudio(send, navigate) {
     card.querySelector(".paper span").textContent = page.rotation ? page.rotation + "°" : "";
   }
 
-  function displayLabel(raw) {
-    return I18N.getLang() === "en" ? raw.replace(" · tr. ", " · p. ") : raw;
+  function displayLabel(page) {
+    if (page.kind === "blank") return I18N.t("blankPageLabel");
+    return I18N.getLang() === "en" ? page.label.replace(" · tr. ", " · p. ") : page.label;
   }
 
   function updateBadges() {
@@ -160,7 +163,9 @@ function createStudio(send, navigate) {
       const card = cards.get(page.key);
       if (!card) return;
       const src = card.querySelector(".source");
-      if (src) src.textContent = src.title = displayLabel(page.label);
+      const label = displayLabel(page);
+      if (src) src.textContent = src.title = label;
+      card.querySelector("img").alt = label;
       card.querySelector("b").textContent = "#" + (index + 1);
       for (const b of card.querySelectorAll("button")) {
         const op = b.dataset.op;
@@ -598,7 +603,7 @@ function createStudio(send, navigate) {
     if (!previewPage) return;
     const index = pages.indexOf(previewPage);
     byId("previewCount").textContent = "#" + (index + 1) + " / " + pages.length;
-    byId("previewLabel").textContent = previewImage.alt = displayLabel(previewPage.label);
+    byId("previewLabel").textContent = previewImage.alt = displayLabel(previewPage);
     byId("previewAngle").textContent = previewPage.rotation + "°";
     previewImage.style.transform = "rotate(" + previewPage.rotation + "deg)";
     previewImage.classList.toggle("quarter-turn", previewPage.rotation % 180 !== 0);
@@ -671,8 +676,7 @@ function createStudio(send, navigate) {
     };
     const image = find("img");
     image.src = page.thumb_data_url;
-    image.alt = page.label;
-    find(".source").textContent = find(".source").title = page.label;
+    image.alt = find(".source").textContent = find(".source").title = displayLabel(page);
     const checkbox = find("input");
     checkbox.checked = page.selected;
     checkbox.onclick = e => {
@@ -801,7 +805,8 @@ function createStudio(send, navigate) {
     const key = group.dataset.option;
     for (const button of group.children) {
       button.onclick = () => {
-        options[key] = key === "dpi" ? Number(button.textContent) : button.value;
+        if (key === "nup") options[key] = Number(button.value);
+        else options[key] = key === "dpi" ? Number(button.textContent) : button.value;
         if (key === "split") byId("splitSizeLabel").hidden = button.value !== "every";
         for (const peer of group.children) {
           peer.classList.toggle("active", peer === button);
@@ -812,6 +817,7 @@ function createStudio(send, navigate) {
     group.firstElementChild.click();
   }
   byId("pickPages").onclick = byId("dropPages").onclick = () => send("pdf_pick_files");
+  byId("addBlankPage").onclick = () => send("pdf_add_blank");
   byId("pickFolder").onclick = () => send("pdf_pick_output_dir");
   togglePdfPassword.onclick = () => {
     pdfPassword.type = pdfPassword.type === "text" ? "password" : "text";
@@ -901,8 +907,10 @@ function createStudio(send, navigate) {
   function exportPages(action) {
     const selected = pages.filter(p => p.selected);
     const order = (selected.length ? selected : pages).map(({id, rotation}) => ({id, rotation}));
-    const payload = {...options, order, filename: byId("pdfName").value, directory: byId("pdfFolder").value};
+    const {nup, ...exportOptions} = options;
+    const payload = {...exportOptions, order, filename: byId("pdfName").value, directory: byId("pdfFolder").value};
     if (action === "pdf_export_pdf") {
+      payload.nup = nup;
       payload.split_every = options.split === "every"
         ? Math.min(10000, Math.max(1, parseInt(byId("splitSize").value, 10) || 1)) : 0;
       payload.page_numbers = byId("pdfPageNumbers").checked;
@@ -982,7 +990,8 @@ function createStudio(send, navigate) {
       busy = false;
       track.style.width = event === "error" ? "0%" : "100%";
       if (event === "append") {
-        if (value.length && (pages.length || undoStack.length || redoStack.length || wasLoading)) record();
+        if (value.length && (pages.length || undoStack.length || redoStack.length || wasLoading
+          || value.some(p => p.kind === "blank"))) record();
         const added = [];
         for (const page of value) {
           const entry = {

@@ -239,10 +239,11 @@
           <div class="studio-title-wrap">
             <h2 data-i18n="studioTitle">PDF Studio</h2>
             <span id="studioStatus" class="pill">Sẵn sàng</span>
-            <span class="studio-count"><b id="pageCount" class="mono">0</b> <span data-i18n="pagesWord">trang</span> · <span id="pageSummary">0 trang PDF · 0 ảnh</span></span>
+            <span class="studio-count"><b id="pageCount" class="mono">0</b> <span data-i18n="pagesWord">trang</span> · <span id="pageSummary">0 trang PDF · 0 ảnh · 0 trang trắng</span></span>
           </div>
           <div class="actions">
             <button id="pickPages" class="primary" data-i18n="addFiles">＋ Thêm PDF / Ảnh</button>
+            <button id="addBlankPage" data-i18n="addBlankPage"></button>
             <button id="makePdf" data-i18n="exportPdf">Xuất PDF</button>
             <button id="makeImages" data-i18n="exportImages">Xuất thành Ảnh</button>
             <button id="clearPages" data-i18n="clearAll">Xóa tất cả</button>
@@ -303,6 +304,13 @@
         <div class="export-grid">
           <div class="export-col">
             <label><span data-i18n="pdfFilename">Tên tệp PDF</span><input id="pdfName" value="merged-document.pdf" maxlength="180"></label>
+            <fieldset><legend data-i18n="nupLegend">Số trang trên mỗi tờ PDF</legend>
+              <div class="choices" data-option="nup">
+                <button value="1" data-i18n="nup1">1 trang</button>
+                <button value="2" data-i18n="nup2">2 trong 1</button>
+                <button value="4" data-i18n="nup4">4 trong 1</button>
+              </div>
+            </fieldset>
             <fieldset><legend data-i18n="splitLegend">Chia PDF</legend>
               <div class="choices" data-option="split"><button value="single" data-i18n="splitSingle">Một tệp PDF</button><button value="every" data-i18n="splitEvery">Chia mỗi N trang</button></div>
               <label id="splitSizeLabel" hidden><span data-i18n="splitSize">Số trang mỗi tệp</span><input id="splitSize" type="number" value="1" min="1" max="10000"></label>
