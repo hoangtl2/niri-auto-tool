@@ -36,9 +36,14 @@ def render_message_template(template: str, count: int, now: datetime | None = No
 
     def replace(match: re.Match) -> str:
         options = match.group(2)
-        return random.choice(options.split("|")) if options is not None else values[match.group(1)]
+        if options is not None:
+            return random.choice(options.split("|"))
+        if match.group(3) is not None:
+            lo, hi = sorted((int(match.group(3)), int(match.group(4))))
+            return str(random.randint(lo, hi))
+        return values[match.group(1)]
 
-    return re.sub(r"\{(count|time|date|rand:([^{}]+))\}", replace, template)
+    return re.sub(r"\{(count|time|date|rand:([^{}]+)|rand_num:(-?\d+)-(-?\d+))\}", replace, template)
 
 
 _ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u2060\ufeff\u00ad]")
@@ -573,12 +578,17 @@ class AutoChatWorker:
         self._event = on_event or (lambda name, value: None)
         self._on_stopped = on_stopped or (lambda: None)
         self._stop_event = threading.Event()
+        self._pause_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._sent_count = 0
 
     @property
     def is_running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
+
+    @property
+    def is_paused(self) -> bool:
+        return self.is_running and self._pause_event.is_set()
 
     @property
     def count(self) -> int:
@@ -590,6 +600,7 @@ class AutoChatWorker:
         if not any(r.enabled and r.lines() for r in cfg.rules):
             raise ValueError("Hãy bật ít nhất một kịch bản có nội dung.")
         self._stop_event.clear()
+        self._pause_event.clear()
         self._sent_count = 0
         self._thread = threading.Thread(target=self._run_loop, args=(deepcopy(cfg),),
                                         name="vesktop-autochat", daemon=True)
@@ -597,6 +608,21 @@ class AutoChatWorker:
 
     def stop(self) -> None:
         self._stop_event.set()
+        self._pause_event.clear()
+
+    def pause(self) -> None:
+        if self.is_running and not self._stop_event.is_set():
+            self._pause_event.set()
+
+    def resume(self) -> None:
+        self._pause_event.clear()
+
+    def toggle_pause(self) -> bool:
+        if self.is_paused:
+            self.resume()
+        else:
+            self.pause()
+        return self.is_paused
 
     def _run_loop(self, cfg: ChatConfig, messages=None) -> None:
         with _persistent_cdp_context(cfg.cdp_host, cfg.cdp_port):
@@ -670,13 +696,36 @@ class AutoChatWorker:
         self._on_log(f"[AutoChat] Bắt đầu {len(schedules)} kịch bản.")
         try:
             while not self._stop_event.is_set():
+                if self._pause_event.is_set():
+                    pause_started = monotonic()
+                    self._event("paused", True)
+                    self._on_status("Tạm dừng", self.count)
+                    self._on_log("[AutoChat] Đã tạm dừng.")
+                    while self._pause_event.is_set() and not self._stop_event.is_set():
+                        self._stop_event.wait(.15)
+                    if self._stop_event.is_set():
+                        break
+                    paused_delta = monotonic() - pause_started
+                    if duration.end != float("inf"):
+                        duration.end += paused_delta
+                    earliest += paused_delta
+                    for schedule in schedules:
+                        schedule.next_run_at += paused_delta
+                    self._event("paused", False)
+                    publish()
+                    self._on_status("Đang chạy", self.count)
+                    self._on_log("[AutoChat] Đã tiếp tục.")
+                    continue
                 item = min((s for s in schedules if not s.done),
                            key=lambda s: s.next_run_at, default=None)
                 if item is None:
                     break
                 wait = max(item.next_run_at, earliest) - monotonic()
                 if wait > 0:
-                    if duration.wait(self._stop_event, min(wait, .25)):
+                    finished = duration.wait(self._stop_event, min(wait, .25))
+                    if self._pause_event.is_set():
+                        continue
+                    if finished:
                         break
                     if stop_keywords and monotonic() - last_guard_check >= 1.5:
                         last_guard_check = monotonic()
@@ -693,11 +742,15 @@ class AutoChatWorker:
                 channel = None
                 try:
                     with _SEND_LOCK:
+                        if self._pause_event.is_set():
+                            continue
                         if self._stop_event.is_set() or duration.expired():
                             break
                         if (hit := check_guard()) is not None:
                             trigger_guard(hit)
                             break
+                        if self._pause_event.is_set() or self._stop_event.is_set():
+                            continue
                         channel = send_vesktop_message(msg, **send_options)
                 except ChannelMismatchError as exc:
                     self._event("channel_locked", {"expected": cfg.target_channel_lock, "detail": str(exc)})

@@ -85,7 +85,13 @@
   <main>
     <article id="chat">
       <section class="hero glass-panel">
-        <div class="hero-main"></div>
+        <div class="hero-main">
+          <div class="hero-actions">
+            <label class="hero-limit"><span data-i18n="autoStopMin"></span><input data-field="chat.max_duration_min" type="number" min="0" max="1000000"></label>
+            <button id="chatPause" type="button" hidden></button>
+            <button class="primary" type="button"></button>
+          </div>
+        </div>
         <div class="cdp-strip">
           <div class="cdp-info">
             <span class="pill" id="cdp">CDP offline</span>
@@ -146,7 +152,7 @@
             <span class="pill"></span>
           </div>
           <textarea data-key="messages" rows="3" data-i18n-ph="ruleMsgPh" placeholder="Mỗi dòng một tin nhắn…"></textarea>
-          <div class="token-row tokens"><button>{count}</button><button>{time}</button><button>{date}</button><button>{rand:a|b|c}</button></div>
+          <div class="token-row tokens"><button>{count}</button><button>{time}</button><button>{date}</button><button>{rand:a|b|c}</button><button>{rand_num:1-100}</button></div>
           <div class="preview"><i data-icon="eye"></i><span></span></div>
           <div class="choices speeds"><button>5s</button><button>15s</button><button>30s</button><button>60s</button></div>
           <div class="fields">
@@ -166,7 +172,9 @@
 
     <article id="click" hidden>
       <section class="hero glass-panel">
-        <div class="hero-main"></div>
+        <div class="hero-main">
+          <div class="hero-actions"><button class="primary" type="button"></button></div>
+        </div>
         <div class="track"><div></div></div>
       </section>
       <div class="click-layout">

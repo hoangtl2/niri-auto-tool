@@ -38,7 +38,7 @@ const fields = {
 for (const key of ["chat", "click"]) {
   const chat = key === "chat";
   const box = $("#" + key + " .hero .hero-main");
-  box.innerHTML = `
+  box.insertAdjacentHTML("afterbegin", `
     <div class="hero-left">
       <div class="title-row">
         <h2 data-i18n="${chat ? "autoChatTitle" : "autoClickTitle"}"></h2>
@@ -50,11 +50,7 @@ for (const key of ["chat", "click"]) {
         <div class="metric-sep" aria-hidden="true"></div>
         <div class="metric-item"><b class="timer">00:00</b><span class="caption" data-i18n="timeLabel"></span></div>
       </div>
-    </div>
-    <div class="hero-actions">
-      ${chat ? '<label class="hero-limit"><span data-i18n="autoStopMin"></span><input data-field="chat.max_duration_min" type="number" min="0" max="1000000"></label>' : ""}
-      <button class="primary"></button>
-    </div>`;
+    </div>`);
   box.querySelector("button.primary").onclick = () => send("toggle", {key});
   if (chat) continue;
   const speeds = [50, 100, 250, 500];
@@ -70,6 +66,7 @@ for (const key of ["chat", "click"]) {
       `<label><span data-i18n="${i18nKey}"></span><input type="number" required data-field="${key}.${name}" min="${min}" max="${max}" step="1"></label>`).join("")}</div>
     `;
 }
+$("#chatPause").onclick = () => send("pause_chat");
 function renderIcons(root = document) {
   for (const icon of root.querySelectorAll("i[data-icon]")) {
     const path = icons[icon.dataset.icon];
@@ -441,13 +438,15 @@ function renderRules(s) {
     const card = cards.get(rule.id), item = live.get(rule.id);
     const ready = rule.enabled && rule.messages.some(m => m.trim());
     const badge = card.querySelector(".pill");
+    const paused = ready && chat.running && chat.paused && !item?.done;
     badge.textContent = !rule.enabled ? I18N.t("ruleDisabled") : !ready ? I18N.t("ruleEmpty") :
       item ? I18N.t("ruleCounter", {
         n: item.sent_count,
         state: item.done ? I18N.t("stateComplete") :
-          chat.running ? item.next_in_sec.toFixed(1) + " s" : I18N.t("ruleStopped"),
-      }) : I18N.t("stateReady");
-    badge.classList.toggle("ok", !!(chat.running && item && !item.done));
+          paused ? I18N.t("statePaused") : chat.running ? item.next_in_sec.toFixed(1) + " s" : I18N.t("ruleStopped"),
+      }) : I18N.t(paused ? "statePaused" : "stateReady");
+    badge.classList.toggle("paused", !!paused);
+    badge.classList.toggle("ok", !!(chat.running && !paused && item && !item.done));
     const locks = [chat.running, !!s.testing, !!s.connecting, ready, cards.size === 1].join(",");
     if (card.dataset.locks === locks) continue;
     card.dataset.locks = locks;
@@ -596,8 +595,11 @@ function buildCommands() {
   const actions = (key, run) => command("cmdGroupActions", key, run);
   const commands = all(".glass-dock [data-view]").map(tab =>
     command("cmdGroupNav", tab.dataset.i18n, () => navigate(tab.dataset.view)));
+  commands.push(actions("cmdToggleChat", () => send("toggle", {key: "chat"})));
+  if (lastState?.chat?.running) {
+    commands.push(actions(lastState.chat.paused ? "cmdResumeChat" : "cmdPauseChat", () => send("pause_chat")));
+  }
   commands.push(
-    actions("cmdToggleChat", () => send("toggle", {key: "chat"})),
     actions("cmdToggleClick", () => send("toggle", {key: "click"})),
     actions("cmdToggleDrop", () => $("#dropToggle").click()),
     actions("cmdPickStudio", () => {
@@ -723,17 +725,26 @@ function renderHero(key, v) {
   const hero = $("#" + key + " .hero");
   const find = q => hero.querySelector(q);
   const waiting = v.running && v.remaining > 0;
+  const paused = v.running && v.paused;
   find(".metrics b").textContent = v.count;
   find(".timer").textContent = !v.running ? "00:00" : waiting ? v.remaining.toFixed(1) + " s" : v.timer;
   find(".caption").textContent = waiting ? (key === "chat" ? v.upcoming || I18N.t("nextMsgLabel") : I18N.t("startInLabel")) : I18N.t("timeLabel");
-  find(".pill").textContent = v.error ? I18N.t("stateError") : !v.running ? I18N.t("stateIdle") : waiting ? I18N.t("stateCountdown") : I18N.t("stateRunning");
-  find(".pill").className = "pill " + (v.error ? "error" : v.running ? "ok" : "");
+  find(".pill").textContent = I18N.t(paused ? "statePaused" : v.error ? "stateError" :
+    !v.running ? "stateIdle" : waiting ? "stateCountdown" : "stateRunning");
+  find(".pill").className = "pill " + (paused ? "paused" : v.error ? "error" : v.running ? "ok" : "");
+  if (key === "chat") {
+    const button = find("#chatPause");
+    button.hidden = !v.running;
+    button.textContent = I18N.t(paused ? "resume" : "pause");
+  }
   find(".track div").style.width = (v.running ? v.progress * 100 : 0) + "%";
   find("button.primary").textContent = I18N.t(v.running ? "stop" : "start");
   find("button.primary").classList.toggle("stop", v.running);
 }
 function render(s) {
+  const chatChanged = lastState?.chat.running !== s.chat.running || lastState?.chat.paused !== s.chat.paused;
   lastState = s;
+  if (chatChanged && cmdPalette.open) renderPalette();
   renderDrivePill(s.gdrive);
   const locked = s.busy || !!s.connecting;
   for (const b of all("#profiles button,#add,#rename,#delete")) b.disabled = locked;

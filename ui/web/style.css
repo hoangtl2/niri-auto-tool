@@ -23,6 +23,7 @@
   --tint: color-mix(in srgb, var(--accent) 16%, transparent);
   --green: #6cc49b;
   --green-soft: rgba(108, 196, 155, 0.15);
+  --paused: #e6b96e;
   --red: #e57a84;
   --red-fg: #1b0a0c;
   --red-soft: rgba(229, 122, 132, 0.16);
@@ -101,6 +102,7 @@ body[data-theme="4"] {
   --accent-fg: #ffffff;
   --green: #25734a;
   --green-soft: rgba(37, 115, 74, 0.13);
+  --paused: #805317;
   --red: #c94a52;
   --red-fg: #ffffff;
   --red-soft: rgba(201, 74, 82, 0.13);
@@ -536,6 +538,11 @@ input[type=checkbox]:checked::before { transform: translateX(13px); background: 
 .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .ok, #channel.ok { color: var(--green); }
 .pill.ok { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 32%, transparent); }
+.pill.paused {
+  color: var(--paused);
+  background: color-mix(in srgb, var(--paused) 15%, transparent);
+  border-color: color-mix(in srgb, var(--paused) 32%, transparent);
+}
 .error { color: var(--red); }
 .pill.error { background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 32%, transparent); }
 .hero .ok::before { animation: pulse 1.8s infinite; }

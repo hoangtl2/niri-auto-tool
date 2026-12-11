@@ -48,6 +48,18 @@ class RuleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             chat.AutoChatWorker().start(cfg)
 
+    def test_random_integer_template_bounds(self):
+        for token, bounds, number in (
+            ("{rand_num:1-10}", (1, 10), 10),
+            ("{rand_num:10-5}", (5, 10), 5),
+            ("{rand_num:-3-3}", (-3, 3), -3),
+            ("{rand_num:-2--5}", (-5, -2), -4),
+        ):
+            with self.subTest(token=token), patch.object(chat.random, "randint", return_value=number) as randint:
+                self.assertEqual(chat.render_message_template("{count} {rand:hello} " + token, 7), f"7 hello {number}")
+                randint.assert_called_once_with(*bounds)
+        self.assertEqual(chat.render_message_template("{rand_num:1-a}", 1), "{rand_num:1-a}")
+
     def test_independent_clocks(self):
         now = 0.
         sent, events = [], []
@@ -81,6 +93,86 @@ class RuleTests(unittest.TestCase):
         self.assertEqual([r["sent_count"] for r in last["rules"]], [3, 2])
         self.assertTrue(all(r["done"] for r in last["rules"]))
         self.assertEqual(events[-1], ("complete", "count"))
+
+    def test_pause_preserves_counts_and_shifts_schedule_and_duration(self):
+        now, pause_waits = 0., 0
+        sent, events = [], []
+        status, log = Mock(), Mock()
+        worker = chat.AutoChatWorker(
+            on_event=lambda k, v: events.append((k, v)), on_status=status, on_log=log,
+        )
+        worker._thread = Mock()
+        worker._thread.is_alive.return_value = True
+
+        def wait(seconds):
+            nonlocal now, pause_waits
+            if worker.is_paused:
+                self.assertEqual(seconds, .15)
+                self.assertEqual(sent, [("A1", 0.)])
+                self.assertEqual(worker.count, 1)
+                now += 40
+                pause_waits += 1
+                if pause_waits == 2:
+                    self.assertFalse(worker.toggle_pause())
+            else:
+                now += seconds
+                if now == .25:
+                    self.assertTrue(worker.toggle_pause())
+            return False
+
+        def send(text, **kwargs):
+            self.assertFalse(worker.is_paused)
+            sent.append((text, round(now, 2)))
+            return "#mock"
+
+        rules = [ChatRule(messages=[f"{name}{{count}}"], interval_sec=1, jitter_sec=0, max_count=2)
+                 for name in ("A", "B")]
+        with (patch.object(chat, "monotonic", side_effect=lambda: now),
+              patch("core.duration.time.monotonic", side_effect=lambda: now),
+              patch.object(worker._stop_event, "wait", side_effect=wait),
+              patch.object(chat, "send_vesktop_message", side_effect=send)):
+            duration = chat.Duration(1)
+            with patch.object(chat, "Duration", return_value=duration):
+                worker._run_loop(ChatConfig(rules=rules, max_duration_min=1))
+
+        self.assertEqual(pause_waits, 2)
+        self.assertEqual(duration.end, 140.)
+        self.assertEqual(sent, [("A1", 0.), ("B1", 80.5), ("A2", 81.), ("B2", 81.5)])
+        self.assertEqual([value for kind, value in events if kind == "paused"], [True, False])
+        before_pause = events[0][1]
+        after_resume = events[events.index(("paused", False)) + 1][1]
+        for snapshot in (before_pause, after_resume):
+            self.assertEqual(snapshot["total"], 1)
+            self.assertEqual([r["sent_count"] for r in snapshot["rules"]], [1, 0])
+        self.assertEqual([r["next_in_sec"] for r in after_resume["rules"]], [.75, .25])
+        status.assert_any_call("Tạm dừng", 1)
+        status.assert_any_call("Đang chạy", 1)
+        log.assert_any_call("[AutoChat] Đã tạm dừng.")
+        log.assert_any_call("[AutoChat] Đã tiếp tục.")
+        self.assertEqual(worker.count, 4)
+        self.assertEqual(events[-1], ("complete", "count"))
+
+    def test_stop_while_paused_preserves_counts_without_completing(self):
+        events = []
+        worker = chat.AutoChatWorker(on_event=lambda k, v: events.append((k, v)))
+        worker._thread = Mock()
+        worker._thread.is_alive.return_value = True
+
+        def on_wait(_seconds):
+            if worker.is_paused:
+                worker.stop()
+                return True
+            worker.pause()
+            return False
+
+        with (patch.object(worker._stop_event, "wait", side_effect=on_wait),
+              patch.object(chat, "send_vesktop_message", return_value="#mock") as send):
+            worker._run_loop(ChatConfig(rules=[ChatRule(messages=["A{count}"], max_count=2)]))
+        send.assert_called_once()
+        self.assertEqual(worker.count, 1)
+        self.assertEqual(events[0][1]["rules"][0]["sent_count"], 1)
+        self.assertEqual(events[-1], ("paused", True))
+        self.assertFalse(worker.is_paused)
 
     def test_single_rule_test(self):
         with patch.object(chat, "send_vesktop_message") as send:

@@ -282,7 +282,7 @@ class MainWindow(Adw.ApplicationWindow):
         if self.closing:
             return
         try:
-            data = json.loads(raw)
+            data = raw if isinstance(raw, dict) else json.loads(raw)
             action = data["action"]
             if action == "ready":
                 self.studio.close_preview()
@@ -343,6 +343,11 @@ class MainWindow(Adw.ApplicationWindow):
                 self.preset(data["op"], data["name"])
             elif action == "toggle":
                 self.toggle(data["key"])
+            elif action == "pause_chat":
+                worker = self.workers["chat"]
+                if worker.is_running:
+                    paused = worker.toggle_pause()
+                    self._set_chat_paused(self.runs["chat"], paused, time.monotonic())
             elif action in ("restart", "check", "test"):
                 self.connect_cdp(action, data.get("id"))
             elif action == "backend":
@@ -569,6 +574,14 @@ class MainWindow(Adw.ApplicationWindow):
         self._ensure_tick()
         self.publish()
 
+    def _set_chat_paused(self, run, paused, now):
+        if paused:
+            run.setdefault("paused_at", now)
+        elif (paused_at := run.pop("paused_at", None)) is not None:
+            run["paused_total"] = run.get("paused_total", 0) + now - paused_at
+            if "sampled" in run:
+                run["sampled"] += now - max(paused_at, run["sampled"])
+
     def event(self, key, event, value):
         if self.closing:
             return
@@ -580,6 +593,11 @@ class MainWindow(Adw.ApplicationWindow):
         urgent = False
         if event == "rules":
             run.update(rules=value["rules"], sampled=time.monotonic())
+        elif key == "chat" and event == "paused":
+            # A queued worker event can arrive after another toggle in the UI.
+            paused = getattr(self.workers["chat"], "is_paused", None)
+            if not isinstance(paused, bool) or paused is value:
+                self._set_chat_paused(run, value, time.monotonic())
         elif event == "interval":
             run.update(since=time.monotonic(), delay=value)
         elif event == "channel":
@@ -652,6 +670,13 @@ class MainWindow(Adw.ApplicationWindow):
         now = time.monotonic()
         for key, run in self.runs.items():
             elapsed = now - run["start"]
+            if key == "chat":
+                if state[key]["paused"]:
+                    self._set_chat_paused(run, True, now)
+                elif not state[key]["running"]:
+                    self._set_chat_paused(run, False, now)
+                paused_at = run.get("paused_at", now)
+                elapsed -= run.get("paused_total", 0) + now - paused_at
             wait = now - run["since"]
             left = max(0, run["delay"] - wait)
             duration = run["duration"]
@@ -667,7 +692,8 @@ class MainWindow(Adw.ApplicationWindow):
             chat["channel_locked"] = run["channel_locked"]
         if "guard_stop" in run:
             chat["guard_stop"] = run["guard_stop"]
-        chat["rules"] = [dict(r, next_in_sec=max(0, r["next_in_sec"] - (now - run["sampled"])))
+        countdown_elapsed = max(0, run.get("paused_at", now) - run.get("sampled", now))
+        chat["rules"] = [dict(r, next_in_sec=max(0, r["next_in_sec"] - countdown_elapsed))
                          for r in run.get("rules", [])]
         pending = [r for r in chat["rules"] if not r["done"]]
         if pending and chat["running"]:

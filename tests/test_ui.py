@@ -5,8 +5,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from core.autoclick import AutoClickWorker
+from core.autoclick import AutoClickWorker, ClickBackendInfo
 from core.config import AppConfig, ChatConfig, ClickConfig, save_config, load_config
+from core.ipc import status
 from core.vesktop_cdp import AutoChatWorker
 from ui.telemetry import clock, preview, progress
 
@@ -15,6 +16,11 @@ class DisplayTests(unittest.TestCase):
     def test_preview_matches_first_sendable_line(self):
         self.assertEqual(preview("  \n Xin chào {count} {rand:bạn} \n Khác"), "Xin chào 1 bạn")
         self.assertEqual(preview(" \n"), "—")
+
+    def test_preview_renders_random_integer(self):
+        with patch("core.vesktop_cdp.random.randint", return_value=42) as randint:
+            self.assertEqual(preview(" \n {count} · {rand_num:1-100}\n"), "1 · 42")
+        randint.assert_called_once_with(1, 100)
 
     def test_progress_clamped_and_unlimited(self):
         self.assertEqual([progress(t, 4) for t in (-1, 1, 5)], [0, .25, 1])
@@ -32,6 +38,82 @@ class DisplayTests(unittest.TestCase):
             cfg.active_preset = "B"
             save_config(cfg, path)
             self.assertEqual(load_config(path), cfg)
+
+
+class ChatPauseTests(unittest.TestCase):
+    def test_ipc_status_paused_flag(self):
+        worker = Mock(is_running=True, count=4)
+        self.assertFalse(status()["chat"]["paused"])
+        self.assertFalse(status(worker)["chat"]["paused"])
+        worker.is_paused = True
+        self.assertEqual(status(worker)["chat"], {"running": True, "count": 4, "paused": True})
+        worker.is_paused = False
+        self.assertFalse(status(worker)["chat"]["paused"])
+
+    def test_pause_action_and_worker_events_freeze_telemetry(self):
+        from ui import window as win_mod
+
+        now = 2.
+        win = win_mod.MainWindow.__new__(win_mod.MainWindow)
+        win.closing = win.hibernated = win.testing = win.connecting = False
+        win.ready, win._last_state, win.web = True, None, Mock()
+        win.channel, win.backend, win.ipc = "", ClickBackendInfo(None, False, ""), None
+        win.download, win.drop = {}, None
+        win.log = Mock()
+        rule = dict(id="a", name="A", sent_count=3, next_in_sec=7., delay=9., done=False)
+        run = dict(start=0., since=0., delay=0., duration=60., limit=0, error=False, rules=[rule], sampled=0.)
+        worker = AutoChatWorker()
+        worker._thread = Mock()
+        worker._thread.is_alive.return_value = True
+        worker._sent_count = 3
+        win.runs = {"chat": run}
+        win.workers = {"chat": worker, "click": Mock(is_running=False, count=0)}
+
+        with (patch.object(win_mod.time, "monotonic", side_effect=lambda: now),
+              patch.object(win_mod, "script", wraps=win_mod.script) as script):
+            def chat_state():
+                return script.call_args.args[1]["chat"]
+
+            win.handle({"action": "pause_chat"})
+            self.assertEqual(run["paused_at"], 2.)
+            self.assertTrue(chat_state()["paused"])
+            self.assertEqual(chat_state()["timer"], "00:58")
+            self.assertEqual(chat_state()["rules"][0]["next_in_sec"], 5.)
+
+            now = 4.
+            win.event("chat", "paused", True)
+            self.assertEqual(run["paused_at"], 2.)
+            self.assertEqual(chat_state()["timer"], "00:58")
+            self.assertEqual(chat_state()["rules"][0]["next_in_sec"], 5.)
+
+            now = 12.
+            win.handle('{"action": "pause_chat"}')
+            win.event("chat", "paused", True)
+            win.event("chat", "paused", False)
+            self.assertNotIn("paused_at", run)
+            self.assertEqual(run["paused_total"], 10.)
+            self.assertFalse(chat_state()["paused"])
+            self.assertEqual(chat_state()["rules"][0]["next_in_sec"], 5.)
+
+            now = 13.
+            worker.pause()
+            win.event("chat", "paused", True)
+            self.assertEqual(run["paused_at"], 13.)
+            now = 15.
+            win.event("chat", "rules", {"rules": [dict(rule, next_in_sec=4.)]})
+            now = 17.
+            worker.resume()
+            win.event("chat", "paused", False)
+            self.assertEqual(run["paused_total"], 14.)
+            self.assertEqual(chat_state()["timer"], "00:57")
+            self.assertEqual(chat_state()["rules"][0]["next_in_sec"], 4.)
+            self.assertEqual(chat_state()["count"], 3)
+
+            worker._thread.is_alive.return_value = False
+            with patch.object(worker, "toggle_pause") as toggle_pause:
+                win.handle({"action": "pause_chat"})
+                toggle_pause.assert_not_called()
+        win.log.assert_not_called()
 
 
 class NotificationTests(unittest.TestCase):

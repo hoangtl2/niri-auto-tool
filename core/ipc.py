@@ -25,6 +25,7 @@ def status(chat=None, click=None, drop=None) -> dict:
         if worker else {"running": False, "count": 0}
         for key, worker in (("chat", chat), ("click", click))
     }
+    states["chat"]["paused"] = getattr(chat, "is_paused", False) is True
     active = [key.title() for key, state in states.items() if state["running"]]
     drop_state = {"running": bool(drop and drop.is_running),
                   "received": len(drop.server.received_files) if drop else 0,
