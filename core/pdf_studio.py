@@ -71,6 +71,15 @@ def _validate_scan_filter(scan_filter: str):
         raise ValueError("Bộ lọc bản quét không hợp lệ.")
 
 
+def _validate_pdf_password(password: str, *, required: bool = False) -> str:
+    if (not isinstance(password, str) or len(password) > 64
+            or any(not 32 <= ord(char) <= 126 for char in password)):
+        raise ValueError("Mật khẩu PDF phải gồm tối đa 64 ký tự ASCII in được.")
+    if required and not password:
+        raise ValueError("Nhập mật khẩu PDF.")
+    return password
+
+
 def _apply_scan_filter(img, scan_filter: str):
     from PIL import ImageEnhance, ImageOps
 
@@ -287,22 +296,33 @@ def _build_stamp_postscript(*, page_numbers: bool, watermark: str, total_pages: 
 
 
 def _finalize_pdf(src: Path, dst: Path, *, compress: str, page_numbers: bool, watermark: str,
-                  total_pages: int, start_page: int, cwd: Path, scan_filter: str = "none") -> Path:
+                  total_pages: int, start_page: int, cwd: Path, scan_filter: str = "none",
+                  user_password: str = "", owner_password: str = "") -> Path:
+    user_password = _validate_pdf_password(user_password)
+    owner_password = _validate_pdf_password(owner_password)
     watermark = _sanitize_stamp_text(watermark)
-    if compress == "none" and not (page_numbers or watermark or scan_filter == "grayscale"):
+    if compress == "none" and not (page_numbers or watermark or scan_filter == "grayscale" or user_password):
         return src
     args = ["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pdfwrite"]
     if compress != "none":
         args.append(f"-dPDFSETTINGS=/{compress}")
     if scan_filter == "grayscale":
         args.extend(["-sColorConversionStrategy=Gray", "-dProcessColorModel=/DeviceGray"])
+    if user_password:
+        args.extend([f"-sOwnerPassword={owner_password or user_password}", f"-sUserPassword={user_password}",
+                     "-dEncryptionR=3", "-dKeyLength=128", "-dPermissions=-3904"])
     args.extend(["-dAutoRotatePages=/None", f"-sOutputFile={dst.relative_to(cwd)}"])
     if watermark:
         args.append("-dALLOWPSTRANSPARENCY")
     if page_numbers or watermark:
         args.extend(["-c", _build_stamp_postscript(page_numbers=page_numbers, watermark=watermark,
                                                    total_pages=total_pages, start_page=start_page)])
-    _run(*args, "-f", src, cwd=cwd)
+    try:
+        _run(*args, "-f", src, cwd=cwd)
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        if user_password:
+            raise ValueError("Không thể tạo PDF được bảo vệ bằng mật khẩu.") from None
+        raise
     return dst
 
 
@@ -322,7 +342,10 @@ def _publish_directory(folder, base):
 
 def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="original",
                         compress="none", *, split_every: int = 0, page_numbers: bool = False,
-                        watermark: str = "", scan_filter: str = "none", emit=None) -> dict:
+                        watermark: str = "", scan_filter: str = "none", user_password: str = "",
+                        owner_password: str = "", emit=None) -> dict:
+    user_password = _validate_pdf_password(user_password)
+    owner_password = _validate_pdf_password(owner_password)
     _validate(pages)
     _validate_scan_filter(scan_filter)
     if (type(split_every) is not int or not 0 <= split_every <= 10000
@@ -341,7 +364,8 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
         parts = []
         step = split_every or len(pages)
         chunks = (len(pages) + step - 1) // step
-        finalize = bool(compress != "none" or page_numbers or watermark or scan_filter == "grayscale")
+        finalize = bool(compress != "none" or page_numbers or watermark or scan_filter == "grayscale"
+                        or user_password)
         total = len(pages) + chunks * (1 + int(finalize))
         for i, page in enumerate(pages, 1):
             if page.kind == "image":
@@ -378,7 +402,8 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
                 emit("stage", "Đang nén PDF…")
             result = _finalize_pdf(merged, folder / f"final-{idx}.pdf", compress=compress,
                                    page_numbers=page_numbers, watermark=watermark, total_pages=len(parts),
-                                   start_page=start + 1, cwd=folder, scan_filter=scan_filter)
+                                   start_page=start + 1, cwd=folder, scan_filter=scan_filter,
+                                   user_password=user_password, owner_password=owner_password)
             if finalize:
                 done += 1
                 _notify(emit, done, total)
@@ -398,6 +423,42 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
             except FileExistsError:
                 continue
             return dict(path=str(path), name=path.name, pages=len(pages), size_mb=round(size/1048576, 2))
+
+
+def unlock_pdf(input_path: str, output_dir: str, password: str, *, emit=None) -> dict:
+    source = _source(input_path)
+    if source.suffix.lower() != ".pdf":
+        raise ValueError("Chọn tệp PDF để gỡ mật khẩu.")
+    password = _validate_pdf_password(password, required=True)
+    root = Path(output_dir).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    if emit:
+        emit("stage", "Đang gỡ mật khẩu PDF…")
+    _notify(emit, 0, 1)
+    with TemporaryDirectory(dir=root) as tmp:
+        folder = Path(tmp)
+        dst = folder / "unlocked.pdf"
+        try:
+            # Ghostscript can otherwise exit successfully after a decryption error.
+            _run("gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dPDFSTOPONERROR", "-sDEVICE=pdfwrite",
+                 f"-sPDFPassword={password}", f"-sOutputFile={dst.name}", "-f", source, cwd=folder)
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            raise ValueError("Mật khẩu PDF không đúng hoặc không thể mở khóa tệp.") from None
+        pages = 0
+        if shutil.which("pdfinfo"):
+            info = _run("pdfinfo", dst)
+            count = re.search(rb"^Pages:[ \t]+(\d+)", info, re.MULTILINE)
+            if count:
+                pages = int(count[1])
+        size = dst.stat().st_size
+        for path in _candidates(root / f"{source.stem}-unlocked.pdf"):
+            try:
+                os.link(dst, path)
+            except FileExistsError:
+                continue
+            _notify(emit, 1, 1)
+            return dict(path=str(path), name=path.name, pages=pages,
+                        size_mb=round(size/1048576, 2), unlocked=True)
 
 
 def export_pages_to_images(pages: list[PageItem], output_dir: str, fmt="png",
@@ -455,7 +516,7 @@ def export_pages_to_images(pages: list[PageItem], output_dir: str, fmt="png",
 
 class PdfStudioWorker:
     operations = {"load": inspect_and_load_files, "pdf": export_pages_to_pdf,
-                  "images": export_pages_to_images}
+                  "images": export_pages_to_images, "unlock": unlock_pdf}
 
     def __init__(self, on_event):
         self.emit = on_event
@@ -472,7 +533,7 @@ class PdfStudioWorker:
 
         def run():
             try:
-                if operation != "load":
+                if operation in ("pdf", "images"):
                     self.emit("stage", "Đang xuất trang…")
                 result = work(*args, emit=self.emit, **kwargs)
             except Exception as exc:

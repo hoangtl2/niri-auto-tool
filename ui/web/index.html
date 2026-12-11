@@ -309,6 +309,11 @@
             </fieldset>
             <label><input id="pdfPageNumbers" type="checkbox"><span data-i18n="pageNumbers">Đánh số trang (1 / N)</span></label>
             <label><span data-i18n="watermarkLabel">Chữ chìm</span><input id="pdfWatermark" maxlength="64" data-i18n-ph="watermarkPh"></label>
+            <label for="pdfPassword" data-i18n="pdfPasswordLabel">Mật khẩu PDF</label>
+            <div class="actions pdf-password-row">
+              <input id="pdfPassword" type="password" maxlength="64" autocomplete="off" data-i18n-ph="pdfPasswordPh">
+              <button id="togglePdfPassword" type="button" aria-controls="pdfPassword">Hiện mật khẩu</button>
+            </div>
             <label for="pdfFolder" data-i18n="outputDir">Thư mục lưu</label>
             <div class="actions"><input id="pdfFolder" placeholder="~/Downloads"><button id="pickFolder" data-i18n="chooseFolder">Chọn thư mục</button></div>
           </div>
@@ -328,6 +333,16 @@
             </div>
           </div>
         </div>
+        <section class="studio-unlock" aria-labelledby="unlockPdfLegend">
+          <h4 id="unlockPdfLegend" data-i18n="unlockPdfLegend">Gỡ mật khẩu PDF</h4>
+          <div class="actions studio-unlock-row">
+            <button id="pickUnlockPdf" type="button" data-i18n="unlockPickFile">Chọn tệp PDF</button>
+            <span id="unlockPdfName" aria-live="polite">Chưa chọn tệp</span>
+            <input id="unlockPdfPassword" type="password" maxlength="64" autocomplete="off"
+                   data-i18n-ph="unlockPdfPh" data-i18n-aria="pdfPasswordLabel">
+            <button id="unlockPdfRun" type="button" data-i18n="unlockPdfBtn" disabled>Gỡ mật khẩu</button>
+          </div>
+        </section>
       </section>
     </article>
 

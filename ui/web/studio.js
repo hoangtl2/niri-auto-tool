@@ -15,6 +15,10 @@ function parseStudioRange(text, count) {
 function createStudio(send, navigate) {
   const byId = id => document.getElementById(id);
   const grid = byId("pageGrid");
+  const pdfPassword = byId("pdfPassword");
+  const togglePdfPassword = byId("togglePdfPassword");
+  const unlockPassword = byId("unlockPdfPassword");
+  const unlockRun = byId("unlockPdfRun");
   const pages = [];
   const MAX_HISTORY = 30;
   const undoStack = [], redoStack = [];
@@ -37,6 +41,7 @@ function createStudio(send, navigate) {
   };
   let seq = 0, busy = false, drag = null, settling = null;
   let lastEvent = "idle", lastValue = null;
+  let unlockSource = null;
 
   function scrollContainer() {
     const m = grid.closest("main");
@@ -67,6 +72,20 @@ function createStudio(send, navigate) {
       byId(id).disabled = busy || !pages.length;
     byId("pickPages").disabled = byId("dropPages").disabled = busy;
     grid.inert = byId("exportSettings").inert = busy;
+    pdfPassword.disabled = togglePdfPassword.disabled = byId("pickUnlockPdf").disabled = unlockPassword.disabled = busy;
+    updateUnlockButton();
+  }
+
+  function updateUnlockButton() {
+    unlockRun.disabled = busy || !unlockSource || !unlockPassword.value;
+  }
+
+  function renderPasswordControls() {
+    togglePdfPassword.textContent = I18N.t(pdfPassword.type === "text" ? "hidePassword" : "showPassword");
+    const fileName = byId("unlockPdfName");
+    fileName.textContent = unlockSource?.name || I18N.t("unlockNoFile");
+    fileName.title = unlockSource?.name || "";
+    updateUnlockButton();
   }
 
   function syncLayout() {
@@ -794,6 +813,17 @@ function createStudio(send, navigate) {
   }
   byId("pickPages").onclick = byId("dropPages").onclick = () => send("pdf_pick_files");
   byId("pickFolder").onclick = () => send("pdf_pick_output_dir");
+  togglePdfPassword.onclick = () => {
+    pdfPassword.type = pdfPassword.type === "text" ? "password" : "text";
+    renderPasswordControls();
+  };
+  byId("pickUnlockPdf").onclick = () => send("pdf_pick_unlock");
+  unlockPassword.oninput = updateUnlockButton;
+  unlockRun.onclick = () => {
+    if (unlockRun.disabled) return;
+    send("pdf_unlock", {path: unlockSource.path, directory: byId("pdfFolder").value,
+      password: unlockPassword.value});
+  };
   byId("clearPages").onclick = () => {
     if (drag) drag.cancelDrag?.();
     finishSettle();
@@ -877,6 +907,7 @@ function createStudio(send, navigate) {
         ? Math.min(10000, Math.max(1, parseInt(byId("splitSize").value, 10) || 1)) : 0;
       payload.page_numbers = byId("pdfPageNumbers").checked;
       payload.watermark = byId("pdfWatermark").value;
+      payload.password = pdfPassword.value;
     }
     send(action, payload);
   }
@@ -901,11 +932,15 @@ function createStudio(send, navigate) {
       status.className = "pill " + (lastEvent === "error" ? "error" : "ok");
     }
     if (lastEvent === "complete" && lastValue) {
-      message.querySelector("span").textContent = lastValue.path
+      const summaryText = lastValue.unlocked
+        ? I18N.t(lastValue.pages ? "studioUnlockedSummary" : "studioUnlockedSummaryNoPages",
+          {name: lastValue.name, pages: lastValue.pages, size: lastValue.size_mb})
+        : lastValue.path
         ? I18N.t("studioPdfSummary", {name: lastValue.name, pages: lastValue.pages, size: lastValue.size_mb})
         : lastValue.files && lastValue.paths
         ? I18N.t("studioSplitSummary", {...lastValue, size: lastValue.size_mb})
         : I18N.t("studioImgSummary", {count: lastValue.count, fmt: lastValue.format.toUpperCase(), dir: lastValue.dir});
+      message.querySelector("span").textContent = summaryText;
     }
   }
 
@@ -918,6 +953,12 @@ function createStudio(send, navigate) {
       return;
     }
     if (event === "directory") { byId("pdfFolder").value = value; return; }
+    if (event === "unlock_source") {
+      if (unlockSource?.path !== value.path) unlockPassword.value = "";
+      unlockSource = value;
+      renderPasswordControls();
+      return;
+    }
     if (event === "show") return navigate("studio");
     const track = byId("studioProgress");
     const message = byId("studioMessage");
@@ -968,6 +1009,7 @@ function createStudio(send, navigate) {
         message.hidden = true;
       } else {
         message.hidden = false;
+        if (event === "complete" && value.unlocked) unlockPassword.value = "";
         if (event === "error") message.querySelector("span").textContent = value;
       }
     }
@@ -982,9 +1024,11 @@ function createStudio(send, navigate) {
     updatePreview();
     updateBadges();
     renderStatusAndMessage();
+    renderPasswordControls();
     summary();
   }
 
+  renderPasswordControls();
   render();
   return {receive, refreshI18n, undo, redo};
 }

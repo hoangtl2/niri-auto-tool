@@ -1040,6 +1040,26 @@ body.dragging-page, body.dragging-page * { cursor: grabbing !important; user-sel
 #exportSettings .choices[data-option="split"] { flex-wrap: wrap; }
 #exportSettings label[for] { margin-bottom: 6px; }
 #exportSettings .actions fieldset + fieldset { margin-left: 8px; }
+.pdf-password-row input, #unlockPdfPassword { flex: 1 1 145px; min-width: 0; }
+.pdf-password-row, .studio-unlock-row { flex-wrap: wrap; }
+.studio-unlock {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--inset);
+  box-shadow: inset 0 1px 0 var(--specular);
+}
+.studio-unlock h4 { margin: 0 0 8px; font-size: 13px; }
+#unlockPdfName {
+  flex: 1 1 125px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
 
 /* Local Drop (QR LAN Transfer) */
 .drop-url-bar {

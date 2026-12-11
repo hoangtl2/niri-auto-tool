@@ -14,7 +14,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 
 from core.config import AppConfig, save_config
 from core.gdrive_pdf import open_saved, sanitize_pdf_filename
-from core.pdf_studio import IMAGE_TYPES, PdfStudioWorker, render_page_preview
+from core.pdf_studio import IMAGE_TYPES, PdfStudioWorker, _validate_pdf_password, render_page_preview
 from .bridge import studio_pages
 from .notify import send_desktop_notification
 
@@ -25,6 +25,7 @@ class Studio:
         cfg = getattr(window, "cfg", None)
         output_dir = cfg.studio.output_dir if isinstance(cfg, AppConfig) else ""
         self.directory = Path(output_dir) if output_dir.strip() else Path.home() / "Downloads"
+        self._unlock_source = None
         self.sources = {}
         self._thumbs = None
         self._preview_seq = 0
@@ -171,6 +172,29 @@ class Studio:
             cfg.studio.output_dir = str(self.directory)
             save_config(cfg)
 
+    def pick_unlock(self):
+        dialog = Gtk.FileDialog(title=self.window.tr("Chọn PDF để gỡ mật khẩu", "Choose a PDF to unlock"))
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        allowed = Gtk.FileFilter()
+        allowed.set_name("PDF")
+        allowed.add_suffix("pdf")
+        filters.append(allowed)
+        dialog.set_filters(filters)
+        dialog.open(self.window, None, self.picked_unlock)
+
+    def picked_unlock(self, dialog, result):
+        try:
+            path = dialog.open_finish(result).get_path()
+            if not path:
+                raise ValueError("Chỉ hỗ trợ tệp cục bộ.")
+            self._unlock_source = Path(path)
+            self.send("unlock_source", {"path": path, "name": self._unlock_source.name})
+        except GLib.Error as exc:
+            if not exc.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
+                self.send("error", exc.message)
+        except ValueError as exc:
+            self.send("error", str(exc))
+
     def picked(self, dialog, result, folder):
         try:
             if folder:
@@ -198,6 +222,22 @@ class Studio:
                 self.pick(False)
             elif action == "pdf_pick_output_dir":
                 self.pick(True)
+            elif action == "pdf_pick_unlock":
+                self.pick_unlock()
+            elif action == "pdf_unlock":
+                selected = data.get("path") or self._unlock_source
+                if not selected:
+                    raise ValueError("Chọn tệp PDF để gỡ mật khẩu.")
+                source = Path(selected).expanduser()
+                if not source.is_absolute() or source.suffix.lower() != ".pdf" or not source.is_file():
+                    raise ValueError("Chọn tệp PDF cục bộ hợp lệ.")
+                directory = Path(data["directory"]).expanduser()
+                if not directory.is_absolute() or (directory.exists() and not directory.is_dir()):
+                    raise ValueError("Chọn đường dẫn thư mục tuyệt đối hợp lệ.")
+                password = _validate_pdf_password(str(data.get("password", "")), required=True)
+                self.directory = directory
+                self._persist_directory()
+                self.start("unlock", str(source), str(directory), password)
             elif action == "pdf_add_paths":
                 self.load(data["paths"])
             elif action == "pdf_sync":
@@ -242,7 +282,8 @@ class Studio:
                     name = sanitize_pdf_filename(data["filename"] or "merged-document.pdf")
                     self.start("pdf", pages, str(directory / name), data["fit"], data["compress"],
                                split_every=data.get("split_every", 0), page_numbers=bool(data.get("page_numbers", False)),
-                               watermark=str(data.get("watermark", "")), scan_filter=scan_filter)
+                               watermark=str(data.get("watermark", "")), scan_filter=scan_filter,
+                               user_password=str(data.get("password", "")))
                 else:
                     self.start("images", pages, str(directory), data["format"], data["dpi"],
                                scan_filter=scan_filter)

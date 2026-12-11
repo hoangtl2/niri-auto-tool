@@ -17,6 +17,7 @@ from core import pdf_studio
 from core.config import AppConfig, StudioConfig, load_config, save_config
 from core.pdf_studio import (
     PdfStudioWorker, export_pages_to_images, export_pages_to_pdf, inspect_and_load_files,
+    unlock_pdf,
 )
 from ui.bridge import studio_pages
 from ui.studio import Studio
@@ -72,7 +73,8 @@ class StudioTests(unittest.TestCase):
             "ui.studio.save_config", side_effect=lambda cfg: save_config(cfg, config_path)
         ) as persist:
             for action, options in (
-                ("pdf_export_pdf", dict(filename="export.pdf", fit="original", compress=False)),
+                ("pdf_export_pdf", dict(filename="export.pdf", fit="original", compress="none",
+                                        password="secret123")),
                 ("pdf_export_images", dict(format="png", dpi=150, scan_filter="clean_scan")),
             ):
                 with self.subTest(action=action):
@@ -85,8 +87,41 @@ class StudioTests(unittest.TestCase):
                     persist.assert_called_once_with(cfg)
                     start.assert_called_once()
                     self.assertEqual(start.call_args.kwargs["scan_filter"], options.get("scan_filter", "none"))
+                    if action == "pdf_export_pdf":
+                        self.assertEqual(start.call_args.kwargs["user_password"], "secret123")
                     persist.reset_mock()
                     start.reset_mock()
+
+    def test_studio_unlock_request(self):
+        studio = Studio(Mock(web=None))
+        self.assertIsNone(studio._unlock_source)
+        directory = self.root / "unlocked"
+        request = dict(action="pdf_unlock", directory=str(directory), password="secret123")
+        with patch.object(studio, "start") as start, patch.object(studio, "_persist_directory") as persist:
+            dialog = Mock()
+            dialog.open_finish.return_value.get_path.return_value = str(self.pdf)
+            studio.picked_unlock(dialog, None)
+            studio.window.emit.assert_called_once_with(
+                "studio", ["unlock_source", dict(path=str(self.pdf), name=self.pdf.name)]
+            )
+            self.assertEqual(studio._unlock_source, self.pdf)
+            studio.handle(request)
+            start.assert_called_once_with("unlock", str(self.pdf), str(directory), "secret123")
+            persist.assert_called_once_with()
+            self.assertEqual(studio.directory, directory)
+
+            start.reset_mock()
+            persist.reset_mock()
+            studio.handle(dict(request, path=str(self.pdf)))
+            start.assert_called_once_with("unlock", str(self.pdf), str(directory), "secret123")
+            start.reset_mock()
+            persist.reset_mock()
+            for invalid in (dict(password=""), dict(path=str(self.png)), dict(directory="relative")):
+                with self.subTest(invalid=invalid):
+                    studio.handle({**request, **invalid})
+                    self.assertEqual(studio.window.emit.call_args.args[1][0], "error")
+            start.assert_not_called()
+            persist.assert_not_called()
 
     def test_import(self):
         self.assertEqual([p.kind for p in self.pages], ["pdf", "pdf", "image", "image"])
@@ -204,6 +239,72 @@ class StudioTests(unittest.TestCase):
         self.assertRegex(self.info(result["path"]), r"Pages:\s+2\b")
         self.assertRegex(self.info(result["path"]), r"Page size:\s+595[.\d]* x 841[.\d]*")
         self.assertIn("First", subprocess.check_output(["pdftotext", self.pdf, "-"], text=True))
+
+    def test_password_protection_and_unlock_round_trip(self):
+        events = []
+
+        def emit(event, value):
+            events.append((event, value))
+
+        password = "secret123"
+        protected = export_pages_to_pdf(self.pages[:2], str(self.root / "protected.pdf"),
+                                        user_password=password, emit=emit)
+        self.assertRegex(self.info(protected["path"], "-upw", password), r"Encrypted:\s+yes\b")
+        self.assertEqual(events[-1], ("progress", dict(current=4, total=4)))
+
+        events.clear()
+        unlocked = unlock_pdf(protected["path"], str(self.root), password, emit=emit)
+        self.assertTrue(unlocked["unlocked"])
+        self.assertEqual(unlocked["name"], "protected-unlocked.pdf")
+        self.assertEqual(unlocked["pages"], 2)
+        self.assertRegex(self.info(unlocked["path"]), r"Encrypted:\s+no\b")
+        text = subprocess.check_output(["pdftotext", unlocked["path"], "-"], text=True)
+        self.assertEqual(text.split(), ["First", "Second"])
+        self.assertEqual([event for event, _ in events], ["stage", "progress", "progress"])
+        self.assertEqual(events[-1], ("progress", dict(current=1, total=1)))
+
+        before = set(self.root.iterdir())
+        with self.assertRaises(ValueError) as caught:
+            unlock_pdf(protected["path"], str(self.root), "wrong-password")
+        self.assertEqual(str(caught.exception), "Mật khẩu PDF không đúng hoặc không thể mở khóa tệp.")
+        self.assertEqual(set(self.root.iterdir()), before)
+        self.assertRegex(self.info(protected["path"], "-upw", password), r"Encrypted:\s+yes\b")
+
+        with patch.object(pdf_studio.shutil, "which", return_value=None):
+            second = unlock_pdf(protected["path"], str(self.root), password)
+        self.assertEqual(second["name"], "protected-unlocked (1).pdf")
+        self.assertEqual(second["pages"], 0)
+
+    def test_invalid_pdf_passwords(self):
+        directory = self.root / "uncreated"
+        for password in ("x" * 65, "mật khẩu", "line\nbreak", "\0", 123, None):
+            with self.subTest(password=password):
+                for key in ("user_password", "owner_password"):
+                    with self.assertRaises(ValueError):
+                        export_pages_to_pdf(self.pages[:2], str(directory / "invalid.pdf"), **{key: password})
+                with self.assertRaises(ValueError):
+                    unlock_pdf(str(self.pdf), str(directory), password)
+        with self.assertRaises(ValueError):
+            unlock_pdf(str(self.pdf), str(directory), "")
+        self.assertFalse(directory.exists())
+
+    def test_protected_export_errors_hide_passwords(self):
+        target = self.root / "failed.pdf"
+        before = set(self.root.iterdir())
+        real_run = pdf_studio._run
+
+        def run(*args, **kwargs):
+            if args[0] == "gs":
+                raise ValueError("secret-user secret-owner")
+            return real_run(*args, **kwargs)
+
+        with patch.object(pdf_studio, "_run", side_effect=run):
+            with self.assertRaises(ValueError) as caught:
+                export_pages_to_pdf(self.pages[:2], str(target), user_password="secret-user",
+                                    owner_password="secret-owner")
+        self.assertNotIn("secret", str(caught.exception))
+        self.assertTrue(caught.exception.__suppress_context__)
+        self.assertEqual(set(self.root.iterdir()), before)
 
     def test_apply_scan_filter(self):
         with Image.new("RGB", (2, 2), "red") as image:
