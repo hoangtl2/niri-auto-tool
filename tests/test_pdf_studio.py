@@ -2,6 +2,7 @@
 
 import base64
 import io
+import queue
 import subprocess
 import tempfile
 import unittest
@@ -74,11 +75,54 @@ class StudioTests(unittest.TestCase):
         for entry in studio.restore_payload():
             self.assertNotIn("thumb_path", entry)
             self.assertNotIn("source_path", entry)
+        studio.handle({"action": "pdf_sync", "pages": []})
+        self.assertEqual(studio.restore_payload(), [])
+        self.assertEqual(studio.resolve_thumb_path(name), path)
         studio.handle({"action": "pdf_release", "ids": [page.id]})
+        self.assertNotIn(page.id, studio.sources)
         self.assertFalse(path.exists())
         self.assertIsNone(studio.resolve_thumb_path(name))
         studio.cleanup()
         self.assertFalse(path.parent.exists())
+
+    def test_preview_render_overwrites_without_rotation(self):
+        path = self.root / "preview.jpg"
+        for page in [self.pages[0], self.pages[2]]:
+            pdf_studio.render_page_preview(replace(page, rotation=90), path, max_dim=100)
+            with Image.open(path) as jpeg:
+                self.assertEqual(jpeg.format, "JPEG")
+                self.assertLessEqual(max(jpeg.size), 100)
+                self.assertEqual(jpeg.width > jpeg.height, page.kind == "image")
+                jpeg.load()
+
+    def test_preview_lifecycle(self):
+        win = Mock(web=None, closing=False)
+        studio = Studio(win)
+        self.addCleanup(studio.cleanup)
+        page = self.pages[0]
+        studio.sources[page.id] = page
+        queued = queue.Queue()
+        with patch("ui.studio.GLib.idle_add", side_effect=lambda *args: queued.put(args)):
+            def request(token):
+                studio.handle(dict(action="pdf_preview", id=page.id, token=token))
+                callback, *args = queued.get(timeout=5)
+                return lambda: callback(*args)
+
+            stale = request(10)
+            studio.handle({"action": "pdf_preview_close"})
+            stale()
+            win.emit.assert_not_called()
+            request(11)()
+            path = studio.resolve_thumb_path("preview.jpg")
+            self.assertTrue(path.is_file())
+            self.assertIsNone(studio.resolve_thumb_path("../preview.jpg"))
+            event, payload = win.emit.call_args.args[1]
+            self.assertEqual(event, "preview")
+            self.assertEqual((payload["id"], payload["token"]), (page.id, 11))
+            self.assertRegex(payload["url"], r"^niri-thumb://preview\.jpg\?v=\d+$")
+            studio.handle({"action": "pdf_preview_close"})
+            self.assertFalse(path.exists())
+            self.assertIsNone(studio.resolve_thumb_path("preview.jpg"))
 
     def test_order_duplicates_and_text(self):
         first, second, image, _ = self.pages
@@ -129,6 +173,46 @@ class StudioTests(unittest.TestCase):
                 self.assertEqual(page.size, (80, 160))
                 self.assertGreater(page.getpixel((0, 0))[1], 110)
         self.assertEqual(folder.name, "Báo cáo (1)")
+
+    def test_selectable_stamps_and_compression(self):
+        mark = r"Bản nháp (test)\1"
+        self.assertEqual(pdf_studio._sanitize_stamp_text(mark), r"Ban nhap (test)\1")
+        self.assertEqual(pdf_studio._ps_escape(r"(test)\1"), r"\(test\)\\1")
+        with patch.object(pdf_studio, "_run", wraps=pdf_studio._run) as run:
+            result = export_pages_to_pdf(self.pages[:2], str(self.root / "stamp.pdf"),
+                                         compress="ebook", page_numbers=True, watermark=mark)
+        self.assertEqual(sum(c.args[0] == "gs" for c in run.call_args_list), 1)
+        text = subprocess.check_output(["pdftotext", result["path"], "-"], text=True)
+        for i, word in enumerate(("First", "Second"), 1):
+            page = text.split("\f")[i - 1]
+            self.assertIn(word, page)
+            self.assertIn(f"{i} / 2", page)
+
+    def test_split_pdf_publishing_and_sharing(self):
+        (self.root / "book").mkdir()
+        result = export_pages_to_pdf(self.pages[:3], str(self.root / "book.pdf"),
+                                     split_every=2, page_numbers=True)
+        self.assertEqual(Path(result["dir"]).name, "book (1)")
+        self.assertEqual((result["files"], result["pages"]), (2, 3))
+        first, second = map(Path, result["paths"])
+        self.assertEqual([first.name, second.name], ["book-part-01.pdf", "book-part-02.pdf"])
+        for path, count in [(first, 2), (second, 1)]:
+            self.assertRegex(self.info(path), rf"Pages:\s+{count}\b")
+        self.assertIn("3 / 3", subprocess.check_output(["pdftotext", second, "-"], text=True))
+        studio = Studio(Mock(web=None))
+        studio.result = result
+        studio.handle({"action": "pdf_send_to_drop"})
+        studio.window.drop.share_paths.assert_called_once_with(result["paths"], switch_tab=True)
+        before = set(self.root.iterdir())
+        with patch.object(pdf_studio, "_finalize_pdf", side_effect=[first, RuntimeError("failed")]):
+            with self.assertRaises(RuntimeError):
+                export_pages_to_pdf(self.pages[:3], str(self.root / "book.pdf"), split_every=2)
+        self.assertEqual(set(self.root.iterdir()), before)
+
+    def test_invalid_split(self):
+        for split in [-1, "2", True, 10001]:
+            with self.subTest(split=split), self.assertRaises(ValueError):
+                export_pages_to_pdf(self.pages, str(self.pdf), split_every=split)
 
     def test_invalid_sources_and_options(self):
         bad = self.root / "bad.txt"

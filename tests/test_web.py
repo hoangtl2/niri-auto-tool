@@ -1,6 +1,8 @@
 """Offline tests for local launcher selection and WebKit messages."""
 
 import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -60,6 +62,10 @@ class RestartTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_studio_selection_and_history(self):
+        subprocess.run(["node", Path(__file__).with_name("studio_history.js")], check=True)
+
     def test_serialization_and_settings(self):
         cfg = AppConfig()
         text = 'Chào "bạn"\n</script> {count} 🪷'

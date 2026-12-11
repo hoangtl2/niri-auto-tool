@@ -1,9 +1,25 @@
 "use strict";
 
+function parseStudioRange(text, count) {
+  const indices = new Set();
+  for (const token of text.trim().split(/[,;\s]+/)) {
+    const match = /^(\d+)(?:-(\d+))?$/.exec(token);
+    if (!match) continue;
+    const a = Number(match[1]), b = Number(match[2] ?? match[1]);
+    const end = Math.min(count, Math.max(a, b));
+    for (let n = Math.max(1, Math.min(a, b)); n <= end; n++) indices.add(n - 1);
+  }
+  return indices;
+}
+
 function createStudio(send, navigate) {
   const byId = id => document.getElementById(id);
   const grid = byId("pageGrid");
   const pages = [];
+  const MAX_HISTORY = 30;
+  const undoStack = [], redoStack = [];
+  let anchorIndex = -1;
+  const snapshot = () => pages.map(page => ({...page}));
   const cards = new Map();
   const options = {fit: "original", compress: "none", format: "png", dpi: 150};
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
@@ -11,6 +27,7 @@ function createStudio(send, navigate) {
   const EASE_SPRING = "cubic-bezier(.22,1.18,.36,1)";
   const EASE_LAND = "cubic-bezier(.2,1.16,.32,1)";
   const OP_TITLE_KEYS = {
+    preview: "quickPreview",
     back: "moveLeftTitle",
     forward: "moveRightTitle",
     left: "rotateLeftTitle",
@@ -30,6 +47,16 @@ function createStudio(send, navigate) {
   function summary() {
     const selected = pages.filter(p => p.selected).length;
     grid.classList.toggle("selecting", selected > 0);
+    byId("studioToolbar").hidden = !pages.length;
+    byId("studioToolbar").disabled = busy;
+    byId("undoPages").disabled = busy || !undoStack.length;
+    byId("redoPages").disabled = busy || !redoStack.length;
+    byId("emptyHistory").hidden = !!pages.length || !(undoStack.length || redoStack.length);
+    byId("emptyUndo").disabled = busy || !undoStack.length;
+    byId("emptyRedo").disabled = busy || !redoStack.length;
+    byId("reversePages").disabled = pages.length < 2;
+    for (const id of ["rotateSelectedLeft", "rotateSelectedRight", "deleteSelected"])
+      byId(id).disabled = !selected;
     const pdf = pages.filter(p => p.kind === "pdf").length;
     byId("pageCount").textContent = pages.length;
     byId("pageSummary").textContent = I18N.t("pageSummary", {pdf, img: pages.length - pdf});
@@ -48,11 +75,41 @@ function createStudio(send, navigate) {
     });
   }
 
-  function release(removed) {
-    const retained = new Set(pages.map(p => p.id));
-    const ids = [...new Set(removed.map(p => p.id))].filter(id => !retained.has(id));
-    if (ids.length) send("pdf_release", {ids});
+  function record(before = snapshot()) {
+    anchorIndex = -1;
+    undoStack.push(before);
+    const discarded = redoStack.splice(0);
+    if (undoStack.length > MAX_HISTORY) discarded.push(undoStack.shift());
+    if (!discarded.length) return;
+    const retained = new Set();
+    for (const layout of [pages, ...undoStack, ...redoStack])
+      for (const page of layout) retained.add(page.id);
+    const ids = new Set();
+    for (const layout of discarded)
+      for (const page of layout) if (!retained.has(page.id)) ids.add(page.id);
+    if (ids.size) send("pdf_release", {ids: [...ids]});
   }
+
+  function travel(from, to) {
+    if (busy || drag || !from.length) return;
+    finishSettle();
+    to.push(snapshot());
+    const layout = from.pop();
+    const current = new Map(pages.map(page => [page.key, page]));
+    flip(() => {
+      pages.length = 0;
+      for (const saved of layout) {
+        // Reuse the object captured by an existing card's event handlers.
+        pages.push(Object.assign(current.get(saved.key) || {}, saved));
+      }
+      anchorIndex = -1;
+      render();
+    });
+    syncLayout();
+  }
+
+  const undo = () => travel(undoStack, redoStack);
+  const redo = () => travel(redoStack, undoStack);
 
   function syncDomOrder() {
     let node = grid.firstElementChild;
@@ -264,6 +321,7 @@ function createStudio(send, navigate) {
     }
 
     function activate() {
+      state.before = snapshot();
       state.active = true;
       for (const el of cards.values()) {
         el.classList.remove("just-landed");
@@ -416,6 +474,7 @@ function createStudio(send, navigate) {
         }
       }
 
+      if (!restoreOrigin && pages.indexOf(state.page) !== state.originIndex) record(state.before);
       const avatar = state.avatar;
       const curIndex = pages.indexOf(state.page);
       const slot = curIndex >= 0 ? state.slots[curIndex] : null;
@@ -512,17 +571,101 @@ function createStudio(send, navigate) {
     window.addEventListener("blur", onBlur);
   }
 
+  const lightbox = byId("studioLightbox");
+  const previewImage = byId("previewImage");
+  let previewPage = null, previewToken = 0;
+
+  function updatePreview() {
+    if (!previewPage) return;
+    const index = pages.indexOf(previewPage);
+    byId("previewCount").textContent = "#" + (index + 1) + " / " + pages.length;
+    byId("previewLabel").textContent = previewImage.alt = displayLabel(previewPage.label);
+    byId("previewAngle").textContent = previewPage.rotation + "°";
+    previewImage.style.transform = "rotate(" + previewPage.rotation + "deg)";
+    previewImage.classList.toggle("quarter-turn", previewPage.rotation % 180 !== 0);
+    byId("previewPrev").disabled = index <= 0;
+    byId("previewNext").disabled = index >= pages.length - 1;
+    byId("previewSelect").textContent = I18N.t(previewPage.selected ? "previewDeselect" : "previewSelect");
+    byId("previewSelect").setAttribute("aria-pressed", String(previewPage.selected));
+  }
+
+  function showPreview(page) {
+    if (!page || busy || drag) return;
+    finishSettle();
+    previewPage = page;
+    previewImage.src = page.thumb_data_url;
+    if (!lightbox.open) lightbox.showModal();
+    updatePreview();
+    send("pdf_preview", {id: page.id, token: ++previewToken});
+  }
+
+  function previewAction(action) {
+    if (!previewPage || !lightbox.open) return;
+    const index = pages.indexOf(previewPage);
+    if (action === "Close") return lightbox.close();
+    if (action === "Prev" || action === "Next")
+      return showPreview(pages[index + (action === "Prev" ? -1 : 1)]);
+    if (action === "Select") previewPage.selected = !previewPage.selected;
+    else {
+      record();
+      if (action === "Delete") pages.splice(index, 1);
+      else previewPage.rotation = (previewPage.rotation + (action === "Left" ? 270 : 90)) % 360;
+    }
+    render();
+    syncLayout();
+    if (action === "Delete") {
+      if (pages.length) showPreview(pages[Math.min(index, pages.length - 1)]);
+      else lightbox.close();
+    } else updatePreview();
+  }
+
+  for (const action of ["Close", "Prev", "Next", "Left", "Right", "Select", "Delete"])
+    byId("preview" + action).onclick = () => previewAction(action);
+  lightbox.onkeydown = e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const actions = {arrowleft: "Prev", arrowright: "Next", l: "Left", r: "Right",
+      s: "Select", delete: "Delete", backspace: "Delete", escape: "Close"};
+    const action = actions[e.key.toLowerCase()];
+    if (action) {
+      e.preventDefault();
+      if (!e.repeat || action === "Prev" || action === "Next") previewAction(action);
+    }
+  };
+  lightbox.onclose = () => {
+    if (lightbox.open) return;
+    previewPage = null;
+    previewImage.removeAttribute("src");
+    send("pdf_preview_close");
+  };
+
   function buildCard(page) {
     const card = byId("pageTemplate").content.firstElementChild.cloneNode(true);
     const find = selector => card.querySelector(selector);
+    find(".paper").ondblclick = e => {
+      if (!e.target.closest("input,button")) showPreview(page);
+    };
+    card.onkeydown = e => {
+      if (e.key === " " && !e.repeat && !e.target.closest("input,button") && !lightbox.open) {
+        e.preventDefault();
+        showPreview(page);
+      }
+    };
     const image = find("img");
     image.src = page.thumb_data_url;
     image.alt = page.label;
     find(".source").textContent = find(".source").title = page.label;
     const checkbox = find("input");
     checkbox.checked = page.selected;
-    checkbox.onchange = () => {
-      page.selected = checkbox.checked;
+    checkbox.onclick = e => {
+      const index = pages.indexOf(page);
+      if (index < 0 || drag) return;
+      const start = e.shiftKey && anchorIndex >= 0 ? anchorIndex : index;
+      const selected = checkbox.checked;
+      for (let i = Math.min(start, index); i <= Math.max(start, index); i++) {
+        pages[i].selected = selected;
+        cards.get(pages[i].key).querySelector("input").checked = selected;
+      }
+      anchorIndex = index;
       summary();
       syncLayout();
     };
@@ -532,10 +675,14 @@ function createStudio(send, navigate) {
       const op = b.dataset.op;
       b.onclick = () => {
         const index = pages.indexOf(page);
-        if (index < 0) return;
+        if (index < 0 || busy || drag) return;
+        if (op === "preview") return showPreview(page);
+        finishSettle();
+        record();
         if (op === "left" || op === "right") {
           page.rotation = (page.rotation + (op === "left" ? -90 : 90) + 360) % 360;
           applyRotation(card, page);
+          summary();
           syncLayout();
           return;
         }
@@ -574,7 +721,7 @@ function createStudio(send, navigate) {
           const height = card.offsetHeight;
           card.dataset.exiting = "1";
           flip(() => {
-            release(pages.splice(index, 1));
+            pages.splice(index, 1);
             cards.delete(page.key);
             card.style.position = "absolute";
             card.style.left = left + "px";
@@ -636,6 +783,7 @@ function createStudio(send, navigate) {
     for (const button of group.children) {
       button.onclick = () => {
         options[key] = key === "dpi" ? Number(button.textContent) : button.value;
+        if (key === "split") byId("splitSizeLabel").hidden = button.value !== "every";
         for (const peer of group.children) {
           peer.classList.toggle("active", peer === button);
           peer.setAttribute("aria-pressed", String(peer === button));
@@ -649,7 +797,8 @@ function createStudio(send, navigate) {
   byId("clearPages").onclick = () => {
     if (drag) drag.cancelDrag?.();
     finishSettle();
-    release(pages.splice(0));
+    record();
+    pages.length = 0;
     for (const el of cards.values()) el._flip?.cancel();
     cards.clear();
     grid.replaceChildren();
@@ -660,21 +809,76 @@ function createStudio(send, navigate) {
     byId("studioStatus").textContent = I18N.t("stateReady");
     byId("studioProgress").style.width = "0%";
     summary();
-  };
-  byId("selectAll").onclick = () => {
-    const select = !pages.some(p => p.selected);
-    pages.forEach(p => { p.selected = select; });
-    for (const page of pages) {
-      const card = cards.get(page.key);
-      if (card) card.querySelector("input").checked = select;
-    }
-    summary();
     syncLayout();
   };
+  function selectPages(predicate) {
+    if (busy || drag) return;
+    anchorIndex = -1;
+    pages.forEach((page, index) => {
+      page.selected = predicate(page, index);
+      cards.get(page.key).querySelector("input").checked = page.selected;
+    });
+    summary();
+    syncLayout();
+  }
+  byId("selectAll").onclick = () => {
+    const select = !pages.some(p => p.selected);
+    selectPages(() => select);
+  };
+  byId("selectOdd").onclick = () => selectPages((_, i) => i % 2 === 0);
+  byId("selectEven").onclick = () => selectPages((_, i) => i % 2 === 1);
+  byId("invertPages").onclick = () => selectPages(p => !p.selected);
+  function applyRange() {
+    const text = byId("pageRange").value.trim();
+    if (!text) return;
+    const indices = parseStudioRange(text, pages.length);
+    if (indices.size) selectPages((_, i) => indices.has(i));
+    else window.receive("notice", I18N.t("invalidPageRange"));
+  }
+  byId("applyRange").onclick = applyRange;
+  byId("pageRange").onkeydown = e => {
+    if (e.key === "Enter" && !e.ctrlKey) {
+      e.preventDefault();
+      applyRange();
+    }
+  };
+  byId("undoPages").onclick = byId("emptyUndo").onclick = undo;
+  byId("redoPages").onclick = byId("emptyRedo").onclick = redo;
+  function batch(operation) {
+    if (busy || drag) return;
+    finishSettle();
+    const selected = pages.filter(p => p.selected);
+    record();
+    flip(() => {
+      if (operation === "reverse") {
+        if (selected.length < 2) pages.reverse();
+        else pages.forEach((page, i) => { if (page.selected) pages[i] = selected.pop(); });
+      } else if (operation === "delete") {
+        const remaining = pages.filter(page => !page.selected);
+        pages.length = 0;
+        for (const page of remaining) pages.push(page);
+      } else {
+        for (const page of selected) page.rotation = (page.rotation + operation + 360) % 360;
+      }
+      render();
+    });
+    syncLayout();
+  }
+  byId("reversePages").onclick = () => batch("reverse");
+  byId("deleteSelected").onclick = () => batch("delete");
+  byId("rotateSelectedLeft").onclick = () => batch(-90);
+  byId("rotateSelectedRight").onclick = () => batch(90);
   function exportPages(action) {
     const selected = pages.filter(p => p.selected);
     const order = (selected.length ? selected : pages).map(({id, rotation}) => ({id, rotation}));
-    send(action, {...options, order, filename: byId("pdfName").value, directory: byId("pdfFolder").value});
+    const payload = {...options, order, filename: byId("pdfName").value, directory: byId("pdfFolder").value};
+    if (action === "pdf_export_pdf") {
+      payload.split_every = options.split === "every"
+        ? Math.min(10000, Math.max(1, parseInt(byId("splitSize").value, 10) || 1)) : 0;
+      payload.page_numbers = byId("pdfPageNumbers").checked;
+      payload.watermark = byId("pdfWatermark").value;
+    }
+    send(action, payload);
   }
   byId("makePdf").onclick = () => exportPages("pdf_export_pdf");
   byId("makeImages").onclick = () => exportPages("pdf_export_images");
@@ -699,11 +903,20 @@ function createStudio(send, navigate) {
     if (lastEvent === "complete" && lastValue) {
       message.querySelector("span").textContent = lastValue.path
         ? I18N.t("studioPdfSummary", {name: lastValue.name, pages: lastValue.pages, size: lastValue.size_mb})
+        : lastValue.files && lastValue.paths
+        ? I18N.t("studioSplitSummary", {...lastValue, size: lastValue.size_mb})
         : I18N.t("studioImgSummary", {count: lastValue.count, fmt: lastValue.format.toUpperCase(), dir: lastValue.dir});
     }
   }
 
   function receive(event, value) {
+    if (event === "preview" || event === "preview_error") {
+      if (lightbox.open && previewPage?.id === value.id && value.token === previewToken) {
+        if (event === "preview") previewImage.src = value.url;
+        else window.receive("notice", I18N.t("previewError"));
+      }
+      return;
+    }
     if (event === "directory") { byId("pdfFolder").value = value; return; }
     if (event === "show") return navigate("studio");
     const track = byId("studioProgress");
@@ -712,10 +925,12 @@ function createStudio(send, navigate) {
       track.style.width = (100 * value.current / value.total) + "%";
       return;
     }
+    const wasLoading = busy;
     lastEvent = event;
     lastValue = value;
     if (event === "start") {
       busy = true;
+      if (lightbox.open) lightbox.close();
       if (drag) drag.cancelDrag?.();
       track.style.width = "0%";
       message.hidden = true;
@@ -726,6 +941,7 @@ function createStudio(send, navigate) {
       busy = false;
       track.style.width = event === "error" ? "0%" : "100%";
       if (event === "append") {
+        if (value.length && (pages.length || undoStack.length || redoStack.length || wasLoading)) record();
         const added = [];
         for (const page of value) {
           const entry = {
@@ -757,17 +973,18 @@ function createStudio(send, navigate) {
     }
     byId("openResult").hidden = event !== "complete" || !value.path;
     byId("openParent").hidden = event !== "complete";
-    byId("sendStudioDrop").hidden = event !== "complete" || !value.path;
+    byId("sendStudioDrop").hidden = event !== "complete" || !(value.path || value.paths?.length);
     renderStatusAndMessage();
     summary();
   }
 
   function refreshI18n() {
+    updatePreview();
     updateBadges();
     renderStatusAndMessage();
     summary();
   }
 
   render();
-  return {receive, refreshI18n};
+  return {receive, refreshI18n, undo, redo};
 }

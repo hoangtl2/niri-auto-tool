@@ -391,7 +391,7 @@ function form(data) {
   }));
   applyLanguage();
 }
-const dialog = $("dialog");
+const dialog = $("#presetDialog");
 for (const [id, op, key] of [["add", "duplicate", "dlgDup"], ["rename", "rename", "dlgRen"], ["delete", "delete", "dlgDel"]]) {
   $("#" + id).onclick = () => {
     $("#presetMenu").open = false;
@@ -499,10 +499,13 @@ window.receive = (event, data) => {
   }
 };
 document.addEventListener("keydown", e => {
-  if (!e.ctrlKey || e.repeat) return;
+  if (!e.ctrlKey || e.repeat || dialog.open || $("#studioLightbox").open) return;
   const key = e.key.toLowerCase();
   if (key === "q") send("quit");
-  else if (dialog.open) return;
+  else if (current === "studio" && ["z", "y"].includes(key) && !e.target.closest("input,textarea,select")) {
+    if (key === "z" && !e.shiftKey) pdfStudio.undo();
+    else pdfStudio.redo();
+  }
   else if (key === "1" || key === "2") navigate(key === "1" ? "chat" : "click");
   else if (key === "3") navigate("drive");
   else if (key === "4") navigate("studio");

@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import threading
+import unicodedata
 from contextlib import ExitStack
 from dataclasses import dataclass
 from itertools import groupby
@@ -120,6 +121,26 @@ def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | Non
     return items
 
 
+def render_page_preview(page: PageItem, output_path: Path, max_dim: int = 1400) -> Path:
+    source = _source(page.source_path)
+    if max_dim <= 0:
+        raise ValueError("Kích thước xem trước không hợp lệ.")
+    with TemporaryDirectory(dir=output_path.parent) as tmp:
+        jpeg = Path(tmp) / "page.jpg"
+        if page.kind == "pdf":
+            number = str(page.source_page)
+            _run("pdftoppm", "-f", number, "-l", number, "-singlefile", "-jpeg",
+                 "-jpegopt", "quality=86", "-scale-to", str(max_dim), source, jpeg.with_suffix(""))
+        elif page.kind == "image":
+            with _image(source, 0) as img:
+                img.thumbnail((max_dim, max_dim))
+                img.save(jpeg, "JPEG", quality=86)
+        else:
+            raise ValueError("Loại trang không hợp lệ.")
+        os.replace(jpeg, output_path)
+    return output_path
+
+
 def _validate(pages):
     if not pages:
         raise ValueError("Chưa có trang để xuất.")
@@ -197,9 +218,78 @@ def _candidates(path, *, directory=False):
         index += 1
 
 
+def _sanitize_stamp_text(text: str, max_len: int = 64) -> str:
+    normalized = unicodedata.normalize("NFKD", text.replace("đ", "d").replace("Đ", "D"))
+    ascii_text = "".join(" " if c.isspace() else c for c in normalized
+                         if c.isspace() or 32 <= ord(c) <= 126)
+    return " ".join(ascii_text.split())[:max_len].rstrip()
+
+
+def _ps_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _build_stamp_postscript(*, page_numbers: bool, watermark: str, total_pages: int,
+                            start_page: int = 1) -> str:
+    # Global VM retains the counter across the PDF interpreter's page restores.
+    setup = f"currentglobal true setglobal /StudioCounter 1 dict def setglobal StudioCounter /n {int(start_page)} put"
+    commands = ["currentpagedevice /PageSize get aload pop /H exch def /W exch def"]
+    mark = _sanitize_stamp_text(watermark)
+    if mark:
+        commands.append(f"""gsave W 2 div H 2 div translate 45 rotate
+            /mark ({_ps_escape(mark)}) def /Helvetica-Bold 1 selectfont
+            /Helvetica-Bold W 0.8 mul mark stringwidth pop div H 0.18 mul min selectfont
+            0.16 .setfillconstantalpha 0.35 setgray
+            mark stringwidth pop -2 div 0 moveto mark show grestore""")
+    if page_numbers:
+        commands.append(f"""/Helvetica 10 selectfont 0.42 setgray
+            /num StudioCounter /n get 12 string cvs def /suffix (  /  {int(total_pages)}) def
+            W num stringwidth pop sub suffix stringwidth pop sub 2 div 18 moveto
+            num show suffix show StudioCounter /n StudioCounter /n get 1 add put""")
+    body = "\n".join(commands)
+    return f"{setup}\n<< /EndPage {{ exch pop 0 eq {{ gsave initgraphics 8 dict begin\n{body}\nend grestore true }} {{ false }} ifelse }} >> setpagedevice"
+
+
+def _finalize_pdf(src: Path, dst: Path, *, compress: str, page_numbers: bool, watermark: str,
+                  total_pages: int, start_page: int, cwd: Path) -> Path:
+    watermark = _sanitize_stamp_text(watermark)
+    if compress == "none" and not (page_numbers or watermark):
+        return src
+    args = ["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pdfwrite"]
+    if compress != "none":
+        args.append(f"-dPDFSETTINGS=/{compress}")
+    args.extend(["-dAutoRotatePages=/None", f"-sOutputFile={dst.relative_to(cwd)}"])
+    if watermark:
+        args.append("-dALLOWPSTRANSPARENCY")
+    if page_numbers or watermark:
+        args.extend(["-c", _build_stamp_postscript(page_numbers=page_numbers, watermark=watermark,
+                                                   total_pages=total_pages, start_page=start_page)])
+    _run(*args, "-f", src, cwd=cwd)
+    return dst
+
+
+def _publish_directory(folder, base):
+    for target in _candidates(base, directory=True):
+        try:
+            target.mkdir()
+        except FileExistsError:
+            continue
+        try:
+            folder.replace(target)
+        except OSError:
+            target.rmdir()
+            raise
+        return target
+
+
 def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="original",
-                        compress="none", *, emit=None) -> dict:
+                        compress="none", *, split_every: int = 0, page_numbers: bool = False,
+                        watermark: str = "", emit=None) -> dict:
     _validate(pages)
+    if (type(split_every) is not int or not 0 <= split_every <= 10000
+            or not isinstance(page_numbers, bool) or not isinstance(watermark, str)):
+        raise ValueError("Tùy chọn xuất PDF không hợp lệ.")
+    watermark = _sanitize_stamp_text(watermark)
     target = Path(output_path).expanduser().absolute()
     if (target.suffix.lower() != ".pdf" or target.is_dir()
             or page_fit not in ("original", "a4") or compress not in COMPRESS):
@@ -209,7 +299,10 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
         folder = Path(tmp)
         extracted = _extract_pages(pages, folder)
         parts = []
-        total = len(pages) + 1 + int(compress != "none")
+        step = split_every or len(pages)
+        chunks = (len(pages) + step - 1) // step
+        finalize = bool(compress != "none" or page_numbers or watermark)
+        total = len(pages) + chunks * (1 + int(finalize))
         for i, page in enumerate(pages, 1):
             if page.kind == "pdf":
                 part = extracted[page.source_path, page.source_page]
@@ -224,18 +317,38 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
             _notify(emit, i, total)
         if emit:
             emit("stage", "Đang ghép PDF…")
-        result = folder / "merged.pdf"
-        _run("pdfunite", *parts, result)
-        _notify(emit, len(parts) + 1, total)
-        if compress != "none":
-            if emit:
+        split_dir = folder / "split"
+        if split_every:
+            split_dir.mkdir()
+        names = []
+        total_bytes = 0
+        done = len(parts)
+        for idx, start in enumerate(range(0, len(parts), step), 1):
+            chunk = parts[start:start + step]
+            if split_every and len(chunk) == 1:
+                merged = chunk[0]
+            else:
+                merged = folder / f"merged-{idx}.pdf"
+                _run("pdfunite", *chunk, merged)
+            done += 1
+            _notify(emit, done, total)
+            if compress != "none" and emit:
                 emit("stage", "Đang nén PDF…")
-            compressed = folder / "compressed.pdf"
-            _run("gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pdfwrite",
-                 f"-dPDFSETTINGS=/{compress}", "-dAutoRotatePages=/None",
-                 "-sOutputFile=compressed.pdf", "merged.pdf", cwd=folder)
-            result = compressed
-            _notify(emit, total, total)
+            result = _finalize_pdf(merged, folder / f"final-{idx}.pdf", compress=compress,
+                                   page_numbers=page_numbers, watermark=watermark, total_pages=len(parts),
+                                   start_page=start + 1, cwd=folder)
+            if finalize:
+                done += 1
+                _notify(emit, done, total)
+            if split_every:
+                name = f"{target.stem}-part-{idx:0{max(2, len(str(chunks)))}d}.pdf"
+                os.link(result, split_dir / name)
+                names.append(name)
+                total_bytes += result.stat().st_size
+        if split_every:
+            published = _publish_directory(split_dir, target.parent / target.stem)
+            return dict(dir=str(published), paths=[str(published / name) for name in names],
+                        files=len(names), pages=len(parts), size_mb=round(total_bytes/1048576, 2))
         size = result.stat().st_size
         for path in _candidates(target):
             try:
@@ -266,17 +379,8 @@ def export_pages_to_images(pages: list[PageItem], output_dir: str, fmt="png",
             with _image(source, item.rotation) as img:
                 img.save(folder / f"page-{i:03}.{fmt}", dpi=(dpi, dpi), quality=95)
             _notify(emit, i, len(pages))
-        for target in _candidates(root / stem, directory=True):
-            try:
-                target.mkdir()
-            except FileExistsError:
-                continue
-            try:
-                folder.replace(target)
-            except OSError:
-                target.rmdir()
-                raise
-            return dict(dir=str(target), count=len(pages), format=fmt)
+        target = _publish_directory(folder, root / stem)
+        return dict(dir=str(target), count=len(pages), format=fmt)
 
 
 class PdfStudioWorker:
