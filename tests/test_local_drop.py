@@ -16,6 +16,8 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from PIL import Image
+
 from core import local_drop as drop
 from core import qr
 from core.config import AppConfig, DropConfig, load_config, save_config
@@ -243,6 +245,49 @@ class LocalDropServerTests(unittest.TestCase):
         opener.open(self.snap["url"], timeout=2).close()
         return opener
 
+    def _upload(self, opener, name, body):
+        request = urllib.request.Request(self.base + "/api/upload", data=body,
+                                         headers={"X-File-Name": name})
+        with opener.open(request, timeout=2) as response:
+            return json.load(response)
+
+    def test_thumbnail_http_auth_and_responses(self):
+        opener = self._authenticated()
+        path = self.root / "preview.png"
+        Image.new("RGB", (48, 32), "green").save(path)
+        notes = self.root / "notes.txt"
+        notes.write_text("text")
+        shared = self.server.share_files([str(path), str(notes)])
+        received = [self._upload(opener, p.name, p.read_bytes()) for p in (path, notes)]
+        with opener.open(self.base + "/api/state", timeout=2) as response:
+            state = json.load(response)
+
+        for kind, (image, text) in [("shared", shared), ("received", received)]:
+            with self.subTest(kind=kind):
+                self.assertEqual({item["id"]: item["has_preview"] for item in state[kind]},
+                                 {image["id"]: True, text["id"]: False})
+                prefix = self.base + f"/api/thumb/{kind}/"
+                url = prefix + image["id"]
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(url, timeout=2)
+                with ctx.exception as response:
+                    self.assertEqual(response.code, 403)
+                with opener.open(url, timeout=2) as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.headers.get_content_type(), "image/jpeg")
+                    self.assertEqual(response.headers["Cache-Control"], "private, max-age=60")
+                    self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+                    body = response.read()
+                    self.assertEqual(len(body), int(response.headers["Content-Length"]))
+                with Image.open(io.BytesIO(body)) as thumbnail:
+                    self.assertEqual(thumbnail.format, "JPEG")
+                for file_id in (text["id"], "000000000000"):
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        opener.open(prefix + file_id, timeout=2)
+                    with ctx.exception as response:
+                        self.assertEqual(response.code, 404)
+                        self.assertEqual(json.load(response), {"error": "Not found"})
+
     def test_interface_choices(self):
         output = """1: tailscale0 inet 100.64.0.1/32 scope global
 2: eth0 inet 10.0.0.2/24 scope global
@@ -364,7 +409,144 @@ class LocalDropServerTests(unittest.TestCase):
         self.assertEqual(drop.sanitize_drop_filename(""), "file.bin")
 
 
+class ThumbnailTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.server = drop.LocalDropServer(self.root)
+        self.addCleanup(self.server.stop)
+
+    def test_thumbnail_formats(self):
+        png = self.root / "transparent.PNG"
+        Image.new("RGBA", (320, 160), (255, 0, 0, 0)).save(png)
+        jpg = self.root / "portrait.jpg"
+        exif = Image.Exif()
+        exif[274] = 6
+        Image.new("RGB", (80, 320), "blue").save(jpg, exif=exif)
+        gif = self.root / "picture.gif"
+        Image.new("RGB", (60, 40), "green").save(gif)
+        pdf = self.root / "document.pdf"
+        page = Image.new("RGB", (320, 160), "red")
+        page.save(pdf, save_all=True, append_images=[Image.new("RGB", (160, 320), "blue")])
+
+        for path, size in [(png, (160, 80)), (jpg, (160, 40)), (gif, (60, 40)), (pdf, (160, 80))]:
+            with self.subTest(path=path.name):
+                item, = self.server.share_files([str(path)])
+                self.assertTrue(item["has_preview"])
+                result = self.server.get_thumbnail("shared", item["id"])
+                self.assertIsInstance(result, bytes)
+                with Image.open(io.BytesIO(result)) as thumbnail:
+                    self.assertEqual(thumbnail.format, "JPEG")
+                    self.assertEqual(thumbnail.mode, "RGB")
+                    self.assertEqual(thumbnail.size, size)
+                    if path == png:
+                        self.assertEqual(thumbnail.getpixel((0, 0)), (255, 255, 255))
+
+        for name, has_preview in [("corrupt.png", True), ("notes.txt", False)]:
+            with self.subTest(name=name):
+                path = self.root / name
+                path.write_text("text")
+                item, = self.server.share_files([str(path)])
+                self.assertEqual(item["has_preview"], has_preview)
+                self.assertIsNone(self.server.get_thumbnail("shared", item["id"]))
+
+        with patch.object(drop.subprocess, "run", side_effect=FileNotFoundError):
+            self.assertIsNone(drop._render_thumbnail(pdf))
+
+    def test_thumbnail_cache_eviction(self):
+        path = self.root / "cache.png"
+        Image.new("RGB", (32, 32), "blue").save(path)
+        received = drop.ReceivedFile("012345abcdef", path.name, str(path), path.stat().st_size,
+                                     "12:00:00", is_studio_compatible=True, has_preview=True)
+
+        def share():
+            item, = self.server.share_files([str(path)])
+            key = ("shared", item["id"])
+            self.assertIsNotNone(self.server.get_thumbnail(*key))
+            return key
+
+        def receive():
+            self.server.received_files.append(received)
+            key = ("received", received.id)
+            self.assertIsNotNone(self.server.get_thumbnail(*key))
+            return key
+
+        shared_key, received_key = share(), receive()
+        self.assertEqual(list(self.server._thumb_cache), [shared_key, received_key])
+
+        self.server.unshare_file(shared_key[1])
+        self.assertNotIn(shared_key, self.server._thumb_cache)
+        self.assertIsNone(self.server.get_thumbnail(*shared_key))
+        self.assertTrue(self.server.remove_received(received.id))
+        self.assertNotIn(received_key, self.server._thumb_cache)
+        self.assertIsNone(self.server.get_thumbnail(*received_key))
+
+        share()
+        received_key = receive()
+        self.server.clear_shared()
+        self.assertEqual(list(self.server._thumb_cache), [received_key])
+        shared_key = share()
+        self.server.clear_history()
+        self.assertEqual(list(self.server._thumb_cache), [shared_key])
+        self.server.stop()
+        self.assertFalse(self.server._thumb_cache)
+
+    def test_thumbnail_render_in_progress_does_not_repopulate_cache(self):
+        path = self.root / "cache.png"
+        path.touch()
+        for remove in (self.server.unshare_file, lambda _: self.server.stop()):
+            item, = self.server.share_files([str(path)])
+
+            def render(_):
+                remove(item["id"])
+                return b"jpeg"
+
+            with patch.object(drop, "_render_thumbnail", side_effect=render):
+                self.assertIsNone(self.server.get_thumbnail("shared", item["id"]))
+            self.assertFalse(self.server._thumb_cache)
+
+    def test_thumbnail_cache_is_bounded_and_refreshes_on_hit(self):
+        paths = [self.root / f"{i}.jpg" for i in range(49)]
+        for path in paths:
+            path.touch()
+        keys = [("shared", item["id"]) for item in self.server.share_files([str(p) for p in paths])]
+        with patch.object(drop, "_render_thumbnail", return_value=b"jpeg") as render:
+            for key in keys[:48]:
+                self.assertEqual(self.server.get_thumbnail(*key), b"jpeg")
+            self.assertEqual(self.server.get_thumbnail(*keys[0]), b"jpeg")
+            self.assertEqual(self.server.get_thumbnail(*keys[-1]), b"jpeg")
+        self.assertEqual(render.call_count, 49)
+        self.assertEqual(len(self.server._thumb_cache), 48)
+        self.assertIn(keys[0], self.server._thumb_cache)
+        self.assertNotIn(keys[1], self.server._thumb_cache)
+
+        paths[0].unlink()
+        self.assertIsNone(self.server.get_thumbnail(*keys[0]))
+        self.assertNotIn(keys[0], self.server._thumb_cache)
+        self.assertIsNone(self.server.get_thumbnail("other", keys[-1][1]))
+
 class NoteActionsTests(unittest.TestCase):
+    def test_resolve_thumb_bytes_accepts_only_drop_thumbnail_names(self):
+        from ui.drop import LocalDropController
+
+        controller = LocalDropController(Mock())
+        file_id = "012345abcdef"
+        controller.server.get_thumbnail = Mock(return_value=b"jpeg")
+        for kind in ("shared", "received"):
+            self.assertEqual(controller.resolve_thumb_bytes(f"drop/{kind}/{file_id}.jpg"), b"jpeg")
+            controller.server.get_thumbnail.assert_called_with(kind, file_id)
+        controller.server.get_thumbnail.reset_mock()
+
+        for name in (
+            f"../drop/shared/{file_id}.jpg", f"drop/shared/../{file_id}.jpg",
+            f"drop/shared/%2e%2e/{file_id}.jpg", f"drop/other/{file_id}.jpg",
+            f"drop/shared/{file_id.upper()}.jpg", f"drop/shared/{file_id[:-1]}.jpg",
+            f"drop/received/{file_id}.png", f"drop/shared/{file_id}.jpg\n",
+            f"drop/shared/{file_id}.jpg/extra", f"{file_id}.jpg",
+        ):
+            with self.subTest(name=name):
+                self.assertIsNone(controller.resolve_thumb_bytes(name))
+        controller.server.get_thumbnail.assert_not_called()
+
     def test_drop_routing_and_directory_contents(self):
         from ui.drop import LocalDropController
         from ui.studio import Studio

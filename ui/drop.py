@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from heapq import nsmallest
+import re
 import subprocess
 import threading
+from heapq import nsmallest
 from pathlib import Path
 
 import gi
@@ -32,6 +33,12 @@ class LocalDropController:
     @property
     def is_running(self) -> bool:
         return self.server.is_running
+
+    def resolve_thumb_bytes(self, name: str) -> bytes | None:
+        match = re.fullmatch(r"drop/(shared|received)/([0-9a-f]{12})\.jpg", name)
+        if match is None:
+            return None
+        return self.server.get_thumbnail(*match.groups())
 
     def set_lang(self, lang: str) -> None:
         self.server.set_lang(lang)

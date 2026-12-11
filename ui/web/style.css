@@ -1101,6 +1101,15 @@ body.dragging-page, body.dragging-page * { cursor: grabbing !important; user-sel
 .drop-list { display: grid; gap: 6px; margin-top: 10px; }
 .drop-row { justify-content: space-between; padding: 9px 0; border-top: 1px solid var(--border); flex-wrap: wrap; }
 .drop-row:first-child { border-top: 0; padding-top: 2px; }
+.drop-thumb {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--paper-bg);
+}
 .drop-meta { display: grid; gap: 2px; min-width: 140px; flex: 1; }
 .drop-meta strong { font-size: 12.5px; overflow-wrap: anywhere; }
 .drop-meta small { font-size: 11px; color: var(--muted); }

@@ -13,13 +13,15 @@ import threading
 import time
 import urllib.parse
 import zipfile
-from tempfile import TemporaryDirectory
+from collections import OrderedDict
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import BinaryIO, Callable
 from uuid import uuid4
 
@@ -27,6 +29,9 @@ from .pdf_studio import IMAGE_TYPES
 from .qr import qr_svg_data_url
 
 STUDIO_EXTENSIONS = IMAGE_TYPES | {".pdf"}
+PREVIEW_IMAGE_EXTS = IMAGE_TYPES | {".gif"}
+PREVIEW_EXTS = PREVIEW_IMAGE_EXTS | {".pdf"}
+_THUMB_CACHE_SIZE = 48
 _CHUNK_SIZE = 65536
 _MAX_NOTES = 30
 _MAX_TEXT_CHARS = 65536
@@ -165,6 +170,7 @@ class SharedFile:
     path: str
     size_bytes: int
     added_at: str
+    has_preview: bool = False
 
 
 @dataclass
@@ -175,6 +181,7 @@ class ReceivedFile:
     size_bytes: int
     received_at: str
     is_studio_compatible: bool
+    has_preview: bool = False
 
 
 @dataclass
@@ -184,6 +191,47 @@ class DropNote:
     text: str
     created_at: str
     url: str | None = None
+
+
+def _render_thumbnail(path: Path) -> bytes | None:
+    suffix = path.suffix.lower()
+    if suffix in PREVIEW_IMAGE_EXTS:
+        try:
+            from PIL import Image, ImageOps
+        except ImportError:
+            return None
+
+        try:
+            with Image.open(path) as source:
+                image = ImageOps.exif_transpose(source)
+                if image.has_transparency_data:
+                    image = image.convert("RGBA")
+                elif image.mode != "RGB":
+                    image = image.convert("RGB")
+                image.thumbnail((160, 160), Image.Resampling.LANCZOS)
+                if image.mode == "RGBA":
+                    background = Image.new("RGB", image.size, "white")
+                    background.paste(image, mask=image.getchannel("A"))
+                    image = background
+                with BytesIO() as output:
+                    image.save(output, format="JPEG", quality=76)
+                    return output.getvalue()
+        except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError):
+            return None
+    if suffix == ".pdf":
+        try:
+            with TemporaryDirectory() as tmp:
+                output = Path(tmp) / "thumb"
+                subprocess.run(
+                    ["pdftoppm", "-f", "1", "-l", "1", "-singlefile", "-jpeg",
+                     "-jpegopt", "quality=76", "-scale-to", "160", str(path), str(output)],
+                    check=True, timeout=5, stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                return output.with_suffix(".jpg").read_bytes()
+        except (OSError, subprocess.SubprocessError):
+            return None
+    return None
 
 
 def _render_mobile_html(lang: str, host_label: str) -> str:
@@ -269,6 +317,10 @@ def _render_mobile_html(lang: str, host_label: str) -> str:
   }}
   .row {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,0.08); }}
   .row:first-child {{ border-top: 0; padding-top: 2px; }}
+  .thumb {{
+    width: 44px; height: 44px; flex: none; object-fit: cover;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
+  }}
   .meta {{ min-width: 0; flex: 1; }}
   .name {{ font-weight: 600; overflow-wrap: anywhere; }}
   .sub {{ color: var(--muted); font-size: 12px; }}
@@ -430,6 +482,15 @@ function applyState(data) {{
       for (const f of data.shared) {{
         const row = document.createElement("div");
         row.className = "row";
+        if (f.has_preview) {{
+          const thumb = document.createElement("img");
+          thumb.className = "thumb";
+          thumb.loading = "lazy";
+          thumb.decoding = "async";
+          thumb.alt = "";
+          thumb.src = "/api/thumb/shared/" + encodeURIComponent(f.id);
+          row.append(thumb);
+        }}
         const meta = document.createElement("div");
         meta.className = "meta";
         const name = document.createElement("div");
@@ -536,6 +597,8 @@ class LocalDropServer:
         self._cond = threading.Condition(self._lock)
         self._state_version = 0
         self._transfers = {}
+        self._thumb_cache: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+        self._thumb_generation = 0
         self.save_dir = Path(save_dir).expanduser()
         self._emit = on_event or (lambda _event, _payload: None)
         self.lang = "en" if lang == "en" else "vi"
@@ -586,6 +649,7 @@ class LocalDropServer:
                     path=resolved,
                     size_bytes=p.stat().st_size,
                     added_at=datetime.now().strftime("%H:%M:%S"),
+                    has_preview=p.suffix.lower() in PREVIEW_EXTS,
                 )
 
                 existing_paths[resolved] = entry
@@ -598,6 +662,7 @@ class LocalDropServer:
     def unshare_file(self, file_id: str) -> None:
         with self._lock:
             self.shared_files = [item for item in self.shared_files if item.id != file_id]
+            self._thumb_cache.pop(("shared", file_id), None)
             self._notify_state_changed()
 
     def add_text(self, text: str, sender: str = "laptop") -> dict:
@@ -619,6 +684,8 @@ class LocalDropServer:
 
     def clear_shared(self) -> None:
         with self._lock:
+            for item in self.shared_files:
+                self._thumb_cache.pop(("shared", item.id), None)
             self.shared_files.clear()
             self._notify_state_changed()
 
@@ -632,13 +699,17 @@ class LocalDropServer:
             return False
 
     def remove_received(self, file_id: str) -> bool:
-        return self._remove_item(self.received_files, file_id)
+        with self._lock:
+            self._thumb_cache.pop(("received", file_id), None)
+            return self._remove_item(self.received_files, file_id)
 
     def remove_note(self, note_id: str) -> bool:
         return self._remove_item(self.notes, note_id)
 
     def clear_history(self) -> None:
         with self._lock:
+            for item in self.received_files:
+                self._thumb_cache.pop(("received", item.id), None)
             self.received_files.clear()
             self.notes.clear()
             self._notify_state_changed()
@@ -647,15 +718,55 @@ class LocalDropServer:
         with self._lock:
             return next((item for item in self.received_files if item.id == file_id), None)
 
+    def get_thumbnail(self, kind: str, file_id: str) -> bytes | None:
+        if kind not in ("shared", "received"):
+            return None
+        key = (kind, file_id)
+        with self._lock:
+            items = self.shared_files if kind == "shared" else self.received_files
+            item = next((item for item in items if item.id == file_id), None)
+            if item is None or not item.has_preview:
+                return None
+            path = Path(item.path)
+            try:
+                exists = path.is_file()
+            except OSError:
+                exists = False
+            if not exists:
+                self._thumb_cache.pop(key, None)
+                return None
+            cached = self._thumb_cache.get(key)
+            if cached is not None:
+                self._thumb_cache.move_to_end(key)
+                return cached
+            generation = self._thumb_generation
+
+        rendered = _render_thumbnail(path)
+        if rendered is None:
+            return None
+
+        with self._lock:
+            # A render in progress must not repopulate the cache after removal or stop.
+            items = self.shared_files if kind == "shared" else self.received_files
+            if generation != self._thumb_generation or item not in items:
+                return None
+            thumbnail = self._thumb_cache.setdefault(key, rendered)
+            self._thumb_cache.move_to_end(key)
+            if len(self._thumb_cache) > _THUMB_CACHE_SIZE:
+                self._thumb_cache.popitem(last=False)
+            return thumbnail
+
     def _public_state(self) -> dict:
         with self._lock:
             return {
                 "shared": [
-                    {"id": f.id, "name": f.name, "size_bytes": f.size_bytes, "added_at": f.added_at}
+                    {"id": f.id, "name": f.name, "size_bytes": f.size_bytes, "added_at": f.added_at,
+                     "has_preview": f.has_preview}
                     for f in self.shared_files
                 ],
                 "received": [
-                    {"id": f.id, "name": f.name, "size_bytes": f.size_bytes, "received_at": f.received_at}
+                    {"id": f.id, "name": f.name, "size_bytes": f.size_bytes, "received_at": f.received_at,
+                     "has_preview": f.has_preview}
                     for f in self.received_files[:20]
                 ],
                 "notes": [asdict(n) for n in self.notes],
@@ -861,6 +972,21 @@ class LocalDropServer:
                         self._send_json(HTTPStatus.OK, server_ref._public_state())
                         return
 
+                    thumb_route = re.fullmatch(r"/api/thumb/(shared|received)/([0-9a-f]{12})", route)
+                    if thumb_route:
+                        body = server_ref.get_thumbnail(*thumb_route.groups())
+                        if body is None:
+                            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+                            return
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "image/jpeg")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.send_header("Cache-Control", "private, max-age=60")
+                        self.send_header("X-Content-Type-Options", "nosniff")
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+
                     if route.startswith("/api/download/"):
                         fid = urllib.parse.unquote(route.removeprefix("/api/download/"))
                         with server_ref._lock:
@@ -925,6 +1051,7 @@ class LocalDropServer:
                             size_bytes=total,
                             received_at=datetime.now().strftime("%H:%M:%S"),
                             is_studio_compatible=dest.suffix.lower() in STUDIO_EXTENSIONS,
+                            has_preview=dest.suffix.lower() in PREVIEW_EXTS,
                         )
                         payload = asdict(entry)
                         with server_ref._lock:
@@ -978,6 +1105,8 @@ class LocalDropServer:
             httpd = self._httpd
             thread = self._thread
             self._httpd = None
+            self._thumb_cache.clear()
+            self._thumb_generation += 1
             if self._transfers:
                 self._transfers.clear()
                 self._emit("transfer_progress", {"active": False})

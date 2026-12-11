@@ -18,6 +18,17 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
     el.append(p);
   }
 
+  function appendThumb(row, kind, item) {
+    if (!item.has_preview) return;
+    const thumb = document.createElement("img");
+    thumb.className = "drop-thumb";
+    thumb.loading = "lazy";
+    thumb.decoding = "async";
+    thumb.alt = "";
+    thumb.src = `niri-thumb://drop/${kind}/${item.id}.jpg`;
+    row.append(thumb);
+  }
+
   function renderShared(items) {
     const box = byId("dropSharedList");
     if (!items.length) {
@@ -27,6 +38,7 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
     box.replaceChildren(...items.map(item => {
       const row = document.createElement("div");
       row.className = "actions drop-row";
+      appendThumb(row, "shared", item);
       const meta = document.createElement("div");
       meta.className = "drop-meta";
       const name = document.createElement("strong");
@@ -61,6 +73,7 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
     box.replaceChildren(...items.map(item => {
       const row = document.createElement("div");
       row.className = "actions drop-row";
+      appendThumb(row, "received", item);
       const meta = document.createElement("div");
       meta.className = "drop-meta";
       const name = document.createElement("strong");

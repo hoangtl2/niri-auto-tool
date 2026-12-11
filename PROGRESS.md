@@ -27,7 +27,7 @@ NEW_TOOLS_CREATED: 0/4
 - [x] DONE A1 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
 
 ## Round 4 — Local Drop v3
-- [ ] 4.1 Image/PDF preview thumbnails
+- [x] DONE 4.1 Image/PDF preview thumbnails
 - [ ] 4.2 1-tap Clipboard sync
 - [ ] 4.3 PIN protection / connection approval mode for public Wi-Fi
 

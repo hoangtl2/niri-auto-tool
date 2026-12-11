@@ -53,16 +53,21 @@ def build_low_memory_webview(message_handler, policy_handler, recover_handler, t
     def serve_thumb(request):
         uri = request.get_uri()
         name = uri.split("?", 1)[0].removeprefix("niri-thumb://").removesuffix("/")
-        path = thumb_resolver(name) if thumb_resolver else None
         try:
-            if path is None:
+            result = thumb_resolver(name) if thumb_resolver else None
+            if isinstance(result, bytes):
+                stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(result))
+                length = len(result)
+            elif isinstance(result, Path):
+                stream = Gio.File.new_for_path(str(result)).read(None)
+                length = -1
+            else:
                 raise FileNotFoundError
-            stream = Gio.File.new_for_path(str(path)).read(None)
         except (OSError, GLib.Error):
             request.finish_error(GLib.Error.new_literal(Gio.io_error_quark(), "Thumbnail unavailable",
                                                        Gio.IOErrorEnum.NOT_FOUND))
             return
-        request.finish(stream, -1, "image/jpeg")
+        request.finish(stream, length, "image/jpeg")
 
     context.register_uri_scheme("niri-thumb", serve_thumb)
     context.set_cache_model(WebKit.CacheModel.DOCUMENT_VIEWER)
@@ -149,9 +154,14 @@ class MainWindow(Adw.ApplicationWindow):
         self.connect("close-request", self.close_request)
         self.poll = GLib.timeout_add_seconds(6, self.refresh)
 
+    def _resolve_thumb(self, name: str) -> bytes | Path | None:
+        if name.startswith("drop/"):
+            return self.drop.resolve_thumb_bytes(name)
+        return self.studio.resolve_thumb_path(name)
+
     def _mount_webview(self):
         self.web, self._web_context, self._network_session, self._user_content_manager, self._web_signals = (
-            build_low_memory_webview(self.message, self.policy, self.recover, self.studio.resolve_thumb_path)
+            build_low_memory_webview(self.message, self.policy, self.recover, self._resolve_thumb)
         )
         self.appearance()
         self.set_content(self.web)
