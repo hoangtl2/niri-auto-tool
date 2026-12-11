@@ -5,6 +5,29 @@ window.I18N = (() => {
 
   const dict = {
     vi: {
+      cmdTriggerTitle: "Mở bảng lệnh (Ctrl+K)",
+      cmdPaletteAria: "Bảng lệnh",
+      cmdSearchPh: "Tìm lệnh…",
+      cmdEmpty: "Không tìm thấy lệnh phù hợp.",
+      cmdGroupNav: "Điều hướng",
+      cmdGroupActions: "Thao tác nhanh",
+      cmdGroupPresets: "Hồ sơ",
+      cmdGroupThemes: "Giao diện",
+      cmdFooterNav: "Di chuyển",
+      cmdFooterRun: "Chạy lệnh",
+      cmdFooterClose: "Đóng",
+      scPalette: "Ctrl+K　 Mở hoặc đóng bảng lệnh",
+      cmdToggleChat: "Bật / tắt Auto Chat",
+      cmdToggleClick: "Bật / tắt Auto Click",
+      cmdToggleDrop: "Bật / tắt Local Drop",
+      cmdPickStudio: "Thêm tệp vào PDF Studio",
+      cmdToggleGlass: "Chuyển nền kính / nền lì",
+      cmdToggleLang: "Đổi ngôn ngữ VI / EN",
+      cmdToggleBg: "Bật / tắt chạy ngầm",
+      cmdClearLogs: "Xóa nhật ký",
+      cmdSwitchPreset: "Chuyển sang hồ sơ {name}",
+      cmdThemePrefix: "Chọn giao diện {name}",
+      cmdQuit: "Thoát hẳn",
       cdpOnline: "CDP online",
       cdpOffline: "CDP offline",
       clickOffline: "Click offline",
@@ -253,6 +276,29 @@ window.I18N = (() => {
       sendToStudio: "PDF Studio",
     },
     en: {
+      cmdTriggerTitle: "Open command palette (Ctrl+K)",
+      cmdPaletteAria: "Command palette",
+      cmdSearchPh: "Search commands…",
+      cmdEmpty: "No matching commands.",
+      cmdGroupNav: "Navigation",
+      cmdGroupActions: "Quick actions",
+      cmdGroupPresets: "Presets",
+      cmdGroupThemes: "Themes",
+      cmdFooterNav: "Move",
+      cmdFooterRun: "Run",
+      cmdFooterClose: "Close",
+      scPalette: "Ctrl+K　 Open or close the command palette",
+      cmdToggleChat: "Toggle Auto Chat",
+      cmdToggleClick: "Toggle Auto Click",
+      cmdToggleDrop: "Toggle Local Drop",
+      cmdPickStudio: "Add files to PDF Studio",
+      cmdToggleGlass: "Toggle Glass / Matte",
+      cmdToggleLang: "Switch language VI / EN",
+      cmdToggleBg: "Toggle background mode",
+      cmdClearLogs: "Clear logs",
+      cmdSwitchPreset: "Switch to preset {name}",
+      cmdThemePrefix: "Set theme to {name}",
+      cmdQuit: "Quit",
       cdpOnline: "CDP online",
       cdpOffline: "CDP offline",
       clickOffline: "Click offline",
@@ -511,8 +557,8 @@ window.I18N = (() => {
     return lang;
   }
 
-  function t(key, vars) {
-    const table = dict[lang] || dict.vi;
+  function t(key, vars, locale = lang) {
+    const table = dict[locale] || dict.vi;
     let str = table[key] ?? dict.vi[key] ?? key;
     if (vars) {
       for (const [k, v] of Object.entries(vars)) {

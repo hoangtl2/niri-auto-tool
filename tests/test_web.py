@@ -1,16 +1,29 @@
 """Offline tests for local launcher selection and WebKit messages."""
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 from core import vesktop_cdp as cdp
 from core.config import AppConfig, load_config, save_config
 from ui.bridge import edit, form_state, script
+
+
+class WebTranslationKeys(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.keys = set()
+
+    def handle_starttag(self, tag, attrs):
+        self.keys.update(value for attr, value in attrs if attr in {
+            "data-i18n", "data-i18n-ph", "data-i18n-title", "data-i18n-aria",
+        })
 
 
 class RestartTests(unittest.TestCase):
@@ -62,6 +75,23 @@ class RestartTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_palette_search(self):
+        subprocess.run(["node", Path(__file__).with_name("palette_check.js")], check=True)
+
+    def test_html_translation_keys_exist_in_both_languages(self):
+        web = Path(__file__).resolve().parents[1] / "ui" / "web"
+        parser = WebTranslationKeys()
+        parser.feed((web / "index.html").read_text(encoding="utf-8"))
+        self.assertTrue(parser.keys)
+        source = (web / "i18n.js").read_text(encoding="utf-8")
+        for locale in ("vi", "en"):
+            with self.subTest(locale=locale):
+                table = re.search(rf"^    {locale}: {{\n(.*?)^    }},$", source, re.M | re.S)
+                self.assertIsNotNone(table)
+                translated = set(re.findall(r'^      (\w+): "', table[1], re.M))
+                self.assertEqual(parser.keys - translated, set())
+
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_studio_selection_and_history(self):
         subprocess.run(["node", Path(__file__).with_name("studio_history.js")], check=True)

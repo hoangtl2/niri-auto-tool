@@ -21,6 +21,7 @@ const icons = {
   power: "M12 2v10M6 5a9 9 0 1 0 12 0",
   plus: "M12 5v14M5 12h14",
   close: "M18 6 6 18M6 6l12 12",
+  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM20 20l-3.5-3.5",
 };
 let current = "chat", previous = "chat", model, operation, toast, lastState = null, fileIdRaw;
 let historyItems = [];
@@ -77,12 +78,59 @@ function renderIcons(root = document) {
   }
 }
 renderIcons(document);
+const dock = $(".glass-dock");
+const dockIndicator = $(".dock-indicator");
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+function updateDockIndicator(immediate = false) {
+  const active = dock.querySelector("button.active");
+  if (!active) {
+    dock.classList.remove("has-indicator");
+    return;
+  }
+
+  const x = active.offsetLeft;
+  const width = active.offsetWidth;
+  const instant = immediate || !dock.classList.contains("has-indicator");
+  dockIndicator.classList.toggle("instant", instant);
+  dockIndicator.style.transform = `translate3d(${x}px, 0, 0)`;
+  dockIndicator.style.width = `${width}px`;
+  dock.classList.add("has-indicator");
+  if (instant) {
+    dockIndicator.getBoundingClientRect();
+    dockIndicator.classList.remove("instant");
+  }
+
+  const padding = parseFloat(getComputedStyle(dock).paddingInlineStart);
+  const start = dock.scrollLeft + padding;
+  const end = dock.scrollLeft + dock.clientWidth - padding;
+  if (x >= start && x + width <= end) return;
+
+  const left = x < start || width > end - start ? x - padding : x + width - dock.clientWidth + padding;
+  const still = instant || reducedMotion.matches || document.body.classList.contains("window-blurred");
+  dock.scrollTo({left, behavior: still ? "auto" : "smooth"});
+}
+
+window.addEventListener("resize", () => updateDockIndicator(true));
+if (typeof ResizeObserver !== "undefined") {
+  new ResizeObserver(() => updateDockIndicator(true)).observe(dock);
+}
+dock.addEventListener("wheel", e => {
+  if (e.ctrlKey || e.metaKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? dock.clientWidth : 1;
+  const left = Math.max(0, Math.min(dock.scrollWidth - dock.clientWidth, dock.scrollLeft + e.deltaY * unit));
+  if (left === dock.scrollLeft) return;
+  e.preventDefault();
+  dock.scrollLeft = left;
+}, {passive: false});
+
 function navigate(view) {
   if (current !== "log") previous = current;
   current = view;
   send("view", {view});
   for (const tab of all("article")) tab.hidden = tab.id !== view;
   for (const b of all("[data-view]")) b.classList.toggle("active", b.dataset.view === view);
+  updateDockIndicator();
   if (lastState && model) render(lastState);
   if (view === "drop") localDrop.flush();
   if (view === "drive") flushDriveDetails();
@@ -187,6 +235,8 @@ function applyLanguage() {
   }
   syncDefaultRuleCopy();
   highlights();
+  requestAnimationFrame(() => updateDockIndicator(true));
+  if (cmdPalette.open) renderPalette();
   if (current === "drive") flushDriveDetails();
   if (current === "studio") flushStudioLanguage();
   if (current === "log") logs();
@@ -453,6 +503,148 @@ $("form").onsubmit = e => {
   send("preset", {op: operation, name});
   dialog.close();
 };
+
+const cmdPalette = $("#cmdPalette");
+const cmdInput = $("#cmdInput");
+const cmdList = $("#cmdList");
+const cmdEmpty = $("#cmdEmpty");
+let paletteResults = [];
+let paletteSelection = -1;
+
+function buildCommands() {
+  const alternateLang = I18N.getLang() === "vi" ? "en" : "vi";
+  const command = (group, key, run, vars) => ({
+    group,
+    label: I18N.t(key, vars),
+    keywords: I18N.t(key, vars, alternateLang),
+    run,
+  });
+  const actions = (key, run) => command("cmdGroupActions", key, run);
+  const commands = all(".glass-dock [data-view]").map(tab =>
+    command("cmdGroupNav", tab.dataset.i18n, () => navigate(tab.dataset.view)));
+  commands.push(
+    actions("cmdToggleChat", () => send("toggle", {key: "chat"})),
+    actions("cmdToggleClick", () => send("toggle", {key: "click"})),
+    actions("cmdToggleDrop", () => $("#dropToggle").click()),
+    actions("cmdPickStudio", () => {
+      navigate("studio");
+      send("pdf_pick_files");
+    }),
+  );
+  if (model) {
+    commands.push(
+      actions("cmdToggleGlass", () => $("#glass").click()),
+      actions("cmdToggleLang", () => $("#lang").click()),
+      actions("cmdToggleBg", () => $("#background").click()),
+    );
+  }
+  commands.push(
+    actions("cmdClearLogs", () => $("#clear").click()),
+    actions("cmdQuit", () => $("#quit").click()),
+  );
+  if (model) {
+    commands.push(...[...$("#theme").options].map((option, index) =>
+      command("cmdGroupThemes", "cmdThemePrefix", () => edit("app", "theme", index), {name: option.text})));
+    commands.push(...model.names.map(name =>
+      command("cmdGroupPresets", "cmdSwitchPreset", () => send("preset", {op: "switch", name}), {name})));
+  }
+  return commands;
+}
+
+function selectCommand(index, reveal = false) {
+  cmdList.querySelector('[aria-selected="true"]')?.setAttribute("aria-selected", "false");
+  paletteSelection = index;
+  const option = document.getElementById(`cmd-option-${index}`);
+  if (!option) {
+    cmdInput.removeAttribute("aria-activedescendant");
+    return;
+  }
+  option.setAttribute("aria-selected", "true");
+  cmdInput.setAttribute("aria-activedescendant", option.id);
+  if (reveal) option.scrollIntoView({block: "nearest", inline: "nearest"});
+}
+
+function renderPalette() {
+  paletteResults = filterCommands(buildCommands(), cmdInput.value);
+  const groups = new Map();
+  for (const [index, command] of paletteResults.entries()) {
+    if (!groups.has(command.group)) {
+      const group = document.createElement("div");
+      const heading = document.createElement("div");
+      heading.className = "cmd-group-heading";
+      heading.id = `cmd-heading-${command.group}`;
+      heading.textContent = I18N.t(command.group);
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-labelledby", heading.id);
+      group.append(heading);
+      groups.set(command.group, group);
+    }
+    const option = document.createElement("div");
+    option.className = "cmd-option";
+    option.id = `cmd-option-${index}`;
+    option.setAttribute("role", "option");
+    option.setAttribute("aria-selected", "false");
+    option.textContent = command.label;
+    option.onclick = () => runCommand(index);
+    groups.get(command.group).append(option);
+  }
+  cmdList.replaceChildren(...groups.values());
+  cmdList.scrollTop = 0;
+  cmdEmpty.hidden = paletteResults.length > 0;
+  cmdInput.setAttribute("aria-expanded", String(cmdPalette.open && cmdEmpty.hidden));
+  selectCommand(paletteResults.length ? 0 : -1);
+}
+
+function openPalette() {
+  if (cmdPalette.open || dialog.open || $("#studioLightbox").open) return;
+  $("#presetMenu").open = false;
+  cmdInput.value = "";
+  cmdPalette.showModal();
+  renderPalette();
+}
+
+function closePalette() {
+  cmdInput.setAttribute("aria-expanded", "false");
+  cmdInput.removeAttribute("aria-activedescendant");
+  cmdPalette.close();
+}
+
+function runCommand(index) {
+  const command = paletteResults[index];
+  if (!command) return;
+  closePalette();
+  command.run();
+}
+
+$("#cmdTrigger").onclick = openPalette;
+cmdInput.oninput = renderPalette;
+cmdPalette.addEventListener("cancel", e => {
+  e.preventDefault();
+  closePalette();
+});
+function isPaletteBackdrop(e) {
+  if (e.target !== cmdPalette) return false;
+  const {top, right, bottom, left} = cmdPalette.getBoundingClientRect();
+  return e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom;
+}
+let startedOnBackdrop = false;
+cmdPalette.addEventListener("pointerdown", e => { startedOnBackdrop = isPaletteBackdrop(e); });
+cmdPalette.addEventListener("click", e => {
+  if (startedOnBackdrop && isPaletteBackdrop(e)) closePalette();
+});
+cmdPalette.addEventListener("keydown", e => {
+  if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "Escape") closePalette();
+  else if (e.key === "Enter") {
+    if (!e.repeat) runCommand(paletteSelection);
+  } else if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+    const count = paletteResults.length;
+    const step = e.key === "ArrowDown" ? 1 : -1;
+    if (count) selectCommand((paletteSelection + step + count) % count, true);
+  } else return;
+  e.preventDefault();
+});
+
 function renderHero(key, v) {
   const hero = $("#" + key + " .hero");
   const find = q => hero.querySelector(q);
@@ -563,8 +755,17 @@ window.receive = (event, data) => {
   }
 };
 document.addEventListener("keydown", e => {
-  if (!e.ctrlKey || e.repeat || dialog.open || $("#studioLightbox").open) return;
+  if (e.defaultPrevented || e.isComposing || !e.ctrlKey || dialog.open || $("#studioLightbox").open) return;
   const key = e.key.toLowerCase();
+  if (key === "k" && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    if (!e.repeat) {
+      if (cmdPalette.open) closePalette();
+      else openPalette();
+    }
+    return;
+  }
+  if (cmdPalette.open || e.repeat) return;
   if (key === "q") send("quit");
   else if (current === "studio" && ["z", "y"].includes(key) && !e.target.closest("input,textarea,select")) {
     if (key === "z" && !e.shiftKey) pdfStudio.undo();
@@ -585,4 +786,5 @@ document.addEventListener("keydown", e => {
 const pdfStudio = createStudio(send, navigate);
 const localDrop = createLocalDrop(send, navigate, () => current === "drop");
 I18N.apply(document);
+requestAnimationFrame(() => updateDockIndicator(true));
 send("ready");

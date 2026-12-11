@@ -9,6 +9,7 @@
 <script defer src="i18n.js"></script>
 <script defer src="studio.js"></script>
 <script defer src="drop.js"></script>
+<script defer src="palette.js"></script>
 <script defer src="app.js"></script>
 </head>
 <body>
@@ -22,16 +23,19 @@
     </div>
 
     <nav class="glass-dock" aria-label="Main navigation">
+      <span class="dock-indicator" aria-hidden="true"></span>
       <button data-view="chat" class="active" data-i18n="navChat">Auto Chat</button>
       <button data-view="click" data-i18n="navClick">Auto Click</button>
       <button data-view="drive" data-i18n="navDrive">Tải Drive</button>
       <button data-view="studio" data-i18n="navStudio">PDF Studio</button>
       <button data-view="drop" data-i18n="navDrop">Local Drop</button>
+      <span class="dock-sep" aria-hidden="true"></span>
       <button data-view="log" data-i18n="navLog">Nhật ký</button>
       <button data-view="help" data-i18n="navHelp">Niri</button>
     </nav>
 
     <div class="header-right">
+      <button id="cmdTrigger" type="button" class="glass-pill cmd-trigger" data-i18n-title="cmdTriggerTitle" data-i18n-aria="cmdTriggerTitle" aria-haspopup="dialog" aria-controls="cmdPalette" aria-keyshortcuts="Control+K"><i data-icon="search" aria-hidden="true"></i><kbd>Ctrl+K</kbd></button>
       <details id="presetMenu" class="preset-popover">
         <summary class="glass-pill preset-trigger" data-i18n-title="presetMenuTitle">
           <i data-icon="layers"></i>
@@ -397,6 +401,7 @@
         <p data-i18n="scDrop">Ctrl+5　 Local Drop</p>
         <p data-i18n="scEnter">Ctrl+Enter　 Bắt đầu / Dừng</p>
         <p data-i18n="scLog">Ctrl+L　 Nhật ký</p>
+        <p data-i18n="scPalette"></p>
         <p data-i18n="scQuit">Ctrl+Q　 Thoát hẳn</p>
       </section>
       <section class="glass-panel"><h3>~/.config/niri/config.kdl<button data-copy="kdl" data-i18n="copy">Sao chép</button></h3>
@@ -436,5 +441,19 @@
 </dialog>
 <dialog id="presetDialog"><form><h3 id="heading"></h3><input id="name" maxlength="48" data-i18n-ph="presetNamePh" placeholder="Tên hồ sơ" autocomplete="off"><p id="hint"></p>
 <div class="actions"><button type="button" id="cancel" data-i18n="cancel">Hủy</button><button class="primary" id="confirm">Lưu</button></div></form></dialog>
+<dialog id="cmdPalette" class="cmd-palette glass-panel" data-i18n-aria="cmdPaletteAria">
+  <div class="cmd-head">
+    <i data-icon="search" aria-hidden="true"></i>
+    <input id="cmdInput" type="search" autocomplete="off" autofocus role="combobox" aria-autocomplete="list" aria-controls="cmdList" aria-expanded="false" data-i18n-ph="cmdSearchPh" data-i18n-aria="cmdSearchPh">
+    <kbd>Esc</kbd>
+  </div>
+  <div id="cmdList" class="cmd-list" role="listbox" data-i18n-aria="cmdPaletteAria"></div>
+  <p id="cmdEmpty" class="cmd-empty" role="status" data-i18n="cmdEmpty" hidden></p>
+  <footer class="cmd-foot">
+    <span><kbd>↑↓</kbd> <span data-i18n="cmdFooterNav"></span></span>
+    <span><kbd>Enter</kbd> <span data-i18n="cmdFooterRun"></span></span>
+    <span><kbd>Esc</kbd> <span data-i18n="cmdFooterClose"></span></span>
+  </footer>
+</dialog>
 <output hidden></output>
 </body></html>
