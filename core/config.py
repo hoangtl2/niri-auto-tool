@@ -90,6 +90,16 @@ class GDriveConfig:
 
 
 @dataclass
+class StudioConfig:
+    output_dir: str = field(default_factory=lambda: str(Path.home() / "Downloads"))
+
+
+@dataclass
+class DropConfig:
+    save_dir: str = field(default_factory=lambda: str(Path.home() / "Downloads" / "LocalDrop"))
+
+
+@dataclass
 class ClickConfig:
     button: str = "left"  # left | right | middle
     interval_ms: int = 100
@@ -114,9 +124,14 @@ class AppConfig:
     theme: int = 0
     lang: str = "vi"
     gdrive: GDriveConfig = field(default_factory=GDriveConfig)
+    studio: StudioConfig = field(default_factory=StudioConfig)
+    drop: DropConfig = field(default_factory=DropConfig)
 
-    def __init__(self, chat=None, click=None, *, presets=None, active_preset="Default", gdrive=None):
+    def __init__(self, chat=None, click=None, *, presets=None, active_preset="Default",
+                 gdrive=None, studio=None, drop=None):
         self.gdrive = gdrive or GDriveConfig()
+        self.studio = studio if studio is not None else StudioConfig()
+        self.drop = drop if drop is not None else DropConfig()
         self.presets = presets or {"Default": Preset(chat or ChatConfig(), click or ClickConfig())}
         self.active_preset = active_preset if active_preset in self.presets else next(iter(self.presets))
 
@@ -193,11 +208,22 @@ def _parse_preset(raw: dict) -> Preset:
 def load_config(path: Path = CONFIG_FILE) -> AppConfig:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
+        if "presets" in raw:
+            presets = {name: _parse_preset(data) for name, data in raw["presets"].items()
+                       if name.strip()}
+            cfg = AppConfig(presets=presets, active_preset=raw.get("active_preset"))
+        else:
+            cfg = AppConfig(presets={"Default": _parse_preset(raw)})
+        studio = raw.get("studio", {})
+        output_dir = studio.get("output_dir") if isinstance(studio, dict) else None
+        if isinstance(output_dir, str) and output_dir.strip():
+            cfg.studio.output_dir = output_dir
+        drop = raw.get("drop", {})
+        save_dir = drop.get("save_dir") if isinstance(drop, dict) else None
+        if isinstance(save_dir, str) and save_dir.strip():
+            cfg.drop.save_dir = save_dir
         if "presets" not in raw:
-            return AppConfig(presets={"Default": _parse_preset(raw)})
-        presets = {name: _parse_preset(data) for name, data in raw["presets"].items()
-                   if name.strip()}
-        cfg = AppConfig(presets=presets, active_preset=raw.get("active_preset"))
+            return cfg
         cfg.background = raw.get("background") is True
         cfg.glass = raw.get("glass") is not False
         theme = raw.get("theme")

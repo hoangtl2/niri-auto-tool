@@ -19,6 +19,7 @@ def form_state(cfg: AppConfig) -> dict:
     chat.update(chat["rules"][0])  # Legacy form fields
     return dict(names=list(cfg.presets), active=cfg.active_preset,
                 chat=chat, gdrive=asdict(cfg.gdrive), click=asdict(cfg.click),
+                studio=asdict(cfg.studio), drop=asdict(cfg.drop),
                 background=cfg.background, glass=cfg.glass, theme=cfg.theme, lang=cfg.lang)
 
 

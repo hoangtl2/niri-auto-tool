@@ -4,7 +4,7 @@ NEW_TOOLS_CREATED: 0/4
 # Niri Auto Tool — v2 Evolution Progress
 
 ## Round 1 — Core Optimization & Dock v2 + Ctrl+K
-- [ ] 1.1 Persist PDF Studio & Local Drop directories in config
+- [x] DONE 1.1 Persist PDF Studio & Local Drop directories in config
 - [ ] 1.2 Multi-threaded PDF Studio image export
 - [ ] 1.3 Optimize ydotool click batching to reduce subprocess spawning
 - [ ] 1.4 Tab-scoped UI rendering & pause background animations on window blur

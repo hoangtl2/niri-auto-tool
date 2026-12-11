@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 from core import autoclick, vesktop_cdp as cdp
 
 from core.autoclick import build_click_command, compute_click_delay_sec
-from core.config import AppConfig, ChatConfig, ClickConfig, load_config, save_config
+from core.config import AppConfig, ChatConfig, ClickConfig, DropConfig, StudioConfig, load_config, save_config
 from core.vesktop_cdp import (
     CdpTarget,
     compute_next_delay,
@@ -41,10 +41,28 @@ class TestConfig(unittest.TestCase):
                     start_delay_sec=4,
                     max_clicks=100,
                 ),
+                studio=StudioConfig(str(Path(tmp) / "PDF exports")),
+                drop=DropConfig(str(Path(tmp) / "Received files")),
             )
             save_config(original, cfg_path)
             loaded = load_config(cfg_path)
             self.assertEqual(loaded, original)
+
+    def test_load_directory_defaults_for_legacy_and_invalid_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            for raw in (
+                {"chat": {"cdp_port": 9333}},
+                {"presets": {"Default": {"chat": {"cdp_port": 9333}}}},
+                {"studio": [], "drop": "invalid"},
+                {"studio": {"output_dir": 42}, "drop": {"save_dir": None}},
+                {"studio": {"output_dir": " "}, "drop": {"save_dir": "\t"}},
+            ):
+                with self.subTest(raw=raw):
+                    cfg_path.write_text(json.dumps(raw), encoding="utf-8")
+                    loaded = load_config(cfg_path)
+                    self.assertEqual(loaded.studio.output_dir, str(Path.home() / "Downloads"))
+                    self.assertEqual(loaded.drop.save_dir, str(Path.home() / "Downloads" / "LocalDrop"))
 
     def test_load_missing_returns_defaults(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

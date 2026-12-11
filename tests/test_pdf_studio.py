@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 from core import pdf_studio
+from core.config import AppConfig, StudioConfig, load_config, save_config
 from core.pdf_studio import (
     PdfStudioWorker, export_pages_to_images, export_pages_to_pdf, inspect_and_load_files,
 )
@@ -41,6 +42,34 @@ class StudioTests(unittest.TestCase):
 
     def info(self, path, *args):
         return subprocess.check_output(["pdfinfo", *args, path], text=True)
+
+    def test_directory_restored_and_persisted_on_export(self):
+        initial = self.root / "previous exports"
+        cfg = AppConfig(studio=StudioConfig(str(initial)))
+        studio = Studio(Mock(web=None, cfg=cfg))
+        self.addCleanup(studio.cleanup)
+        self.assertEqual(studio.directory, initial)
+        page = self.pages[0]
+        studio.sources[page.id] = page
+        config_path = self.root / "config.json"
+        with patch.object(studio, "start") as start, patch(
+            "ui.studio.save_config", side_effect=lambda cfg: save_config(cfg, config_path)
+        ) as persist:
+            for action, options in (
+                ("pdf_export_pdf", dict(filename="export.pdf", fit="original", compress=False)),
+                ("pdf_export_images", dict(format="png", dpi=150)),
+            ):
+                with self.subTest(action=action):
+                    directory = self.root / action
+                    studio.handle(dict(action=action, directory=str(directory),
+                                       order=[dict(id=page.id, rotation=0)], **options))
+                    self.assertEqual(studio.directory, directory)
+                    self.assertEqual(cfg.studio.output_dir, str(directory))
+                    self.assertEqual(load_config(config_path).studio.output_dir, str(directory))
+                    persist.assert_called_once_with(cfg)
+                    start.assert_called_once()
+                    persist.reset_mock()
+                    start.reset_mock()
 
     def test_import(self):
         self.assertEqual([p.kind for p in self.pages], ["pdf", "pdf", "image", "image"])

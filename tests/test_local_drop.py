@@ -18,6 +18,7 @@ from unittest.mock import Mock, patch
 
 from core import local_drop as drop
 from core import qr
+from core.config import AppConfig, DropConfig, load_config, save_config
 
 
 def _decode_and_verify_qr(matrix: list[list[bool]]) -> str:
@@ -394,6 +395,25 @@ class NoteActionsTests(unittest.TestCase):
         ctrl.share_dropped_paths([None, "", "relative", str(root / "missing")])
         win.emit.assert_called_with("drop_notice", "dropNoShareableFiles")
         ctrl.share_paths.assert_called_once()
+
+    def test_save_directory_restored_and_persisted_on_pick(self):
+        from ui.drop import LocalDropController
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        initial = root / "previous downloads"
+        cfg = AppConfig(drop=DropConfig(str(initial)))
+        controller = LocalDropController(Mock(cfg=cfg))
+        self.assertEqual(controller.server.save_dir, initial)
+
+        directory = root / "new downloads"
+        dialog = Mock()
+        dialog.select_folder_finish.return_value.get_path.return_value = str(directory)
+        config_path = root / "config.json"
+        with patch("ui.drop.save_config", side_effect=lambda cfg: save_config(cfg, config_path)) as persist:
+            controller._picked(dialog, None, folder=True)
+        persist.assert_called_once_with(cfg)
+        self.assertEqual(controller.server.save_dir, directory)
+        self.assertEqual(load_config(config_path).drop.save_dir, str(directory))
 
     def test_open_save_directory(self):
         from ui.drop import LocalDropController

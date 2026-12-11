@@ -12,6 +12,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, GLib, Gtk
 
+from core.config import AppConfig, save_config
 from core.gdrive_pdf import open_saved
 from core.local_drop import LocalDropServer, valid_http_url
 from .notify import send_desktop_notification
@@ -20,10 +21,12 @@ from .notify import send_desktop_notification
 class LocalDropController:
     def __init__(self, window) -> None:
         self.window = window
+        cfg = getattr(window, "cfg", None)
+        save_dir = cfg.drop.save_dir if isinstance(cfg, AppConfig) else ""
         self.server = LocalDropServer(
-            save_dir=Path.home() / "Downloads" / "LocalDrop",
+            save_dir=Path(save_dir) if save_dir.strip() else Path.home() / "Downloads" / "LocalDrop",
             on_event=lambda event, payload: GLib.idle_add(self._on_server_event, event, payload),
-            lang=window.cfg.lang,
+            lang=cfg.lang if isinstance(cfg, AppConfig) else "vi",
         )
 
     @property
@@ -101,8 +104,13 @@ class LocalDropController:
             if folder:
                 path = dialog.select_folder_finish(result).get_path()
                 if path:
-                    self.server.set_save_dir(Path(path))
+                    directory = Path(path)
+                    self.server.set_save_dir(directory)
                     self.push_state()
+                    cfg = getattr(self.window, "cfg", None)
+                    if isinstance(cfg, AppConfig):
+                        cfg.drop.save_dir = str(directory)
+                        save_config(cfg)
             else:
                 paths = [f.get_path() for f in dialog.open_multiple_finish(result) if f.get_path()]
                 if paths:
@@ -110,6 +118,8 @@ class LocalDropController:
         except GLib.Error as exc:
             if not exc.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
                 self.window.log(exc.message, True)
+        except OSError as exc:
+            self.window.log(str(exc), True)
 
     def _on_server_event(self, event: str, payload: dict) -> None:
         if self.window.closing:

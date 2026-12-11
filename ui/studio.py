@@ -12,6 +12,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk
 
+from core.config import AppConfig, save_config
 from core.gdrive_pdf import open_saved, sanitize_pdf_filename
 from core.pdf_studio import IMAGE_TYPES, PdfStudioWorker, render_page_preview
 from .bridge import studio_pages
@@ -21,7 +22,9 @@ from .notify import send_desktop_notification
 class Studio:
     def __init__(self, window):
         self.window = window
-        self.directory = Path.home() / "Downloads"
+        cfg = getattr(window, "cfg", None)
+        output_dir = cfg.studio.output_dir if isinstance(cfg, AppConfig) else ""
+        self.directory = Path(output_dir) if output_dir.strip() else Path.home() / "Downloads"
         self.sources = {}
         self._thumbs = None
         self._preview_seq = 0
@@ -162,6 +165,12 @@ class Studio:
             dialog.set_filters(filters)
             dialog.open_multiple(self.window, None, self.picked, False)
 
+    def _persist_directory(self):
+        cfg = getattr(self.window, "cfg", None)
+        if isinstance(cfg, AppConfig):
+            cfg.studio.output_dir = str(self.directory)
+            save_config(cfg)
+
     def picked(self, dialog, result, folder):
         try:
             if folder:
@@ -169,11 +178,14 @@ class Studio:
                 if path:
                     self.directory = Path(path)
                     self.send("directory", path)
+                    self._persist_directory()
             else:
                 self.load([f.get_path() for f in dialog.open_multiple_finish(result)])
         except GLib.Error as exc:
             if not exc.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
                 self.send("error", exc.message)
+        except OSError as exc:
+            self.send("error", str(exc))
 
     def handle(self, data):
         action = data["action"]
@@ -224,6 +236,7 @@ class Studio:
                 if not directory.is_absolute():
                     raise ValueError("Chọn đường dẫn thư mục tuyệt đối.")
                 self.directory = directory
+                self._persist_directory()
                 if action == "pdf_export_pdf":
                     name = sanitize_pdf_filename(data["filename"] or "merged-document.pdf")
                     self.start("pdf", pages, str(directory / name), data["fit"], data["compress"],
