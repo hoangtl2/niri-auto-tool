@@ -151,9 +151,19 @@ function updateDockIndicator(immediate = false) {
   dock.scrollTo({left, behavior: still ? "auto" : "smooth"});
 }
 
-window.addEventListener("resize", () => updateDockIndicator(true));
+let dockUpdatePending = false;
+function scheduleDockIndicatorUpdate() {
+  if (dockUpdatePending) return;
+  dockUpdatePending = true;
+  requestAnimationFrame(() => {
+    dockUpdatePending = false;
+    updateDockIndicator(true);
+  });
+}
+
+window.addEventListener("resize", scheduleDockIndicatorUpdate);
 if (typeof ResizeObserver !== "undefined") {
-  new ResizeObserver(() => updateDockIndicator(true)).observe(dock);
+  new ResizeObserver(scheduleDockIndicatorUpdate).observe(dock);
 }
 dock.addEventListener("wheel", e => {
   if (e.ctrlKey || e.metaKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
@@ -343,7 +353,7 @@ function applyLanguage() {
   }
   syncDefaultRuleCopy();
   highlights();
-  requestAnimationFrame(() => updateDockIndicator(true));
+  scheduleDockIndicatorUpdate();
   if (cmdPalette.open) renderPalette();
   if (current === "drive") flushDriveDetails();
   if (current === "studio") flushStudioLanguage();
@@ -1016,6 +1026,7 @@ document.addEventListener("keydown", e => {
   else if (key === "enter" && current === "drive") $("#download").click();
   else if (key === "enter" && current === "drop") $("#dropToggle").click();
   else if (key === "enter" && current === "media") $(`#media${$("#mediaCancel").disabled ? "Run" : "Cancel"}`).click();
+  else if (key === "enter" && current === "ocr") $(`#ocr${$("#ocrCancel").disabled ? "Snip" : "Cancel"}`).click();
   else if (key === "enter" && ["chat", "click"].includes(current)) send("toggle", {key: current});
   else return;
   e.preventDefault();
@@ -1025,5 +1036,5 @@ const localDrop = createLocalDrop(send, navigate, () => current === "drop");
 const mediaStudio = createMediaStudio(send, navigate, () => current === "media");
 const screenOcr = createScreenOcr(send, navigate, () => current === "ocr");
 I18N.apply(document);
-requestAnimationFrame(() => updateDockIndicator(true));
+scheduleDockIndicatorUpdate();
 send("ready");

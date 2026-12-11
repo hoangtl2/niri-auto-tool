@@ -125,6 +125,10 @@ function createScreenOcr(send, navigate, isVisible) {
     const statusLabel = byId("ocrStatus");
     const label = I18N.t(status);
     if (statusLabel.textContent !== label) statusLabel.textContent = label;
+    const tone = status === "ocrDone" ? " ok" : status === "ocrFailed" ? " error" :
+      ["ocrSelecting", "ocrCapturing", "ocrReading", "ocrRecognizing", "ocrCancelling", "ocrNoText"]
+        .includes(status) ? " paused" : "";
+    if (statusLabel.className !== `pill${tone}`) statusLabel.className = `pill${tone}`;
     byId("ocrError").hidden = !error;
     byId("ocrError").textContent = error;
   }

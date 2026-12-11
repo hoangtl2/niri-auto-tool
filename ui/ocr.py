@@ -40,6 +40,7 @@ class ScreenOcrController:
         self.last_image_path = None
         self.operation = None
         self._capture_path = None
+        self._source_path = None
         self.status = "stateIdle"
         self.error = ""
 
@@ -97,8 +98,10 @@ class ScreenOcrController:
         cfg = self.config
         options = OcrOptions(cfg.lang, cfg.psm, cfg.preprocess, cfg.join_lines)
         capture_path = self._directory() / f"{uuid4().hex}.png" if mode in CAPTURE_STATUS else None
+        source_path = str(Path(path).resolve()) if path is not None else None
         self.worker.start(mode, options, capture_dst=capture_path, src_path=path)
         self._capture_path = capture_path
+        self._source_path = source_path
         self.operation = mode
         self.status = CAPTURE_STATUS.get(mode, "ocrRecognizing")
         self.error = ""
@@ -173,10 +176,28 @@ class ScreenOcrController:
                     raise
                 return
 
-    def _remove_preview(self, entry):
+    def _temp_capture(self, path):
+        if path and self._temp is not None:
+            image = Path(path)
+            if image.suffix == ".png" and image.parent == Path(self._temp.name).resolve():
+                return image
+        return None
+
+    def _remove_unused_capture(self, path):
+        image = self._temp_capture(path)
+        if image is None or path in (self.last_image_path, self._source_path):
+            return
+        if self.current and self.current["image_path"] == path:
+            return
+        if any(entry["image_path"] == path for entry in self.history):
+            return
+        image.unlink(missing_ok=True)
+
+    def _cleanup_entry_files(self, entry):
         thumb = self.resolve_thumb_path(f"{entry['id']}.jpg")
         if thumb:
             thumb.unlink(missing_ok=True)
+        self._remove_unused_capture(entry["image_path"])
 
     def _complete(self, value, mode):
         image = Path(value["image_path"])
@@ -196,14 +217,15 @@ class ScreenOcrController:
             label = self.current["capture"]
         entry = {**value, "id": entry_id, "preview": url, "name": image.name, "capture": label,
                  "time": now.strftime("%H:%M:%S")}
-        # The active result can outlive a cleared history.
-        if self.current and self.current not in self.history:
-            self._remove_preview(self.current)
-        self.history.insert(0, entry)
-        if len(self.history) > HISTORY_LIMIT:
-            self._remove_preview(self.history.pop())
+        previous = self.current
         self.current = entry
         self.last_image_path = str(image)
+        # The active result can outlive a cleared history.
+        if previous and previous not in self.history:
+            self._cleanup_entry_files(previous)
+        self.history.insert(0, entry)
+        if len(self.history) > HISTORY_LIMIT:
+            self._cleanup_entry_files(self.history.pop())
 
         if self.config.auto_copy and value["text"]:
             try:
@@ -225,6 +247,7 @@ class ScreenOcrController:
                 self.status = "ocrRecognizing"
         else:
             capture_path, self._capture_path = self._capture_path, None
+            source_path, self._source_path = self._source_path, None
             mode, self.operation = self.operation, None
             if event == "complete":
                 self.status = "ocrDone" if value["text"] else "ocrNoText"
@@ -236,7 +259,20 @@ class ScreenOcrController:
                     self.status, self.error = "ocrFailed", value
                 else:
                     self.status = "ocrCancelled"
+            self._remove_unused_capture(source_path)
         self.push_state()
+
+    def _bridge_image(self, path):
+        image = self._temp_capture(path)
+        if image is None:
+            return path
+        # Receiving tools may read the file after OCR history evicts it.
+        folder = image.parent / "shared"
+        folder.mkdir(exist_ok=True)
+        target = folder / image.name
+        if not target.exists():
+            target.hardlink_to(image)
+        return str(target)
 
     def _image_action(self, action):
         if not self.last_image_path or not Path(self.last_image_path).is_file():
@@ -245,7 +281,13 @@ class ScreenOcrController:
         path = self.last_image_path
         if action == "ocr_reocr":
             self._start("file", path)
-        elif action == "ocr_send_snip_to_drop":
+            return
+        try:
+            path = self._bridge_image(path)
+        except OSError as exc:
+            self.window.log(str(exc), True)
+            return
+        if action == "ocr_send_snip_to_drop":
             self.window.drop.share_dropped_paths([path])
         elif action == "ocr_send_to_media":
             self.window.media.add_paths([path])
@@ -285,10 +327,10 @@ class ScreenOcrController:
                 self.last_image_path = entry["image_path"]
                 self.push_state()
         elif action == "ocr_clear_history":
-            for entry in self.history:
+            history, self.history = self.history, []
+            for entry in history:
                 if entry is not self.current:
-                    self._remove_preview(entry)
-            self.history.clear()
+                    self._cleanup_entry_files(entry)
             self.push_state()
 
     def cleanup(self):

@@ -3,7 +3,7 @@
   <h1>Niri Auto Tool</h1>
   <p>
     <strong>Bộ công cụ desktop gọn nhẹ cho Fedora Linux + Niri (Wayland)</strong><br />
-    Auto Chat nền trên Vesktop · Auto Click · Tải PDF Drive · PDF Studio · Local Drop qua QR LAN
+    Auto Chat trên Vesktop · Auto Click · Tải PDF Drive · PDF Studio · Local Drop · Media Studio · Screen OCR
   </p>
   <p>
     <img src="https://img.shields.io/badge/Fedora-Linux-51A2DA?style=flat-square&logo=fedora&logoColor=white" alt="Fedora Linux" />
@@ -24,7 +24,9 @@
 | `Ctrl+2` | **Auto Click** | Gom lệnh click theo lô với `ydotool`, hỗ trợ `dotool`, khóa theo cửa sổ đang focus trên Niri. Chế độ Click đơn / Double-click / Hold / Auto Key, có chu kỳ, độ lệch ngẫu nhiên và giới hạn tự dừng. |
 | `Ctrl+3` | **Tải Drive** | Hàng đợi nhiều link/ID PDF view-only, chọn dải trang, tự thử lại từng trang. Ghi từng trang ra đĩa ở mức `1x` / `2x`, chuyển tệp sang PDF Studio hoặc Local Drop. |
 | `Ctrl+4` | **PDF Studio** | Kéo thả FLIP, chọn theo dải, Undo/Redo 30 bước, xem nhanh và chèn trang trắng. Xuất ảnh song song, lọc **Clean Scan / Grayscale**, đặt và gỡ mật khẩu bằng `gs`, ghép **N-up (2-in-1 / 4-in-1)**, nhớ thư mục lưu. Hỗ trợ nén, tách, đánh số trang và watermark. |
-| `Ctrl+5` | **Local Drop** | Truyền tệp & ghi chú 2 chiều Laptop ↔ Điện thoại qua **QR Wi-Fi / Hotspot LAN** hoàn toàn offline, giữ chất lượng gốc, không cần cài app hay Internet, mở thẳng tệp nhận vào PDF Studio. |
+| `Ctrl+5` | **Local Drop v3** | Truyền tệp gốc và ghi chú hai chiều qua mã QR trên Wi-Fi hoặc hotspot, không cần Internet. Có ảnh thu nhỏ, đồng bộ clipboard một chạm và mở tệp nhận trong PDF Studio. Hỗ trợ mã PIN và phê duyệt thiết bị trên Wi-Fi công cộng. |
+| `Ctrl+6` | **Image / Media Studio** | Nén và chuyển đổi hàng loạt ảnh PNG, JPG, WebP, AVIF, đổi kích thước và xóa EXIF. Cắt và nén video, âm thanh bằng `ffmpeg`. Chuyển kết quả sang Local Drop hoặc PDF Studio bằng một thao tác. |
+| `Ctrl+7` | **Screen OCR & Quick Snip** | Chụp vùng hoặc toàn màn hình trên Wayland bằng `grim` và `slurp`, hoặc lấy ảnh từ clipboard. Nhận dạng tiếng Việt và tiếng Anh bằng `tesseract`, hỗ trợ nhận dạng lại (Re-OCR), lịch sử và chuyển kết quả sang Local Drop, Media Studio hoặc PDF Studio. |
 
 ---
 
@@ -53,9 +55,15 @@ niri-auto-tool        # Khởi chạy ứng dụng (hoặc mở từ Fuzzel / Ro
 # Lõi ứng dụng
 sudo dnf install python3 python3-gobject gtk4 libadwaita webkitgtk6.0 python3-websockets
 
-# Tùy chọn cho PDF Studio & Tải Drive
+# Xử lý ảnh, PDF và tải Drive
 sudo dnf install python3-pillow poppler-utils ghostscript
 python3 -m playwright install chromium
+
+# Image / Media Studio (AVIF, video và âm thanh)
+sudo dnf install ffmpeg
+
+# Screen OCR & Quick Snip
+sudo dnf install tesseract tesseract-langpack-vie grim slurp wl-clipboard
 ```
 
 </details>
@@ -95,9 +103,9 @@ binds {
 
 | Tổ hợp | Thao tác |
 | :--- | :--- |
-| `Ctrl+1` – `Ctrl+5` | Chuyển nhanh giữa Auto Chat, Auto Click, Tải Drive, PDF Studio, Local Drop |
+| `Ctrl+1` – `Ctrl+7` | Chuyển tab theo thứ tự Auto Chat, Auto Click, Tải Drive, PDF Studio, Local Drop, Media Studio, Screen OCR |
 | `Ctrl+K` | Mở / đóng Command Palette. Dùng `↑` / `↓` để chọn lệnh, `Enter` để chạy, `Esc` để đóng |
-| `Ctrl+Enter` | Bắt đầu / Dừng Auto Chat hoặc Auto Click, tải hàng đợi Drive, xuất PDF hoặc bật / tắt Local Drop theo tab |
+| `Ctrl+Enter` | Tùy tab, bật/tắt Auto Chat, Auto Click hoặc Local Drop, tải hàng đợi Drive, xuất PDF, chạy/hủy tác vụ Media Studio, hoặc chụp vùng/hủy tác vụ Screen OCR |
 | `Space` / Nhấp đúp | Mở nhanh **Quick Preview Lightbox** trong PDF Studio (`←/→`, `L/R`, `S`, `Del`, `Esc`) |
 | `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` | Hoàn tác / Làm lại trong PDF Studio |
 | `Ctrl+L` | Mở / quay lại từ Nhật ký hoạt động |

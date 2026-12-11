@@ -154,6 +154,7 @@ class BridgeTests(unittest.TestCase):
         self.assertIn('data-i18n="scOcr"', html)
         self.assertLess(html.index('src="ocr.js"'), html.index('src="app.js"'))
         self.assertIn('key === "7") navigate("ocr")', app)
+        self.assertIn('current === "ocr") $(`#ocr${$("#ocrCancel").disabled ? "Snip" : "Cancel"}`).click()', app)
         self.assertIn('() => current === "ocr"', app)
         self.assertIn('view === "ocr") screenOcr.flush()', app)
         self.assertIn('actions("cmdOcrSnip", () => screenOcr.open("ocrSnip"))', app)
@@ -165,7 +166,7 @@ class BridgeTests(unittest.TestCase):
         code = (web / "ocr.js").read_text() + """
 const assert = require("node:assert/strict");
 const element = () => ({
-  children: [], dataset: {}, textContent: "", value: "", attributes: {},
+  children: [], dataset: {}, textContent: "", value: "", className: "", attributes: {},
   append(...nodes) { this.children.push(...nodes); },
   replaceChildren(...nodes) { this.children = nodes; },
   setAttribute(name, value) { this.attributes[name] = value; },
@@ -258,6 +259,14 @@ for (const [id, action] of [
   get(id).click();
   assert.deepEqual(sent.pop(), [action]);
 }
+for (const [status, className] of [
+  ["ocrSelecting", "pill paused"], ["ocrCapturing", "pill paused"], ["ocrReading", "pill paused"],
+  ["ocrRecognizing", "pill paused"], ["ocrCancelling", "pill paused"], ["ocrNoText", "pill paused"],
+  ["ocrDone", "pill ok"], ["ocrFailed", "pill error"], ["ocrCancelled", "pill"], ["stateIdle", "pill"],
+]) {
+  ocr.receive({...snap, status});
+  assert.equal(get("ocrStatus").className, className, status);
+}
 """
         subprocess.run(["node", "-"], input=code, text=True, check=True)
 
@@ -269,7 +278,7 @@ const assert = require("node:assert/strict");
 const elements = new Map();
 function element() {
   return {
-    value: "", dataset: {}, style: {}, classList: {toggle() {}}, setAttribute() {},
+    value: "", dataset: {}, style: {}, className: "", classList: {toggle() {}}, setAttribute() {},
     reportValidity: () => true, querySelectorAll: () => [], options: [],
     append(...children) { this.children = (this.children || []).concat(children); },
     replaceChildren(...children) {
@@ -331,6 +340,13 @@ get("mediaToDrop").click();
 assert.deepEqual(sent.pop(), ["media_send_to_drop"]);
 get("mediaToStudio").click();
 assert.deepEqual(sent.pop(), ["media_send_to_studio"]);
+for (const [status, className] of [
+  ["mediaWorking", "pill paused"], ["mediaPartial", "pill paused"], ["mediaCancelling", "pill paused"],
+  ["mediaDone", "pill ok"], ["mediaFailed", "pill error"], ["mediaCancelled", "pill"], ["stateIdle", "pill"],
+]) {
+  media.receive({...snap, status});
+  assert.equal(get("mediaStatus").className, className, status);
+}
 """
         subprocess.run(["node", "-"], input=code, text=True, check=True)
 

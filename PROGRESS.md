@@ -41,7 +41,22 @@ NEW_TOOLS_CREATED: 2/4
 - [x] DONE 6.2 Liquid Glass OCR UI + Re-OCR + history + tool bridges
 
 ## Audit 2 (After Round 6)
-- [ ] A2 Full audit: RAM/perf check, 8-tab Dock & Liquid Glass polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+- [x] DONE A2 Full audit: RAM/perf check, 8-tab Dock & Liquid Glass polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
 
-## Round 7+ — Continuous Evolution (Max 4 New Tools Total + Deep Perf/UX/Glass/Audit Every 3 Rounds)
-- [ ] Planned dynamically after Audit 2
+## Round 7 — Deep Performance & Liquid Glass Polish
+- [ ] 7.1 Deep RAM & resource optimization (prune orphan studio thumbs, bound drop rate-limit map, debounce log filter)
+- [ ] 7.2 Liquid Glass & motion polish (specular sheen, tactile press states, dock scroll fade, theme/motion audit)
+
+## Round 8 — New Tool #3: Clipboard Vault & Quick Snippets (NEW_TOOLS_CREATED -> 3/4)
+- [ ] 8.1 Persistent encrypted-perm vault, dedupe/pin/search, snippet templates & Wayland watcher
+- [ ] 8.2 Liquid Glass Vault UI (`Ctrl+8`), Command Palette & Local Drop bridge
+
+## Round 9 — Startup Speed, UX Depth & Edge-Case Hardening
+- [ ] 9.1 Lazy heavy-module imports & faster startup + PDF Studio / Drive edge-case polish
+- [ ] 9.2 Auto Chat / Auto Click ergonomics, quick profiles & accessibility polish
+
+## Audit 3 (After Round 9)
+- [ ] A3 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 10+ — Continuous Evolution (Max 4 New Tools Total)
+- [ ] Planned dynamically after Audit 3

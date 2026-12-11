@@ -134,9 +134,13 @@ function createMediaStudio(send, navigate, isVisible) {
     byId("mediaDir").value = config.output_dir;
     const [done, total] = progress;
     const pct = total ? Math.round(100 * done / total) : 0;
+    const statusLabel = byId("mediaStatus");
     const label = I18N.t(status);
     const statusText = status === "mediaWorking" && total ? `${label} · ${pct}%` : label;
-    if (byId("mediaStatus").textContent !== statusText) byId("mediaStatus").textContent = statusText;
+    if (statusLabel.textContent !== statusText) statusLabel.textContent = statusText;
+    const tone = status === "mediaDone" ? " ok" : status === "mediaFailed" ? " error" :
+      ["mediaWorking", "mediaPartial", "mediaCancelling"].includes(status) ? " paused" : "";
+    if (statusLabel.className !== `pill${tone}`) statusLabel.className = `pill${tone}`;
     byId("mediaProgress").setAttribute("aria-valuenow", pct);
     byId("mediaProgress").firstElementChild.style.width = `${pct}%`;
     byId("mediaError").hidden = !error;

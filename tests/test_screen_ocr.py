@@ -217,6 +217,62 @@ class ScreenOcrControllerTests(unittest.TestCase):
         self.assertIs(self.controller.current, selection)
         self.assertEqual(len(list(Path(self.controller._temp.name).glob("*.jpg"))), 1)
 
+    def test_history_cleanup_removes_only_unreferenced_temp_captures(self):
+        def add_result(action, **kwargs):
+            self.action(action, **kwargs)
+            self.finish_job()
+            entry = self.controller.current
+            return Path(entry["image_path"]), self.controller.resolve_thumb_path(f"{entry['id']}.jpg")
+
+        with patch.object(self.native, "HISTORY_LIMIT", 3):
+            evicted, evicted_thumb = add_result("snip")
+            self.action("send_snip_to_drop")
+            shared = Path(self.window.drop.share_dropped_paths.call_args.args[0][0])
+            _, external_thumb = add_result("add_paths", paths=[str(self.source)])
+            kept, kept_thumb = add_result("fullscreen")
+            _, reocr_thumb = add_result("reocr")
+            self.assertFalse(evicted.exists())
+            self.assertFalse(evicted_thumb.exists())
+            self.assertEqual(shared.read_bytes(), self.source.read_bytes())
+            cleared, cleared_thumb = add_result("clipboard")
+            self.assertFalse(external_thumb.exists())
+            self.assertTrue(self.source.is_file())
+
+        selection = self.controller.history[-1]
+        self.action("select_history", id=selection["id"])
+        self.action("clear_history")
+        self.assertTrue(kept.is_file())
+        self.assertTrue(kept_thumb.is_file())
+        for path in (cleared, cleared_thumb, reocr_thumb):
+            with self.subTest(path=path):
+                self.assertFalse(path.exists())
+
+        image, latest_thumb = add_result("reocr")
+        self.assertEqual(image, kept)
+        self.assertTrue(kept.is_file())
+        self.assertFalse(kept_thumb.exists())
+        self.action("clear_history")
+        add_result("add_paths", paths=[str(self.source)])
+        self.assertFalse(kept.exists())
+        self.assertFalse(latest_thumb.exists())
+        self.assertTrue(self.source.is_file())
+
+    def test_clearing_history_preserves_source_of_in_flight_reocr(self):
+        self.action("add_paths", paths=[str(self.source)])
+        self.finish_job()
+        external_id = self.controller.current["id"]
+        self.action("snip")
+        self.finish_job()
+        capture = Path(self.controller.last_image_path)
+
+        self.action("reocr")
+        self.action("select_history", id=external_id)
+        self.action("clear_history")
+        self.assertTrue(capture.is_file())
+        self.finish_job()
+        self.assertEqual(self.controller.last_image_path, str(capture))
+        self.assertTrue(capture.is_file())
+
     def test_cancel_busy_job_and_cleanup_cancel_dialogs_and_delete_temp(self):
         def cancelled(source, options, cancel_event, **_hooks):
             if not cancel_event.wait(3):
