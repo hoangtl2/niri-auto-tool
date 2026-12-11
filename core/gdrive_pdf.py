@@ -2,16 +2,21 @@
 
 import asyncio
 import base64
-import gc
 import io
+import os
 import re
 import subprocess
 import threading
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
 
 from .config import GDriveConfig
+from .pdf_studio import _candidates, _run
+
+MERGE_CHUNK_SIZE = 64
 
 PAGE = ".ndfHFb-c4YZDc-cYSp0e-DARUcf"
 EXTRACT = """([selector, index]) => {
@@ -20,8 +25,11 @@ EXTRACT = """([selector, index]) => {
     const canvas = document.createElement('canvas');
     canvas.width = image.naturalWidth;
     canvas.height = image.naturalHeight;
-    canvas.getContext('2d').drawImage(image, 0, 0);
-    return canvas.toDataURL('image/png').split(',')[1];
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 0);
+    return canvas.toDataURL('image/jpeg', 0.92).split(',')[1];
 }"""
 
 
@@ -111,8 +119,10 @@ class GDriveDownloadWorker:
     async def _download(self, file_id, cfg, filename):
         playwright, image = dependencies()
         self.emit("stage", "Mở liên kết…")
-        images = []
-        try:
+        folder = Path(cfg.output_dir).expanduser().resolve()
+        folder.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=folder) as tmp:
+            workdir = Path(tmp)
             async with playwright() as pw:
                 browser = await pw.chromium.launch(
                     headless=True,
@@ -121,22 +131,17 @@ class GDriveDownloadWorker:
                 try:
                     self._check()
                     self._reading = asyncio.create_task(
-                        self._read_pages(browser, file_id, cfg, image, images, filename)
+                        self._read_pages(browser, file_id, cfg, image, workdir, filename)
                     )
-                    name = await self._reading
+                    name, parts = await self._reading
                 finally:
                     self._reading = None
                     await browser.close()
             self._check()
             self.emit("stage", "Đang ghép file PDF…")
-            return self._save(images, Path(cfg.output_dir).expanduser().resolve(), name)
-        finally:
-            for item in images:
-                item.close()
-            images.clear()
-            gc.collect()
+            return self._save(parts, workdir, folder / name)
 
-    async def _read_pages(self, browser, file_id, cfg, image, images, filename):
+    async def _read_pages(self, browser, file_id, cfg, image, workdir, filename):
         page = await browser.new_page(viewport={"width": 1920, "height": 1080},
                                       device_scale_factor=cfg.scale_factor)
         await page.goto(f"https://drive.google.com/file/d/{file_id}/preview",
@@ -162,6 +167,7 @@ class GDriveDownloadWorker:
         title = (await page.title()).removesuffix(" - Google Drive").strip()
         name = sanitize_pdf_filename(filename.strip() or title)
         self.emit("progress", dict(current_page=0, total_pages=total, doc_name=title))
+        parts = []
         for index in range(total):
             self._check()
             self.emit("stage", f"Đang tải trang {index + 1}/{total}…")
@@ -174,31 +180,43 @@ class GDriveDownloadWorker:
                 await asyncio.sleep(.25)
             else:
                 raise TimeoutError()
-            with image.open(io.BytesIO(base64.b64decode(data))) as source:
-                images.append(source.convert("RGB"))
+            part = workdir / f"page-{index:05d}.pdf"
+            with (
+                closing(image.open(io.BytesIO(base64.b64decode(data)))) as source,
+                closing(source.convert("RGB")) as rgb,
+            ):
+                rgb.save(part, format="PDF", resolution=150.0, quality=92)
+            del data
+            parts.append(part)
             self.emit("progress", dict(current_page=index + 1, total_pages=total, doc_name=title))
-        return name
+        return name, parts
 
-    def _save(self, images, folder, name):
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / name
-        index = 0
-        while True:
+    def _save(self, parts, workdir, target):
+        total = len(parts)
+        level = 0
+        while len(parts) > 1:
+            merged = []
+            for offset in range(0, len(parts), MERGE_CHUNK_SIZE):
+                self._check()
+                chunk = parts[offset:offset + MERGE_CHUNK_SIZE]
+                if len(chunk) == 1:
+                    merged.append(chunk[0])
+                    continue
+                output = workdir / f"merge-{level}-{offset}.pdf"
+                _run("pdfunite", *chunk, output)
+                merged.append(output)
+                for part in chunk:
+                    part.unlink()
+            parts = merged
+            level += 1
+        result = parts[0]
+        size = result.stat().st_size
+        for path in _candidates(target):
             self._check()
             try:
-                stream = path.open("xb")
-                break
+                os.link(result, path)
             except FileExistsError:
-                index += 1
-                path = folder / f"{Path(name).stem} ({index}).pdf"
-        try:
-            with stream:
-                images[0].save(stream, format="PDF", save_all=True,
-                               append_images=images[1:], resolution=150.0)
-            self._check()
-            return dict(path=str(path), name=path.name, pages=len(images),
-                        size_mb=round(path.stat().st_size / 1048576, 2),
+                continue
+            return dict(path=str(path), name=path.name, pages=total,
+                        size_mb=round(size / 1048576, 2),
                         timestamp=datetime.now().isoformat(timespec="seconds"))
-        except BaseException:
-            path.unlink(missing_ok=True)
-            raise

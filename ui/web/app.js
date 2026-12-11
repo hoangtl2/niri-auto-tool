@@ -79,6 +79,8 @@ renderIcons(document);
 function navigate(view) {
   if (current !== "log") previous = current;
   current = view;
+  send("view", {view});
+  if (view === "log") logs();
   for (const tab of all("article")) tab.hidden = tab.id !== view;
   for (const b of all("[data-view]")) b.classList.toggle("active", b.dataset.view === view);
   $("main").scrollTop = 0;
@@ -101,6 +103,7 @@ function edit(section, key, value) {
   else model[section][key] = modelValue;
   send("edit", {section, key, value});
   highlights();
+  if (lastState && $("#presetMenu").open) renderStats(lastState);
   if (section === "app" && key === "lang") applyLanguage();
   if (section === "chat" && (key === "stop_guard_enabled" || key === "stop_keywords")) {
     if (lastState && lastState.chat) delete lastState.chat.guard_stop;
@@ -224,6 +227,7 @@ function buildRules(rules) {
         rule[key] = key === "messages" ? value.split("\n") : value;
         send("edit", {section: "chat", id, key, value});
         highlight();
+        if (lastState) renderRules(lastState);
       };
       if (input.type === "number") input.onblur = () => input.value = rule[key];
     }
@@ -295,6 +299,9 @@ function renderRules(s) {
           chat.running ? item.next_in_sec.toFixed(1) + " s" : I18N.t("ruleStopped"),
       }) : I18N.t("stateReady");
     badge.classList.toggle("ok", !!(chat.running && item && !item.done));
+    const locks = [chat.running, !!s.testing, !!s.connecting, ready, cards.size === 1].join(",");
+    if (card.dataset.locks === locks) continue;
+    card.dataset.locks = locks;
     for (const input of card.querySelectorAll("button,input,textarea")) input.disabled = chat.running;
     card.querySelector(".test").disabled = s.testing || !!s.connecting || chat.running || !ready;
     card.querySelector(".remove").disabled = chat.running || cards.size === 1;
@@ -442,6 +449,12 @@ function render(s) {
   }
   renderRules(s);
   renderDrive(s.gdrive);
+  if ($("#presetMenu").open) renderStats(s);
+}
+$("#presetMenu").addEventListener("toggle", () => {
+  if ($("#presetMenu").open && lastState) renderStats(lastState);
+});
+function renderStats(s) {
   const stats = [
     [I18N.t("statProfile"), model.active],
     [I18N.t("statVesktop"), s.channel || I18N.t("notConnected")],
@@ -459,6 +472,7 @@ function render(s) {
   }));
 }
 function logs() {
+  if (current !== "log") return;
   const filter = $("#filter").value.toLowerCase();
   $("#lines").textContent = historyItems.slice().reverse().map(([time, text]) => time + "  " + text)
     .filter(line => line.toLowerCase().includes(filter)).join("\n") || I18N.t("noLogs");

@@ -1,7 +1,8 @@
 """Native PDF Studio file selection, drop handling and worker lifecycle."""
 
 import gc
-from dataclasses import asdict
+import re
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 import gi
@@ -21,6 +22,7 @@ class Studio:
         self.window = window
         self.directory = Path.home() / "Downloads"
         self.sources = {}
+        self._thumbs = None
         self.layout = []
         self.result = None
         self.operation = None
@@ -34,15 +36,32 @@ class Studio:
         target.connect("drop", self.drop)
         view.add_controller(target)
 
+    def resolve_thumb_path(self, name: str) -> Path | None:
+        if not self._thumbs or not re.fullmatch(r"[0-9a-f]{32}\.jpg", name):
+            return None
+        item = self.sources.get(name[:-4])
+        path = Path(self._thumbs.name) / name
+        return path if item and item.thumb_path == str(path) and path.is_file() else None
+
+    def cleanup(self):
+        if self._thumbs:
+            self._thumbs.cleanup()
+            self._thumbs = None
+
+    @staticmethod
+    def page_payload(page):
+        return dict(id=page.id, kind=page.kind, source_page=page.source_page,
+                    rotation=page.rotation, label=page.label, thumb_data_url=page.thumb_data_url)
+
     def restore_payload(self):
         if self.layout:
             return [
-                dict(asdict(self.sources[entry["id"]]),
+                dict(self.page_payload(self.sources[entry["id"]]),
                      rotation=entry["rotation"],
                      selected=bool(entry.get("selected")))
                 for entry in self.layout if entry["id"] in self.sources
             ]
-        return [asdict(p) for p in self.sources.values()]
+        return [self.page_payload(p) for p in self.sources.values()]
 
     def send(self, event, data=None):
         self.window.emit("studio", [event, data])
@@ -62,7 +81,12 @@ class Studio:
         if self.operation:
             self.window.emit("notice", "PDF Studio đang xử lý.")
             return
-        self.worker.start(operation, *args)
+        if operation == "load":
+            if self._thumbs is None:
+                self._thumbs = TemporaryDirectory(prefix="niri-auto-thumbs-")
+            self.worker.start(operation, *args, thumb_dir=Path(self._thumbs.name))
+        else:
+            self.worker.start(operation, *args)
         self.operation = operation
         self.send("start", operation)
 
@@ -114,6 +138,9 @@ class Studio:
             elif action == "pdf_release":
                 released = set(data["ids"])
                 for key in released:
+                    path = self.resolve_thumb_path(f"{key}.jpg")
+                    if path:
+                        path.unlink(missing_ok=True)
                     self.sources.pop(key, None)
                 self.layout = [e for e in self.layout if e["id"] not in released]
                 if not self.sources:
@@ -150,7 +177,7 @@ class Studio:
         if event == "complete" and operation == "load":
             self.sources.update((item.id, item) for item in value)
             self.layout.extend(dict(id=item.id, rotation=item.rotation, selected=False) for item in value)
-            self.send("append", [asdict(item) for item in value])
+            self.send("append", [self.page_payload(item) for item in value])
             return
         if event == "complete":
             self.result = value

@@ -88,9 +88,64 @@ def build_click_command(backend: str, button: str) -> tuple[list[str], str | Non
     raise ValueError(f"Unsupported backend: {backend}")
 
 
+_click_local = threading.local()
+
+
+class _ClickSession:
+    def __init__(self, backend):
+        self.backend = backend
+        self.proc = None
+
+    def __enter__(self):
+        self.previous = getattr(_click_local, "session", None)
+        _click_local.session = self
+        return self
+
+    def write(self, command):
+        if self.proc is None:
+            self.proc = subprocess.Popen(["dotool"], stdin=subprocess.PIPE,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        proc = self.proc
+        if proc.poll() is None:
+            try:
+                proc.stdin.write(command)
+                proc.stdin.flush()
+                return
+            except BrokenPipeError as exc:
+                if proc.poll() is None:
+                    raise RuntimeError("dotool: đường ống đã đóng.") from exc
+        raise RuntimeError(f"dotool trả về mã {proc.returncode}: {proc.stderr.read().strip()}")
+
+    def __exit__(self, *_):
+        _click_local.session = self.previous
+        proc = self.proc
+        if proc is None:
+            return
+        try:
+            try:
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass
+            try:
+                proc.wait(timeout=1.5)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=1.5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+        finally:
+            proc.stderr.close()
+
+
 def emit_single_click(backend: str, button: str) -> None:
     """Emit one mouse click using the detected backend."""
     argv, stdin_text = build_click_command(backend, button)
+    session = getattr(_click_local, "session", None)
+    if backend == "dotool" and session and session.backend == backend:
+        session.write(stdin_text)
+        return
     proc = subprocess.run(
         argv,
         input=stdin_text,
@@ -172,25 +227,26 @@ class AutoClickWorker:
             self._on_log(
                 f"[AutoClick] Bắt đầu ({cfg.button}, {cfg.interval_ms}ms ± {cfg.jitter_ms}ms, backend={backend})."
             )
-            while not self._stop_event.is_set() and not duration.expired():
-                if cfg.max_clicks > 0 and self._click_count >= cfg.max_clicks:
-                    self._on_log(f"[AutoClick] Đã đạt giới hạn {cfg.max_clicks} lần click.")
-                    break
-                try:
-                    emit_single_click(backend, cfg.button)
-                    self._click_count += 1
-                    if self._click_count == 1 or self._click_count % 5 == 0 or cfg.interval_ms >= 250:
-                        self._on_status(f"Đang click ({cfg.button})...", self._click_count)
-                except Exception as exc:
-                    self._event("error", str(exc))
-                    self._on_log(f"[AutoClick] Lỗi: {exc}")
-                    break
+            with _ClickSession(backend):
+                while not self._stop_event.is_set() and not duration.expired():
+                    if cfg.max_clicks > 0 and self._click_count >= cfg.max_clicks:
+                        self._on_log(f"[AutoClick] Đã đạt giới hạn {cfg.max_clicks} lần click.")
+                        break
+                    try:
+                        emit_single_click(backend, cfg.button)
+                        self._click_count += 1
+                        if self._click_count == 1 or self._click_count % 5 == 0 or cfg.interval_ms >= 250:
+                            self._on_status(f"Đang click ({cfg.button})...", self._click_count)
+                    except Exception as exc:
+                        self._event("error", str(exc))
+                        self._on_log(f"[AutoClick] Lỗi: {exc}")
+                        break
 
-                if cfg.max_clicks and self.count >= cfg.max_clicks:
-                    break
-                delay = compute_click_delay_sec(cfg.interval_ms, cfg.jitter_ms)
-                if duration.wait(self._stop_event, delay):
-                    break
+                    if cfg.max_clicks and self.count >= cfg.max_clicks:
+                        break
+                    delay = compute_click_delay_sec(cfg.interval_ms, cfg.jitter_ms)
+                    if duration.wait(self._stop_event, delay):
+                        break
         finally:
             if not self._stop_event.is_set():
                 if cfg.max_clicks and self.count >= cfg.max_clicks:
