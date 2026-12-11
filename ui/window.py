@@ -52,18 +52,17 @@ def build_low_memory_webview(message_handler, policy_handler, recover_handler, t
     context = WebKit.WebContext(memory_pressure_settings=pressure)
     def serve_thumb(request):
         uri = request.get_uri()
-        name = uri.removeprefix("niri-thumb://").removesuffix("/")
+        name = uri.split("?", 1)[0].removeprefix("niri-thumb://").removesuffix("/")
         path = thumb_resolver(name) if thumb_resolver else None
         try:
             if path is None:
                 raise FileNotFoundError
-            data = path.read_bytes()
-        except OSError:
+            stream = Gio.File.new_for_path(str(path)).read(None)
+        except (OSError, GLib.Error):
             request.finish_error(GLib.Error.new_literal(Gio.io_error_quark(), "Thumbnail unavailable",
                                                        Gio.IOErrorEnum.NOT_FOUND))
             return
-        stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(data))
-        request.finish(stream, len(data), "image/jpeg")
+        request.finish(stream, -1, "image/jpeg")
 
     context.register_uri_scheme("niri-thumb", serve_thumb)
     context.set_cache_model(WebKit.CacheModel.DOCUMENT_VIEWER)
@@ -190,6 +189,7 @@ class MainWindow(Adw.ApplicationWindow):
         if self.hibernated or self.closing:
             return
         self._last_state = None
+        self.studio.close_preview()
         self.hibernated = True
         self.ready = False
         for attr in ("timer", "poll"):
@@ -281,11 +281,16 @@ class MainWindow(Adw.ApplicationWindow):
             data = json.loads(raw)
             action = data["action"]
             if action == "ready":
+                self.studio.close_preview()
                 self.active_view = "chat"
                 self._last_state = None
                 self.ready = True
                 self.studio.send("directory", str(self.studio.directory))
                 payload = self.studio.restore_payload()
+                # A fresh WebView has no undo stack referencing hidden sources.
+                obsolete = self.studio.sources.keys() - {page["id"] for page in payload}
+                if obsolete:
+                    self.studio.handle({"action": "pdf_release", "ids": obsolete})
                 if payload:
                     self.studio.send("append", payload)
                 if self.studio.operation:

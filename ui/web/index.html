@@ -238,6 +238,14 @@
         <button id="selectAll">Chọn tất cả</button>
       </div>
 
+      <fieldset id="studioToolbar" class="studio-toolbar" hidden>
+        <div><button id="undoPages" data-i18n="undoPages" data-i18n-title="undoHint">Hoàn tác</button><button id="redoPages" data-i18n="redoPages" data-i18n-title="redoHint">Làm lại</button></div>
+        <div><button id="selectOdd" data-i18n="selectOdd">Lẻ</button><button id="selectEven" data-i18n="selectEven">Chẵn</button><button id="invertPages" data-i18n="invertPages">Đảo chọn</button></div>
+        <div><input id="pageRange" type="text" data-i18n-aria="rangeLabel" data-i18n-ph="rangeExample"><button id="applyRange" data-i18n="applyRange">Áp dụng</button></div>
+        <div><button id="reversePages" data-i18n="reversePages">Đảo thứ tự</button><button id="rotateSelectedLeft" data-i18n="rotateSelectedLeft">Xoay trái</button><button id="rotateSelectedRight" data-i18n="rotateSelectedRight">Xoay phải</button><button id="deleteSelected" data-i18n="deleteSelected">Xóa trang chọn</button></div>
+      </fieldset>
+      <div id="emptyHistory" class="studio-toolbar" hidden><button id="emptyUndo" data-i18n="undoPages" data-i18n-title="undoHint">Hoàn tác</button><button id="emptyRedo" data-i18n="redoPages" data-i18n-title="redoHint">Làm lại</button></div>
+
       <button id="dropPages" class="glass-panel">
         <svg width="40" height="40" viewBox="0 0 48 48" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round">
           <path d="M11 5h17l9 9v29H11zM28 5v10h9M24 34V21m-6 6 6-6 6 6"/>
@@ -249,8 +257,9 @@
       <div id="pageGrid" role="list" aria-label="Document pages"></div>
 
       <template id="pageTemplate">
-        <div role="listitem" class="sheet glass-panel">
+        <div role="listitem" tabindex="0" class="sheet glass-panel">
           <div class="paper"><img loading="lazy" decoding="async" draggable="false" alt=""><b class="mono"></b><span class="mono"></span>
+            <button class="preview-chip" data-op="preview" data-i18n-title="quickPreview" data-i18n-aria="quickPreview">⤢</button>
             <input type="checkbox" data-i18n-title="selectPageTitle" data-i18n-aria="selectPageTitle" title="Chọn trang để xuất" aria-label="Chọn trang để xuất"></div>
           <div class="source"></div>
           <div class="sheetTools">
@@ -269,6 +278,12 @@
         <div class="export-grid">
           <div class="export-col">
             <label><span data-i18n="pdfFilename">Tên tệp PDF</span><input id="pdfName" value="merged-document.pdf" maxlength="180"></label>
+            <fieldset><legend data-i18n="splitLegend">Chia PDF</legend>
+              <div class="choices" data-option="split"><button value="single" data-i18n="splitSingle">Một tệp PDF</button><button value="every" data-i18n="splitEvery">Chia mỗi N trang</button></div>
+              <label id="splitSizeLabel" hidden><span data-i18n="splitSize">Số trang mỗi tệp</span><input id="splitSize" type="number" value="1" min="1" max="10000"></label>
+            </fieldset>
+            <label><input id="pdfPageNumbers" type="checkbox"><span data-i18n="pageNumbers">Đánh số trang (1 / N)</span></label>
+            <label><span data-i18n="watermarkLabel">Chữ chìm</span><input id="pdfWatermark" maxlength="64" data-i18n-ph="watermarkPh"></label>
             <label for="pdfFolder" data-i18n="outputDir">Thư mục lưu</label>
             <div class="actions"><input id="pdfFolder" placeholder="~/Downloads"><button id="pickFolder" data-i18n="chooseFolder">Chọn thư mục</button></div>
           </div>
@@ -368,6 +383,8 @@
       <section class="glass-panel"><h3 data-i18n="shortcutsTitle">Phím tắt</h3>
         <p data-i18n="scTabs">Ctrl+1 / Ctrl+2 / Ctrl+3　 Auto Chat / Auto Click / Tải Drive</p>
         <p data-i18n="scStudio">Ctrl+4　 PDF Studio</p>
+        <p data-i18n="scPreview">Nhấp đúp / Phím cách　 Xem nhanh trang PDF Studio</p>
+        <p data-i18n="scStudioUndo">Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y　 Hoàn tác / Làm lại trong PDF Studio</p>
         <p data-i18n="scDrop">Ctrl+5　 Local Drop</p>
         <p data-i18n="scEnter">Ctrl+Enter　 Bắt đầu / Dừng</p>
         <p data-i18n="scLog">Ctrl+L　 Nhật ký</p>
@@ -392,7 +409,22 @@
   </main>
 </div>
 
-<dialog><form><h3 id="heading"></h3><input id="name" maxlength="48" data-i18n-ph="presetNamePh" placeholder="Tên hồ sơ" autocomplete="off"><p id="hint"></p>
+<dialog id="studioLightbox" class="studio-lightbox" data-i18n-aria="quickPreview">
+  <header><b id="previewCount" class="mono"></b><strong id="previewLabel"></strong>
+    <span id="previewAngle" class="mono"></span>
+    <button id="previewClose" data-i18n-title="previewClose" data-i18n-aria="previewClose">×</button>
+  </header>
+  <div class="preview-stage"><img id="previewImage" alt=""></div>
+  <footer>
+    <button id="previewPrev" data-i18n="previewPrev">← Trước</button>
+    <button id="previewNext" data-i18n="previewNext">Sau →</button>
+    <button id="previewLeft" data-i18n="previewLeft">Xoay trái (L)</button>
+    <button id="previewRight" data-i18n="previewRight">Xoay phải (R)</button>
+    <button id="previewSelect" data-i18n="previewSelect">Chọn (S)</button>
+    <button id="previewDelete" data-i18n="previewDelete">Xóa (Del)</button>
+  </footer>
+</dialog>
+<dialog id="presetDialog"><form><h3 id="heading"></h3><input id="name" maxlength="48" data-i18n-ph="presetNamePh" placeholder="Tên hồ sơ" autocomplete="off"><p id="hint"></p>
 <div class="actions"><button type="button" id="cancel" data-i18n="cancel">Hủy</button><button class="primary" id="confirm">Lưu</button></div></form></dialog>
 <output hidden></output>
 </body></html>

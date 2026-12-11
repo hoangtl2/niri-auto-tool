@@ -2,6 +2,7 @@
 
 import gc
 import re
+import threading
 from tempfile import TemporaryDirectory
 from pathlib import Path
 
@@ -12,7 +13,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk
 
 from core.gdrive_pdf import open_saved, sanitize_pdf_filename
-from core.pdf_studio import IMAGE_TYPES, PdfStudioWorker
+from core.pdf_studio import IMAGE_TYPES, PdfStudioWorker, render_page_preview
 from .bridge import studio_pages
 from .notify import send_desktop_notification
 
@@ -23,6 +24,10 @@ class Studio:
         self.directory = Path.home() / "Downloads"
         self.sources = {}
         self._thumbs = None
+        self._preview_seq = 0
+        self._preview_lock = threading.Lock()
+        self._render_lock = threading.Lock()
+        self._layout_synced = False
         self.layout = []
         self.result = None
         self.operation = None
@@ -37,13 +42,61 @@ class Studio:
         view.add_controller(target)
 
     def resolve_thumb_path(self, name: str) -> Path | None:
-        if not self._thumbs or not re.fullmatch(r"[0-9a-f]{32}\.jpg", name):
+        if not self._thumbs:
+            return None
+        if name == "preview.jpg":
+            path = Path(self._thumbs.name) / name
+            return path if path.is_file() and not path.is_symlink() else None
+        if not re.fullmatch(r"[0-9a-f]{32}\.jpg", name):
             return None
         item = self.sources.get(name[:-4])
         path = Path(self._thumbs.name) / name
         return path if item and item.thumb_path == str(path) and path.is_file() else None
 
+    def preview(self, page_id, token):
+        source = self.sources.get(page_id)
+        if source is None or type(token) is not int:
+            return
+        if self._thumbs is None:
+            self._thumbs = TemporaryDirectory(prefix="niri-auto-thumbs-")
+        target = Path(self._thumbs.name) / "preview.jpg"
+        with self._preview_lock:
+            self._preview_seq += 1
+            seq = self._preview_seq
+
+        def deliver(event, payload):
+            if seq == self._preview_seq and not self.window.closing:
+                self.send(event, dict(id=page_id, token=token, **payload))
+            return False
+
+        def render():
+            with self._render_lock:
+                if seq != self._preview_seq:
+                    return
+                try:
+                    # Stage beside the owned directory so close can immediately unlink
+                    # the published JPEG, even while Poppler is rendering.
+                    with TemporaryDirectory(dir=target.parent.parent) as tmp:
+                        jpeg = render_page_preview(source, Path(tmp) / "preview.jpg")
+                        with self._preview_lock:
+                            if seq != self._preview_seq:
+                                return
+                            jpeg.replace(target)
+                except (OSError, RuntimeError, ValueError):
+                    GLib.idle_add(deliver, "preview_error", {})
+                    return
+                GLib.idle_add(deliver, "preview", {"url": f"niri-thumb://preview.jpg?v={seq}"})
+
+        threading.Thread(target=render, name="studio-preview", daemon=True).start()
+
+    def close_preview(self):
+        with self._preview_lock:
+            self._preview_seq += 1
+            if self._thumbs:
+                (Path(self._thumbs.name) / "preview.jpg").unlink(missing_ok=True)
+
     def cleanup(self):
+        self.close_preview()
         if self._thumbs:
             self._thumbs.cleanup()
             self._thumbs = None
@@ -54,7 +107,7 @@ class Studio:
                     rotation=page.rotation, label=page.label, thumb_data_url=page.thumb_data_url)
 
     def restore_payload(self):
-        if self.layout:
+        if self.layout or self._layout_synced:
             return [
                 dict(self.page_payload(self.sources[entry["id"]]),
                      rotation=entry["rotation"],
@@ -77,7 +130,7 @@ class Studio:
         self.send("show")
         self.start("load", paths)
 
-    def start(self, operation, *args):
+    def start(self, operation, *args, **kwargs):
         if self.operation:
             self.window.emit("notice", "PDF Studio đang xử lý.")
             return
@@ -86,7 +139,7 @@ class Studio:
                 self._thumbs = TemporaryDirectory(prefix="niri-auto-thumbs-")
             self.worker.start(operation, *args, thumb_dir=Path(self._thumbs.name))
         else:
-            self.worker.start(operation, *args)
+            self.worker.start(operation, *args, **kwargs)
         self.operation = operation
         self.send("start", operation)
 
@@ -121,7 +174,11 @@ class Studio:
     def handle(self, data):
         action = data["action"]
         try:
-            if action == "pdf_pick_files":
+            if action == "pdf_preview":
+                self.preview(data["id"], data["token"])
+            elif action == "pdf_preview_close":
+                self.close_preview()
+            elif action == "pdf_pick_files":
                 self.pick(False)
             elif action == "pdf_pick_output_dir":
                 self.pick(True)
@@ -134,6 +191,7 @@ class Studio:
                     rotation = entry.get("rotation", 0)
                     if pid in self.sources and type(rotation) is int and rotation in (0, 90, 180, 270):
                         synced.append(dict(id=pid, rotation=rotation, selected=bool(entry.get("selected"))))
+                self._layout_synced = True
                 self.layout = synced
             elif action == "pdf_release":
                 released = set(data["ids"])
@@ -148,10 +206,12 @@ class Studio:
                     gc.collect()
             elif action == "pdf_open_path" and self.result:
                 path = Path(self.result.get("path") or self.result["dir"])
-                open_saved(path.parent if data.get("parent") else path)
+                open_saved(path.parent if data.get("parent") and self.result.get("path") else path)
             elif action == "pdf_send_to_drop":
-                if self.result and self.result.get("path") and Path(self.result["path"]).is_file():
-                    self.window.drop.share_paths([self.result["path"]], switch_tab=True)
+                result = self.result or {}
+                paths = [result["path"]] if result.get("path") else result.get("paths", [])
+                if paths and all(Path(path).is_file() for path in paths):
+                    self.window.drop.share_paths(paths, switch_tab=True)
                 else:
                     raise ValueError(self.window.tr("Chưa có tệp PDF để gửi.", "No exported PDF to share."))
             elif action in ("pdf_export_pdf", "pdf_export_images"):
@@ -162,7 +222,9 @@ class Studio:
                 self.directory = directory
                 if action == "pdf_export_pdf":
                     name = sanitize_pdf_filename(data["filename"] or "merged-document.pdf")
-                    self.start("pdf", pages, str(directory / name), data["fit"], data["compress"])
+                    self.start("pdf", pages, str(directory / name), data["fit"], data["compress"],
+                               split_every=data.get("split_every", 0), page_numbers=bool(data.get("page_numbers", False)),
+                               watermark=str(data.get("watermark", "")))
                 else:
                     self.start("images", pages, str(directory), data["format"], data["dpi"])
         except (ValueError, KeyError, TypeError, OSError) as exc:
