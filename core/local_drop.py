@@ -245,6 +245,15 @@ def _render_mobile_html(lang: str, host_label: str) -> str:
         "textTitle": "Quick Text / Link" if en else "Gửi nhanh chữ / liên kết",
         "textPh": "Paste a link or short note to send to Laptop…" if en else "Dán liên kết hoặc ghi chú để gửi lên Laptop…",
         "sendText": "Send" if en else "Gửi",
+        "clipTitle": "Clipboard Sync" if en else "Đồng bộ Clipboard",
+        "clipEmpty": "No clipboard text synced yet." if en else "Chưa có nội dung Clipboard được đồng bộ.",
+        "clipCopy": "Copy Laptop Clipboard" if en else "Sao chép từ Laptop",
+        "clipSend": "Send Phone Clipboard" if en else "Gửi Clipboard điện thoại",
+        "clipPaste": "Paste clipboard text here" if en else "Dán nội dung Clipboard vào đây",
+        "clipBlank": "The clipboard contains no text." if en else "Bộ nhớ tạm không có văn bản.",
+        "clipCopyError": "Could not copy to the clipboard." if en else "Không thể sao chép vào bộ nhớ tạm.",
+        "clipSendError": "Could not sync the clipboard." if en else "Không thể đồng bộ Clipboard.",
+        "clipSent": "Clipboard synced." if en else "Đã đồng bộ Clipboard.",
         "fromLaptop": "Files from Laptop" if en else "Tệp từ Laptop",
         "emptyShared": "No files shared from Laptop yet." if en else "Laptop chưa chia sẻ tệp nào.",
         "download": "Download" if en else "Tải về",
@@ -325,12 +334,23 @@ def _render_mobile_html(lang: str, host_label: str) -> str:
   .name {{ font-weight: 600; overflow-wrap: anywhere; }}
   .sub {{ color: var(--muted); font-size: 12px; }}
   .progress-wrap {{ margin-top: 12px; display: grid; gap: 6px; }}
-  [hidden] {{ display: none; }}
+  [hidden] {{ display: none !important; }}
   .track {{ height: 6px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }}
   .bar {{ height: 100%; width: 0%; background: var(--accent); transition: width 0.12s linear; }}
   @media (prefers-reduced-motion: reduce) {{ .bar {{ transition: none; }} }}
   .pill {{ display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(112,181,217,0.18); color: var(--accent); margin-right: 6px; }}
   .status-msg {{ margin-top: 8px; font-size: 13px; min-height: 18px; }}
+  .clip-preview {{ padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: rgba(0,0,0,.22); }}
+  .clip-text {{ margin: 0; max-height: 5.92em; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }}
+  .clip-preview .pill {{ margin-bottom: 5px; }}
+  .clip-preview .pill.phone {{ color: var(--green); background: rgba(108,196,155,.16); }}
+  .clip-actions {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }}
+  .clip-actions .btn {{ flex: 1 1 12rem; font-size: 13px; }}
+  .clip-actions .btn.primary {{ width: auto; margin-top: 0; }}
+  .clip-actions .btn:disabled {{ opacity: .5; cursor: default; }}
+  #clipPasteBox {{ margin-top: 10px; }}
+  #clipInput {{ margin-top: 4px; }}
+  #clipStatus:empty {{ display: none; }}
 </style>
 </head>
 <body>
@@ -350,6 +370,23 @@ def _render_mobile_html(lang: str, host_label: str) -> str:
       <div class="track"><div class="bar" id="progBar"></div></div>
     </div>
     <div id="uploadMsg" class="status-msg muted"></div>
+  </section>
+
+  <section class="card" aria-labelledby="clipTitle">
+    <h2 id="clipTitle">{html.escape(copy["clipTitle"])}</h2>
+    <div id="clipPreview" class="clip-preview">
+      <span id="clipSender" class="pill" hidden></span>
+      <p id="clipText" class="clip-text muted">{html.escape(copy["clipEmpty"])}</p>
+    </div>
+    <div id="clipPasteBox" hidden>
+      <label for="clipInput" class="muted">{html.escape(copy["clipPaste"])}</label>
+      <textarea id="clipInput" rows="2"></textarea>
+    </div>
+    <div class="clip-actions">
+      <button id="clipCopyBtn" class="btn" type="button" disabled>{html.escape(copy["clipCopy"])}</button>
+      <button id="clipSendBtn" class="btn primary" type="button">{html.escape(copy["clipSend"])}</button>
+    </div>
+    <div id="clipStatus" class="status-msg muted" role="status"></div>
   </section>
 
   <section class="card">
@@ -374,29 +411,34 @@ const T = {strings_json};
 const $ = id => document.getElementById(id);
 const fmtSize = b => b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(2) + " MB";
 
-function copyText(text, btn) {{
-  const done = () => {{
-    const old = btn.textContent;
-    btn.textContent = T.copied;
-    setTimeout(() => {{ btn.textContent = old; }}, 1500);
-  }};
-  if (navigator.clipboard && navigator.clipboard.writeText) {{
-    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
-  }} else {{
-    fallbackCopy(text, done);
-  }}
+async function copyText(text) {{
+  try {{
+    if (navigator.clipboard?.writeText) {{
+      await navigator.clipboard.writeText(text);
+      return true;
+    }}
+  }} catch {{}}
+  return fallbackCopy(text);
 }}
 
-function fallbackCopy(text, done) {{
+function fallbackCopy(text) {{
   const ta = document.createElement("textarea");
   ta.value = text;
+  ta.readOnly = true;
   ta.style.position = "fixed";
   ta.style.opacity = "0";
+  const focused = document.activeElement;
   document.body.appendChild(ta);
   ta.focus();
   ta.select();
-  try {{ document.execCommand("copy"); done(); }} catch {{}}
-  ta.remove();
+  try {{
+    return document.execCommand("copy");
+  }} catch {{
+    return false;
+  }} finally {{
+    ta.remove();
+    focused?.focus();
+  }}
 }}
 
 function uploadOne(file, idx, total) {{
@@ -461,6 +503,52 @@ $("sendNoteBtn").onclick = async () => {{
   }}
 }};
 
+let syncedClipboard = "";
+$("clipCopyBtn").onclick = async () => {{
+  if (!syncedClipboard) return;
+  $("clipStatus").textContent = await copyText(syncedClipboard) ? T.copied : T.clipCopyError;
+}};
+
+$("clipSendBtn").onclick = async () => {{
+  const send = $("clipSendBtn");
+  const pasteBox = $("clipPasteBox");
+  const input = $("clipInput");
+  const status = $("clipStatus");
+  send.disabled = true;
+  status.textContent = "";
+  try {{
+    let text;
+    if (!pasteBox.hidden) {{
+      text = input.value;
+    }} else {{
+      try {{
+        text = await navigator.clipboard.readText();
+      }} catch {{
+        pasteBox.hidden = false;
+        input.focus();
+        return;
+      }}
+    }}
+    if (!text.trim()) {{
+      status.textContent = T.clipBlank;
+      return;
+    }}
+    const res = await fetch("/api/clipboard", {{
+      method: "POST",
+      headers: {{"Content-Type": "application/json"}},
+      body: JSON.stringify({{text}}),
+    }});
+    if (!res.ok) throw new Error();
+    input.value = "";
+    pasteBox.hidden = true;
+    status.textContent = T.clipSent;
+  }} catch {{
+    status.textContent = T.clipSendError;
+  }} finally {{
+    send.disabled = false;
+  }}
+}};
+
 async function loadState() {{
   try {{
     const res = await fetch("/api/state", {{cache: "no-store"}});
@@ -470,6 +558,18 @@ async function loadState() {{
 }}
 
 function applyState(data) {{
+    const clip = data.clipboard;
+    syncedClipboard = clip?.text || "";
+    const sender = $("clipSender");
+    sender.hidden = !syncedClipboard;
+    sender.classList.toggle("phone", clip?.sender === "phone");
+    sender.textContent = clip?.sender === "phone" ? T.phone : T.laptop;
+    const preview = $("clipText");
+    preview.classList.toggle("muted", !syncedClipboard);
+    preview.textContent = syncedClipboard.length > 360
+      ? syncedClipboard.slice(0, 360) + "…" : syncedClipboard || T.clipEmpty;
+    $("clipCopyBtn").disabled = !syncedClipboard;
+
     $("downloadAll").hidden = data.shared.length < 2;
     const sharedBox = $("sharedList");
     sharedBox.replaceChildren();
@@ -533,7 +633,11 @@ function applyState(data) {{
         btn.className = "btn sm";
         btn.type = "button";
         btn.textContent = T.copyBtn;
-        btn.onclick = () => copyText(n.text, btn);
+        btn.onclick = async () => {{
+          if (!await copyText(n.text)) return;
+          btn.textContent = T.copied;
+          setTimeout(() => {{ btn.textContent = T.copyBtn; }}, 1500);
+        }};
         row.append(meta, btn);
         if (n.url) {{
           const link = document.createElement("a");
@@ -610,6 +714,9 @@ class LocalDropServer:
         self.shared_files: list[SharedFile] = []
         self.received_files: list[ReceivedFile] = []
         self.notes: list[DropNote] = []
+        self.clipboard_text = ""
+        self.clipboard_sender = ""
+        self.clipboard_updated_at = ""
         self.connected_clients: set[str] = set()
         self._httpd: _QuietThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -682,6 +789,26 @@ class LocalDropServer:
             self._notify_state_changed()
         return asdict(note)
 
+    def set_clipboard(self, text: str, sender: str = "laptop") -> dict:
+        cleaned = str(text)[:_MAX_TEXT_CHARS]
+        if not cleaned.strip():
+            raise ValueError("Bộ nhớ tạm đang trống.")
+        cleaned.encode("utf-8")  # Reject invalid Unicode before it reaches JSON responses or SSE.
+        with self._lock:
+            self.clipboard_text = cleaned
+            self.clipboard_sender = "phone" if sender == "phone" else "laptop"
+            self.clipboard_updated_at = datetime.now().strftime("%H:%M:%S")
+            self._notify_state_changed()
+            return self._clipboard_state()
+
+    def _clipboard_state(self) -> dict:
+        with self._lock:
+            return {
+                "text": self.clipboard_text,
+                "sender": self.clipboard_sender,
+                "updated_at": self.clipboard_updated_at,
+            }
+
     def clear_shared(self) -> None:
         with self._lock:
             for item in self.shared_files:
@@ -712,6 +839,7 @@ class LocalDropServer:
                 self._thumb_cache.pop(("received", item.id), None)
             self.received_files.clear()
             self.notes.clear()
+            self.clipboard_text = self.clipboard_sender = self.clipboard_updated_at = ""
             self._notify_state_changed()
 
     def get_received(self, file_id: str) -> ReceivedFile | None:
@@ -770,6 +898,7 @@ class LocalDropServer:
                     for f in self.received_files[:20]
                 ],
                 "notes": [asdict(n) for n in self.notes],
+                "clipboard": self._clipboard_state(),
             }
 
     def set_lan_ip(self, ip: str) -> dict:
@@ -798,6 +927,7 @@ class LocalDropServer:
                 "shared": [asdict(f) for f in self.shared_files],
                 "received": [asdict(f) for f in self.received_files],
                 "notes": [asdict(n) for n in self.notes],
+                "clipboard": self._clipboard_state(),
                 "transfer": next(reversed(self._transfers.values()), None),
                 "connected_clients": len(self.connected_clients),
             }
@@ -833,6 +963,8 @@ class LocalDropServer:
                         if candidate and secrets.compare_digest(candidate, token):
                             ip = str(self.client_address[0])
                             with server_ref._lock:
+                                if server_ref._httpd is not httpd:
+                                    break
                                 newly_seen = ip not in server_ref.connected_clients
                                 server_ref.connected_clients.add(ip)
                             if newly_seen:
@@ -968,8 +1100,15 @@ class LocalDropServer:
                         return self._events()
                     if route == "/api/download-all.zip":
                         return self._download_all()
-                    if route == "/api/state":
-                        self._send_json(HTTPStatus.OK, server_ref._public_state())
+                    if route in ("/api/state", "/api/clipboard"):
+                        with server_ref._lock:
+                            if server_ref._httpd is not httpd:
+                                status, payload = HTTPStatus.FORBIDDEN, {"error": "Forbidden"}
+                            else:
+                                status = HTTPStatus.OK
+                                payload = (server_ref._public_state() if route == "/api/state"
+                                           else server_ref._clipboard_state())
+                        self._send_json(status, payload)
                         return
 
                     thumb_route = re.fullmatch(r"/api/thumb/(shared|received)/([0-9a-f]{12})", route)
@@ -1061,25 +1200,37 @@ class LocalDropServer:
                         self._send_json(HTTPStatus.OK, payload)
                         return
 
-                    if route == "/api/text":
+                    if route in ("/api/text", "/api/clipboard"):
                         raw_len = self.headers.get("Content-Length")
                         try:
                             total = int(raw_len or "0")
                         except ValueError:
+                            self.close_connection = True
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
                             return
                         if not 0 < total <= 131072:
+                            self.close_connection = True
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid text payload size"})
                             return
                         raw_body = self.rfile.read(total)
                         try:
                             data = json.loads(raw_body.decode("utf-8"))
-                            note = server_ref.add_text(data.get("text", ""), sender="phone")
-                        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+                            if not isinstance(data, dict):
+                                raise ValueError("Expected a JSON object")
+                            if route == "/api/clipboard":
+                                with server_ref._lock:
+                                    if server_ref._httpd is not httpd:
+                                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
+                                        return
+                                    payload = server_ref.set_clipboard(data.get("text", ""), sender="phone")
+                                    server_ref._emit("clipboard_sync", payload)
+                            else:
+                                payload = server_ref.add_text(data.get("text", ""), sender="phone")
+                                server_ref._emit("received_text", payload)
+                        except ValueError as exc:
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                             return
-                        server_ref._emit("received_text", note)
-                        self._send_json(HTTPStatus.OK, note)
+                        self._send_json(HTTPStatus.OK, payload)
                         return
 
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
@@ -1105,6 +1256,7 @@ class LocalDropServer:
             httpd = self._httpd
             thread = self._thread
             self._httpd = None
+            self.clipboard_text = self.clipboard_sender = self.clipboard_updated_at = ""
             self._thumb_cache.clear()
             self._thumb_generation += 1
             if self._transfers:

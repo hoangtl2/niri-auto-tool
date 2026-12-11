@@ -424,6 +424,27 @@
             <div id="dropReceivedList" class="drop-list"></div>
           </section>
 
+          <section class="glass-panel drop-clip-card" aria-labelledby="dropClipHeading">
+            <div class="drop-clip-head">
+              <h3 id="dropClipHeading" data-i18n="dropClipHeading">Đồng bộ Clipboard</h3>
+              <label class="switch-row">
+                <input id="dropClipAuto" type="checkbox" role="switch">
+                <span data-i18n="dropClipAuto">Tự chép từ điện thoại</span>
+              </label>
+            </div>
+            <div class="drop-clip-well">
+              <div id="dropClipMeta" class="drop-note-head" hidden>
+                <span id="dropClipSender" class="pill"></span>
+                <small id="dropClipTime" class="muted"></small>
+              </div>
+              <p id="dropClipPreview" class="drop-note-body muted">Chưa có nội dung Clipboard được đồng bộ.</p>
+            </div>
+            <div class="actions drop-clip-actions">
+              <button id="dropClipPush" class="accent-btn" type="button" data-i18n="dropClipPush">Đẩy Clipboard lên Drop</button>
+              <button id="dropClipCopy" type="button" data-i18n="dropClipCopy" disabled>Chép về máy</button>
+            </div>
+          </section>
+
           <section class="glass-panel">
             <h3><i data-icon="chat"></i><span data-i18n="dropNotesHeading">Ghi chú / Liên kết 2 chiều</span></h3>
             <div class="drop-note-composer">

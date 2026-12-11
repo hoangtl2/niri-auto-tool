@@ -245,6 +245,54 @@ class LocalDropServerTests(unittest.TestCase):
         opener.open(self.snap["url"], timeout=2).close()
         return opener
 
+    def test_clipboard_http(self):
+        url = self.base + "/api/clipboard"
+        text = "  Đồng bộ 📋\nsecond line\n"
+        request = urllib.request.Request(url, data=json.dumps({"text": text}).encode("utf-8"),
+                                         headers={"Content-Type": "application/json"})
+        for call in (url, request):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(call, timeout=2)
+            with ctx.exception as response:
+                self.assertEqual(response.code, 403)
+
+        opener = self._authenticated()
+        empty = {"text": "", "sender": "", "updated_at": ""}
+        with opener.open(url, timeout=2) as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(json.load(response), empty)
+
+        laptop = self.server.set_clipboard("x" * (drop._MAX_TEXT_CHARS + 1), sender="other")
+        self.assertEqual(len(laptop["text"]), drop._MAX_TEXT_CHARS)
+        self.assertEqual(laptop["sender"], "laptop")
+        with opener.open(url, timeout=2) as response:
+            self.assertEqual(json.load(response), laptop)
+
+        with opener.open(request, timeout=2) as response:
+            self.assertEqual(response.status, 200)
+            payload = json.load(response)
+        self.assertEqual(payload, {"text": text, "sender": "phone", "updated_at": payload["updated_at"]})
+        self.assertRegex(payload["updated_at"], r"^\d{2}:\d{2}:\d{2}$")
+        self.assertIn(("clipboard_sync", payload), self.events)
+        self.assertEqual(self.server.snapshot()["clipboard"], payload)
+        with opener.open(url, timeout=2) as response:
+            self.assertEqual(json.load(response), payload)
+
+        for body in (b"", b"{}", b'{"text":""}', b'{"text":"  "}', b"[]", b"x" * 131073):
+            with self.subTest(body=body[:30]):
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    opener.open(url, data=body, timeout=2)
+                with ctx.exception as response:
+                    self.assertEqual(response.code, 400)
+        self.assertEqual(self.server.snapshot()["clipboard"], payload)
+
+        self.server.clear_history()
+        with opener.open(url, timeout=2) as response:
+            self.assertEqual(json.load(response), empty)
+        self.server.set_clipboard("Cleared on stop")
+        self.server.stop()
+        self.assertEqual(self.server.snapshot()["clipboard"], empty)
+
     def _upload(self, opener, name, body):
         request = urllib.request.Request(self.base + "/api/upload", data=body,
                                          headers={"X-File-Name": name})
@@ -325,7 +373,13 @@ class LocalDropServerTests(unittest.TestCase):
                 self.assertEqual(stream.readline(), b"\n")
                 return json.loads(line[6:])
 
-            self.assertEqual(state()["notes"], [])
+            initial = state()
+            self.assertEqual(initial["notes"], [])
+            self.assertEqual(initial["clipboard"], {"text": "", "sender": "", "updated_at": ""})
+            clipboard = self.server.set_clipboard("Live clipboard")
+            self.assertEqual(state()["clipboard"], clipboard)
+            self.server.clear_history()
+            self.assertEqual(state()["clipboard"], initial["clipboard"])
             note = self.server.add_text("Read https://example.com/a.")
             self.assertEqual(state()["notes"][0]["url"], "https://example.com/a")
             file = self.root / "shared.txt"
@@ -632,3 +686,64 @@ class NoteActionsTests(unittest.TestCase):
         callback(clipboard, None)
         note, = controller.server.notes
         self.assertEqual((note.sender, note.url), ("laptop", "https://example.com/a"))
+
+
+class ClipboardActionsTests(unittest.TestCase):
+    def setUp(self):
+        from ui.drop import LocalDropController
+
+        self.win = Mock(closing=False, tr=lambda vi, en: en)
+        self.controller = LocalDropController(self.win)
+        self.clipboard = self.win.get_clipboard.return_value
+
+    def test_push_and_copy(self):
+        self.controller.handle({"action": "drop_clip_copy"})
+        self.win.emit.assert_called_with("drop_notice", "dropClipboardEmpty")
+        self.clipboard.set.assert_not_called()
+
+        self.controller.handle({"action": "drop_clip_push"})
+        self.clipboard.read_text_async.assert_called_once_with(None, self.controller._clip_pushed)
+        callback = self.clipboard.read_text_async.call_args.args[1]
+        result = object()
+        for text in (None, " "):
+            self.clipboard.read_text_finish.return_value = text
+            callback(self.clipboard, result)
+            self.win.emit.assert_called_with("drop_notice", "dropClipboardEmpty")
+        text = "  Laptop text\n"
+        self.clipboard.read_text_finish.return_value = text
+        callback(self.clipboard, result)
+        self.clipboard.read_text_finish.assert_called_with(result)
+        self.win.emit.assert_called_with("drop_notice", "dropClipPushed")
+        event, snapshot = self.win.emit.call_args_list[-2].args
+        self.assertEqual(event, "drop")
+        self.assertEqual(snapshot["clipboard"]["text"], text)
+        self.assertEqual(snapshot["clipboard"]["sender"], "laptop")
+
+        self.controller.handle({"action": "drop_clip_copy"})
+        self.clipboard.set.assert_called_once_with(text)
+        self.win.emit.assert_called_with("drop_notice", "dropClipCopied")
+
+    def test_phone_event_respects_auto_copy_switch(self):
+        def set_auto(enabled):
+            self.controller.handle({"action": "drop_clip_auto", "enabled": enabled})
+            event, snapshot = self.win.emit.call_args.args
+            self.assertEqual(event, "drop")
+            self.assertIs(snapshot["auto_copy_clipboard"], enabled)
+
+        self.assertFalse(self.controller.auto_copy_clipboard)
+        phone = self.controller.server.set_clipboard("Phone text", sender="phone")
+        with patch("ui.drop.send_desktop_notification") as notify:
+            self.controller._on_server_event("clipboard_sync", phone)
+            self.clipboard.set.assert_not_called()
+            self.win.log.assert_called_once_with("[Local Drop] Clipboard · Phone text")
+            notify.assert_called_once_with("Local Drop · Clipboard Synced", "Phone text",
+                                           app=self.win.get_application(), notification_id="drop")
+            set_auto(True)
+            self.controller._on_server_event("clipboard_sync", {"text": "Laptop text", "sender": "laptop"})
+            self.controller._on_server_event("clipboard_sync", {"text": "", "sender": "phone"})
+            self.clipboard.set.assert_not_called()
+            self.controller._on_server_event("clipboard_sync", phone)
+            self.clipboard.set.assert_called_once_with("Phone text")
+            set_auto(False)
+            self.controller._on_server_event("clipboard_sync", phone)
+            self.clipboard.set.assert_called_once()

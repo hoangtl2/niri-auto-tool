@@ -22,6 +22,7 @@ from .notify import send_desktop_notification
 class LocalDropController:
     def __init__(self, window) -> None:
         self.window = window
+        self.auto_copy_clipboard = False
         cfg = getattr(window, "cfg", None)
         save_dir = cfg.drop.save_dir if isinstance(cfg, AppConfig) else ""
         self.server = LocalDropServer(
@@ -46,6 +47,7 @@ class LocalDropController:
 
     def push_state(self, *, show: bool = False) -> None:
         snap = self.server.snapshot()
+        snap["auto_copy_clipboard"] = self.auto_copy_clipboard
         if show:
             snap["show"] = True
         self.window.emit("drop", snap)
@@ -152,6 +154,17 @@ class LocalDropController:
                 app=self.window.get_application(),
                 notification_id="drop",
             )
+        elif event == "clipboard_sync":
+            text = payload.get("text", "")
+            self.window.log(f"[Local Drop] Clipboard · {text[:80]}")
+            if self.auto_copy_clipboard and payload.get("sender") == "phone" and text:
+                self.window.get_clipboard().set(text)
+            send_desktop_notification(
+                self.window.tr("Local Drop · Đã đồng bộ Clipboard", "Local Drop · Clipboard Synced"),
+                text[:140],
+                app=self.window.get_application(),
+                notification_id="drop",
+            )
         self.push_state()
         self.window.publish()
 
@@ -167,6 +180,25 @@ class LocalDropController:
             self.window.emit("drop_notice", "dropClipboardEmpty")
             return
         self.handle({"action": "drop_send_text", "text": text})
+
+    def _clip_pushed(self, clipboard, result) -> None:
+        if self.window.closing:
+            return
+        try:
+            text = clipboard.read_text_finish(result)
+        except GLib.Error:
+            self.window.emit("drop_notice", "dropClipboardError")
+            return
+        try:
+            self.server.set_clipboard(text or "", sender="laptop")
+        except UnicodeError:
+            self.window.emit("drop_notice", "dropClipboardError")
+            return
+        except ValueError:
+            self.window.emit("drop_notice", "dropClipboardEmpty")
+            return
+        self.push_state()
+        self.window.emit("drop_notice", "dropClipPushed")
 
     def handle(self, data: dict) -> None:
         action = data["action"]
@@ -185,7 +217,9 @@ class LocalDropController:
         elif action == "drop_pick_files":
             self._pick(False)
         elif action == "drop_set_ip":
-            self.window.emit("drop", self.server.set_lan_ip(data["ip"]))
+            snap = self.server.set_lan_ip(data["ip"])
+            snap["auto_copy_clipboard"] = self.auto_copy_clipboard
+            self.window.emit("drop", snap)
         elif action == "drop_pick_dir":
             self._pick(True)
         elif action == "drop_share_paths":
@@ -217,6 +251,17 @@ class LocalDropController:
             threading.Thread(target=proc.wait, daemon=True).start()
         elif action == "drop_paste_send":
             self.window.get_clipboard().read_text_async(None, self._paste_and_send)
+        elif action == "drop_clip_push":
+            self.window.get_clipboard().read_text_async(None, self._clip_pushed)
+        elif action == "drop_clip_copy":
+            if self.server.clipboard_text:
+                self.window.get_clipboard().set(self.server.clipboard_text)
+                self.window.emit("drop_notice", "dropClipCopied")
+            else:
+                self.window.emit("drop_notice", "dropClipboardEmpty")
+        elif action == "drop_clip_auto":
+            self.auto_copy_clipboard = bool(data.get("enabled"))
+            self.push_state()
         elif action == "drop_send_text":
             note = self.server.add_text(data["text"], sender="laptop")
             self.window.log(f"[Local Drop] -> {note['text'][:80]}")

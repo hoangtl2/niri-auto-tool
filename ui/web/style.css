@@ -1115,6 +1115,19 @@ body.dragging-page, body.dragging-page * { cursor: grabbing !important; user-sel
 .drop-meta small { font-size: 11px; color: var(--muted); }
 .drop-note-head { display: flex; align-items: center; gap: 8px; }
 .drop-note-body { font-size: 12.5px; overflow-wrap: anywhere; white-space: pre-wrap; margin-top: 2px; }
+.drop-clip-card { display: grid; gap: 10px; }
+.drop-clip-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.drop-clip-head h3 { margin: 0; }
+.drop-clip-well {
+  background: var(--inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  box-shadow: inset 0 1px 0 var(--specular);
+}
+#dropClipPreview { max-height: 5.92em; overflow: auto; margin: 0; user-select: text; }
+#dropClipMeta { margin-bottom: 5px; }
+.drop-clip-actions { flex-wrap: wrap; }
 #dropTransfer { margin-top: 12px; }
 .drop-transfer-info { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; }
 #dropTransfer .track { position: static; margin-top: 4px; border-radius: 3px; }

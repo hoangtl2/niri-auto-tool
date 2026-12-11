@@ -145,6 +145,27 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
     }));
   }
 
+  function renderClipboard(clip, autoCopy) {
+    const text = clip?.text || "";
+    const preview = byId("dropClipPreview");
+    if (preview) {
+      preview.textContent = text.length > 360 ? text.slice(0, 360) + "…" : text || I18N.t("dropClipEmpty");
+      preview.classList.toggle("muted", !text);
+    }
+    const meta = byId("dropClipMeta");
+    if (meta) meta.hidden = !text;
+    const sender = byId("dropClipSender");
+    if (sender && text) {
+      const fromPhone = clip.sender === "phone";
+      sender.classList.toggle("ok", fromPhone);
+      sender.textContent = fromPhone ? I18N.t("dropFromPhone") : I18N.t("dropFromLaptop");
+    }
+    const time = byId("dropClipTime");
+    if (time) time.textContent = clip?.updated_at || "";
+    if (clipCopy) clipCopy.disabled = !text;
+    if (clipAuto) clipAuto.checked = !!autoCopy;
+  }
+
   function renderTransfer(transfer) {
     byId("dropTransfer").hidden = !transfer?.active;
     if (!transfer?.active) return;
@@ -205,12 +226,13 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
       : I18N.t("dropQrIdleHint");
 
     byId("dropDir").value = s.save_dir || "";
-    byId("dropClear").disabled = !s.received.length && !s.notes.length;
+    byId("dropClear").disabled = !s.received.length && !s.notes.length && !s.clipboard?.text;
 
     renderTransfer(s.transfer);
     byId("dropClearShared").disabled = !s.shared.length;
     renderShared(s.shared);
     renderReceived(s.received);
+    renderClipboard(s.clipboard, s.auto_copy_clipboard);
     renderNotes(s.notes);
   }
 
@@ -226,6 +248,12 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
   byId("dropPickFiles").onclick = () => send("drop_pick_files");
   byId("dropClear").onclick = () => send("drop_clear_history");
   byId("dropPasteSend").onclick = () => send("drop_paste_send");
+  const clipPush = byId("dropClipPush");
+  const clipCopy = byId("dropClipCopy");
+  const clipAuto = byId("dropClipAuto");
+  if (clipPush) clipPush.onclick = () => send("drop_clip_push");
+  if (clipCopy) clipCopy.onclick = () => send("drop_clip_copy");
+  if (clipAuto) clipAuto.onchange = () => send("drop_clip_auto", {enabled: clipAuto.checked});
   byId("dropSendText").onclick = () => {
     const area = byId("dropTextInput");
     const text = area.value.trim();
