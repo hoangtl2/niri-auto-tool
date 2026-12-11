@@ -1,5 +1,6 @@
 """Rules, scheduler timing and Drive preview tests with no network activity."""
 
+import asyncio
 import base64
 import io
 import json
@@ -8,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 from PIL import Image
 
@@ -515,3 +516,82 @@ class DriveTests(unittest.TestCase):
         self.worker._run("mock", self.cfg, "")
         self.assertIn("đăng nhập", self.events[-1][1])
         self.browser.close.assert_awaited_once()
+
+    def test_parse_page_range(self):
+        self.assertEqual(drive.parse_page_range(" \t", 4), [0, 1, 2, 3])
+        self.assertEqual(drive.parse_page_range("8-4, 2;2-3\n12", 5), [1, 2, 3, 4])
+        for spec in ("0", "2-0", "1 - 3", "1-2-3", "a", "1.5", "9,2-0"):
+            with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, "Khoảng trang không hợp lệ"):
+                drive.parse_page_range(spec, 5)
+        for spec in ("6, 7-9", ",;"):
+            with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, "Không có trang nào"):
+                drive.parse_page_range(spec, 5)
+
+    def test_extract_gdrive_queue(self):
+        first, second, third = "document_001", "document_002", "document_003"
+        url = f"https://drive.google.com/file/d/{first}/view"
+        self.assertEqual(drive.extract_gdrive_queue(f"{url}\n{second}, {first}\t{third}"),
+                         [first, second, third])
+        for raw in (" , \n", f"{first} bad", f"{first},https://[bad"):
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "ID Google Drive không hợp lệ"):
+                drive.extract_gdrive_queue(raw)
+
+    def test_page_retry_recovers_after_transient_failures(self):
+        pages = self.page.locator.return_value
+        scroll = pages.nth.return_value.scroll_into_view_if_needed
+        scroll.side_effect = [TimeoutError(), None, None]
+        self.page.evaluate.side_effect = [RuntimeError("Transient render error"), self.page.evaluate.return_value]
+        with patch.object(drive.asyncio, "sleep", new_callable=AsyncMock) as sleep:
+            self.worker._run("mock", self.cfg, "", page_range="1")
+
+        self.assertEqual(scroll.await_count, 3)
+        self.assertEqual(sleep.await_args_list, [call(.25), call(.5), call(1)])
+        self.assertEqual(sum("thử lại" in v for k, v in self.events if k == "stage"), 2)
+        self.assertEqual(self.events[-1][0], "complete")
+        self.assertEqual(self.events[-1][1]["pages"], 1)
+
+    def test_page_cancel_skips_retries(self):
+        self.page.evaluate.side_effect = asyncio.CancelledError()
+        with patch.object(drive.asyncio, "sleep", new_callable=AsyncMock) as sleep:
+            self.worker._run("mock", self.cfg, "")
+        self.page.evaluate.assert_awaited_once()
+        sleep.assert_awaited_once_with(.25)
+        self.assertEqual(self.events[-1], ("cancelled", None))
+        self.assertFalse(list(self.folder.iterdir()))
+
+    def test_download_only_selected_pages(self):
+        self.page.locator.return_value.count.return_value = 6
+        self.worker._run("mock", self.cfg, "Selected", page_range="6,4-3,4")
+        self.assertEqual(self.page.evaluate.await_args_list,
+                         [call(drive.EXTRACT, [drive.PAGE, i]) for i in (2, 3, 5)])
+        progress = [(v["current_page"], v["total_pages"]) for k, v in self.events if k == "progress"]
+        self.assertEqual(progress, [(0, 3), (1, 3), (2, 3), (3, 3)])
+        event, result = self.events[-1]
+        self.assertEqual(event, "complete", result)
+        self.assertEqual(set(result), {"path", "name", "pages", "size_mb", "timestamp"})
+        info = subprocess.check_output(["pdfinfo", result["path"]], text=True)
+        self.assertRegex(info, r"Pages:\s+3\b")
+
+    def test_queue_continues_after_item_failure(self):
+        file_ids = ["document_001", "document_002", "document_003"]
+        self.page.goto.side_effect = [None, RuntimeError("Preview unavailable"), None]
+        self.worker.start("\n".join(file_ids), self.cfg, "Custom", page_range="2")
+        self.worker._thread.join()
+
+        self.factory.return_value.__aenter__.return_value.chromium.launch.assert_awaited_once()
+        self.browser.close.assert_awaited_once()
+        self.assertEqual(self.page.close.await_count, 3)
+        self.assertEqual([c.args[0] for c in self.page.goto.await_args_list],
+                         [f"https://drive.google.com/file/d/{file_id}/preview" for file_id in file_ids])
+        errors = [v for k, v in self.events if k == "item_error"]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("#2/3", errors[0])
+        self.assertIn("Preview unavailable", errors[0])
+        items = [v for k, v in self.events if k == "item_complete"]
+        self.assertEqual([item["name"] for item in items], ["Bài học.pdf", "Bài học (1).pdf"])
+        self.assertTrue(all(item["pages"] == 1 and Path(item["path"]).is_file() for item in items))
+        completed_pages = [v for k, v in self.events if k == "progress" and v["current_page"] == 1]
+        self.assertEqual([(v["queue_index"], v["queue_total"], v["queue_failed"], v["total_pages"])
+                          for v in completed_pages], [(1, 3, 0, 1), (3, 3, 1, 1)])
+        self.assertEqual(self.events[-1], ("complete", dict(queue_total=3, saved=2, failed=1,
+                                                           items=items, name="2/3 PDF")))

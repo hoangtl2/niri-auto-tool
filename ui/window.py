@@ -21,7 +21,7 @@ gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit
 
 from core.autoclick import AutoClickWorker, detect_click_backend, list_niri_windows
-from core.gdrive_pdf import GDriveDownloadWorker, extract_gdrive_file_id, open_saved
+from core.gdrive_pdf import GDRIVE_QUEUE_SEPARATOR, GDriveDownloadWorker, extract_gdrive_file_id, open_saved
 from core.config import ChatRule, load_config, save_config
 from core.ipc import IPCServer, status
 from core.vesktop_cdp import (
@@ -423,11 +423,16 @@ class MainWindow(Adw.ApplicationWindow):
     def drive_action(self, data):
         action = data["action"]
         if action == "identify":
-            try:
-                value = extract_gdrive_file_id(data["raw"])
-            except ValueError:
-                value = ""
-            self.emit("fileId", value)
+            valid_ids = {}
+            invalid = 0
+            for token in GDRIVE_QUEUE_SEPARATOR.split(data["raw"]):
+                if not token:
+                    continue
+                try:
+                    valid_ids[extract_gdrive_file_id(token)] = None
+                except ValueError:
+                    invalid += 1
+            self.emit("fileId", dict(count=len(valid_ids), first=next(iter(valid_ids), ""), invalid=invalid))
         elif action == "paste":
             self.get_clipboard().read_text_async(None, self.pasted)
         elif action == "open":
@@ -442,7 +447,8 @@ class MainWindow(Adw.ApplicationWindow):
         elif not self.download["running"]:
             if not self.cfg.gdrive.output_dir.strip():
                 raise ValueError(self.tr("Chọn thư mục lưu.", "Select an output folder."))
-            self.drive.start(data["raw"], deepcopy(self.cfg.gdrive), data["filename"])
+            self.drive.start(data["raw"], deepcopy(self.cfg.gdrive), data["filename"],
+                             page_range=str(data.get("page_range", "")))
             self.download = dict(running=True, stage=self.tr("Mở liên kết…", "Opening link…"))
 
     def pasted(self, clipboard, result):
@@ -454,21 +460,32 @@ class MainWindow(Adw.ApplicationWindow):
     def drive_event(self, event, value):
         if self.closing:
             return
+        saved_text = ""
+        if event == "item_complete" or (event == "complete" and "path" in value):
+            recent = self.cfg.gdrive.recent_downloads
+            recent.insert(0, value)
+            del recent[10:]
+            save_config(self.cfg)
+            self.emit("recent", recent)
+            saved_text = self.tr("Đã lưu ", "Saved ") + value["name"]
+
         if event == "progress":
             self.download.update(value)
         elif event == "stage":
             self.download["stage"] = value
+        elif event == "item_complete":
+            self.log(saved_text)
+        elif event == "item_error":
+            self.download["queue_failed"] = self.download.get("queue_failed", 0) + 1
+            self.log(value, True)
         else:
             self.download.update(running=False, result=event)
-            if event == "complete":
-                recent = self.cfg.gdrive.recent_downloads
-                recent.insert(0, value)
-                del recent[10:]
-                save_config(self.cfg)
-                self.emit("recent", recent)
-                text = self.tr("Đã lưu ", "Saved ") + value["name"]
+            if event == "complete" and "items" in value:
+                name, failed = value["name"], value["failed"]
+                self.download["queue_failed"] = failed
+                text = self.tr(f"Đã lưu {name} · {failed} lỗi", f"Saved {name} · {failed} failed")
             else:
-                text = value or self.tr("Đã hủy tải PDF.", "PDF download cancelled.")
+                text = saved_text or value or self.tr("Đã hủy tải PDF.", "PDF download cancelled.")
             self.download["stage"] = text
             self.log(text, event == "error")
             if event != "cancelled":

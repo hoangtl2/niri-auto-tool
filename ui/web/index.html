@@ -207,7 +207,7 @@
           <button id="download" class="primary">Tải PDF</button>
         </div>
         <div class="drive-url-row">
-          <input id="url" data-i18n-ph="urlPh" placeholder="Liên kết Google Drive hoặc ID tệp">
+          <textarea id="url" rows="2" data-i18n-ph="urlPh" data-i18n-aria="urlPh" placeholder="Liên kết Google Drive hoặc ID tệp, mỗi dòng một mục"></textarea>
           <button id="paste" data-i18n="paste">Dán</button>
         </div>
         <div class="drive-meta-row">
@@ -223,6 +223,7 @@
           <h3 data-i18n="linkOptions">Tùy chọn lưu</h3>
           <label><span data-i18n="outputDir">Thư mục lưu</span><input data-field="gdrive.output_dir" placeholder="~/Downloads"></label>
           <label><span data-i18n="pdfTitleOpt">Tên PDF (tùy chọn)</span><input id="filename" data-i18n-ph="pdfTitlePh" placeholder="Dùng tên tài liệu gốc"></label>
+          <label><span data-i18n="drivePageRange"></span><input id="drivePageRange" data-i18n-ph="drivePageRangePh" maxlength="100"></label>
           <div class="choices"><button data-scale="2" data-i18n="scaleHigh">2x Nét cao</button><button data-scale="1" data-i18n="scaleFast">1x Nhanh &amp; nhẹ</button></div>
         </section>
         <section class="glass-panel">

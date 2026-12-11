@@ -18,7 +18,7 @@ NEW_TOOLS_CREATED: 0/4
 - [x] DONE 2.5 Auto Click: Double-click / Hold / Auto Key modes
 
 ## Round 3 — Drive Download & PDF Studio v3
-- [ ] 3.1 Drive Download: multi-link queue, per-page retry on network error, page range selection
+- [x] DONE 3.1 Drive Download: multi-link queue, per-page retry on network error, page range selection
 - [ ] 3.2 PDF Studio: Clean Scan / Grayscale filter
 - [ ] 3.3 PDF Studio: PDF password protect / unlock via `gs`
 - [ ] 3.4 PDF Studio: N-up merge (2-in-1 / 4-in-1) & insert blank page

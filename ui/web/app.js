@@ -576,26 +576,33 @@ let downloading = false;
 $("#url").oninput = () => send("identify", {raw: $("#url").value});
 $("#paste").onclick = () => send("paste");
 $("#download").onclick = () => send(downloading ? "cancel" : "drive",
-  {raw: $("#url").value, filename: $("#filename").value});
+  {raw: $("#url").value, filename: $("#filename").value, page_range: $("#drivePageRange").value});
 for (const b of all("[data-scale]")) b.onclick = () => edit("gdrive", "scale_factor", Number(b.dataset.scale));
 function renderFileId() {
-  $("#fileId").hidden = !$("#url").value;
-  $("#fileId").textContent = fileIdRaw ? "ID · " + fileIdRaw : I18N.t("invalidLink");
+  const {count, first, invalid} = fileIdRaw;
+  $("#fileId").hidden = !$("#url").value.trim();
+  if (invalid || !count) $("#fileId").textContent = I18N.t("invalidLink");
+  else if (count === 1) $("#fileId").textContent = "ID · " + first;
+  else $("#fileId").textContent = I18N.t("driveQueueCount", {n: count});
 }
 function driveStateLabel(d) {
   if (d.running) return I18N.t("stateDownloading");
   const key = {complete: "stateComplete", error: "stateError", cancelled: "stateCancelled"}[d.result];
   return I18N.t(key || "stateReady");
 }
+function driveProgress(d, separator = "/") {
+  const pages = (d.current_page || 0) + separator + (d.total_pages || 0);
+  return d.queue_total > 1 ? `#${d.queue_index}/${d.queue_total} · ${pages}` : pages;
+}
 function renderDrivePill(d) {
   $("#drivePill").hidden = !d.running;
-  $("#drivePill").textContent = "Drive · " + (d.current_page || 0) + "/" + (d.total_pages || 0);
+  $("#drivePill").textContent = "Drive · " + driveProgress(d);
 }
 function renderDrive(d) {
   downloading = d.running;
   $("#drive .hero .pill").textContent = driveStateLabel(d);
   $("#drive .hero .pill").className = "pill " + (d.running || d.result === "complete" ? "ok" : d.result === "error" ? "error" : "");
-  $("#drive .metrics b").textContent = (d.current_page || 0) + " / " + (d.total_pages || 0);
+  $("#drive .metrics b").textContent = driveProgress(d, d.queue_total > 1 ? "/" : " / ");
   $("#stage").textContent = d.stage || I18N.t("driveIdleStage");
   $("#doc").textContent = d.doc_name || "";
   $("#drive .track div").style.width = (d.total_pages ? 100 * d.current_page / d.total_pages : 0) + "%";
@@ -940,7 +947,13 @@ window.receive = (event, data) => {
     if (current === "drive") recent(data);
     else driveRecentDirty = true;
   }
-  if (event === "paste") { $("#url").value = data; $("#url").oninput(); }
+  if (event === "paste") {
+    const url = $("#url");
+    if (data.trim() && !url.disabled) {
+      url.value = url.value.trim() ? url.value.trimEnd() + "\n" + data : data;
+      url.oninput();
+    }
+  }
   if (event === "fileId") {
     fileIdRaw = data;
     if (current === "drive") renderFileId();
