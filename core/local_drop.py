@@ -13,7 +13,6 @@ import subprocess
 import threading
 import time
 import urllib.parse
-import zipfile
 from collections import OrderedDict, deque
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -1318,6 +1317,8 @@ class LocalDropServer:
                         path = Path(tmp) / "bundle.zip"
                         used = set()
                         try:
+                            import zipfile
+
                             with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED, strict_timestamps=False) as archive:
                                 for item in items:
                                     base = Path(sanitize_drop_filename(item.name))

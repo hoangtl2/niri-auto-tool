@@ -1039,3 +1039,21 @@ class LowMemoryWindowTests(unittest.TestCase):
             add_poll.assert_called_once()
             self.assertEqual(win.poll, 202)
             self.assertEqual(win.timer, 101)
+
+    def test_startup_defers_heavy_optional_modules(self):
+        import sys
+
+        core_probe = (
+            "import json, sys, core.vesktop_cdp, core.gdrive_pdf, core.local_drop, "
+            "core.media_studio, core.screen_ocr, core.clipboard_vault;"
+            "heavy = [m for m in ('PIL', 'playwright', 'websockets', 'asyncio', 'zipfile') if m in sys.modules];"
+            "print(json.dumps(heavy))"
+        )
+        ui_probe = (
+            "import json, sys, ui.window;"
+            "heavy = [m for m in ('PIL', 'playwright', 'websockets', 'zipfile') if m in sys.modules];"
+            "print(json.dumps(heavy))"
+        )
+        for probe in (core_probe, ui_probe):
+            out = subprocess.check_output([sys.executable, "-c", probe], text=True)
+            self.assertEqual(json.loads(out), [])

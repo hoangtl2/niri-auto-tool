@@ -1,6 +1,5 @@
 """Render accessible Google Drive preview pages into a local PDF."""
 
-import asyncio
 import base64
 import io
 import os
@@ -15,6 +14,20 @@ from urllib.parse import parse_qs, urlsplit
 
 from .config import GDriveConfig
 from .pdf_studio import _candidates, _run
+
+
+def _asyncio():
+    mod = globals().get("asyncio")
+    if mod is None:
+        import asyncio as mod
+        globals()["asyncio"] = mod
+    return mod
+
+
+def __getattr__(name: str):
+    if name == "asyncio":
+        return _asyncio()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 MERGE_CHUNK_SIZE = 64
 GDRIVE_QUEUE_SEPARATOR = re.compile(r"[,\s]+")
@@ -39,7 +52,7 @@ def extract_gdrive_file_id(raw: str) -> str:
     value = raw.strip()
     url = urlsplit(value)
     if url.scheme in ("http", "https") and url.hostname == "drive.google.com":
-        match = re.fullmatch(r"/file/d/([^/]+)(?:/(?:view|preview))?/?", url.path)
+        match = re.fullmatch(r"(?:/u/\d+)?/file/d/([^/]+)(?:/(?:view|preview|edit))?/?", url.path)
         value = match[1] if match else parse_qs(url.query).get("id", [""])[0]
     if not re.fullmatch(r"[A-Za-z0-9_-]{10,200}", value):
         raise ValueError(INVALID_DRIVE_LINK)
@@ -131,7 +144,7 @@ class GDriveDownloadWorker:
 
     def _check(self):
         if self._stop.is_set():
-            raise asyncio.CancelledError()
+            raise _asyncio().CancelledError()
 
     def _run(self, file_id, cfg, filename, page_range="", max_page_retries: int = 3):
         self._finish(self._download(file_id, cfg, filename, page_range, max_page_retries))
@@ -140,6 +153,7 @@ class GDriveDownloadWorker:
         self._finish(self._download_queue(file_ids, cfg, page_range, max_page_retries))
 
     def _finish(self, download):
+        asyncio = _asyncio()
         try:
             event, value = asyncio.run(download)
         except asyncio.CancelledError:
@@ -226,7 +240,7 @@ class GDriveDownloadWorker:
 
     async def _read_item(self, *args, **kwargs):
         self._check()
-        self._reading = asyncio.create_task(self._read_pages(*args, **kwargs))
+        self._reading = _asyncio().create_task(self._read_pages(*args, **kwargs))
         try:
             return await self._reading
         finally:
@@ -254,6 +268,7 @@ class GDriveDownloadWorker:
                 raise ValueError("Không tìm thấy trang. Tài liệu có thể yêu cầu đăng nhập Google.") from exc
             # Drive inserts its page containers in batches after the viewer appears.
             total = await pages.count()
+            asyncio = _asyncio()
             for _ in range(10):
                 await asyncio.sleep(.25)
                 count = await pages.count()

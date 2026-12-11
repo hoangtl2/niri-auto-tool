@@ -6,7 +6,6 @@ over CDP without stealing window focus or moving the user's pointer on Niri/Wayl
 
 from __future__ import annotations
 
-import asyncio
 import json
 import random
 import re
@@ -18,17 +17,48 @@ import time
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
-from websockets.exceptions import WebSocketException
 from dataclasses import dataclass, replace
 from copy import deepcopy
 from functools import lru_cache
 from time import monotonic
 from typing import Callable
 
-import websockets
-
 from .duration import Duration
 from .config import ChatConfig, ChatRule
+
+
+def _asyncio():
+    mod = globals().get("asyncio")
+    if mod is None:
+        import asyncio as mod
+        globals()["asyncio"] = mod
+    return mod
+
+
+def _websockets():
+    mod = globals().get("websockets")
+    if mod is None:
+        import websockets as mod
+        globals()["websockets"] = mod
+    return mod
+
+
+def _ws_exception():
+    exc = globals().get("WebSocketException")
+    if exc is None:
+        from websockets.exceptions import WebSocketException as exc
+        globals()["WebSocketException"] = exc
+    return exc
+
+
+def __getattr__(name: str):
+    if name == "asyncio":
+        return _asyncio()
+    if name == "websockets":
+        return _websockets()
+    if name == "WebSocketException":
+        return _ws_exception()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def render_message_template(template: str, count: int, now: datetime | None = None) -> str:
@@ -246,7 +276,7 @@ class _CdpSession:
         self._ws = None
 
     async def __aenter__(self) -> "_CdpSession":
-        self._ws = await websockets.connect(self._ws_url, max_size=4 * 1024 * 1024)
+        self._ws = await _websockets().connect(self._ws_url, max_size=4 * 1024 * 1024)
         return self
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
@@ -273,7 +303,7 @@ class _CdpSession:
                         raise CdpError(f"CDP {method} lỗi: {data['error'].get('message', data['error'])}")
                     return data.get("result", {})
 
-        return await asyncio.wait_for(_wait_response(), timeout=timeout)
+        return await _asyncio().wait_for(_wait_response(), timeout=timeout)
 
 
 _FOCUS_TEXTBOX_JS = r"""
@@ -384,7 +414,7 @@ def read_vesktop_recent_messages(
     """Synchronous wrapper around read_vesktop_recent_messages_async."""
     if client := _active_client(host, port):
         return client.read_recent()
-    return asyncio.run(read_vesktop_recent_messages_async(host=host, port=port))
+    return _asyncio().run(read_vesktop_recent_messages_async(host=host, port=port))
 
 
 async def send_vesktop_message_async(
@@ -420,6 +450,7 @@ async def _send_on_session(cdp, target_title, text, expected_channel: str = ""):
         raise ChannelMismatchError(f"Đang chờ kênh {expected_channel!r} (kênh hiện tại: {channel!r}).")
 
     # Primary method: native Chromium Input.insertText (handles Vietnamese Unicode cleanly)
+    asyncio = _asyncio()
     await cdp.call("Input.insertText", {"text": text})
     await asyncio.sleep(0.06)
 
@@ -458,7 +489,7 @@ def send_vesktop_message(
     """Synchronous wrapper around send_vesktop_message_async."""
     if client := _active_client(host, port):
         return client.send(message, expected_channel=expected_channel)
-    return asyncio.run(send_vesktop_message_async(
+    return _asyncio().run(send_vesktop_message_async(
         message=message, host=host, port=port, expected_channel=expected_channel,
     ))
 
@@ -467,7 +498,7 @@ class PersistentCdpClient:
     def __init__(self, host, port):
         self.host = host
         self.port = port
-        self.runner = asyncio.Runner()
+        self.runner = _asyncio().Runner()
         self.target = self.session = None
 
     async def _disconnect(self):
@@ -476,7 +507,7 @@ class PersistentCdpClient:
         if session is not None:
             try:
                 await session.__aexit__(None, None, None)
-            except (OSError, WebSocketException):
+            except (OSError, _ws_exception()):
                 pass
 
     async def _invoke(self, operation, *args):
@@ -489,7 +520,7 @@ class PersistentCdpClient:
                 return await operation(self.session, self.target.title, *args)
             except ChannelMismatchError:
                 raise
-            except (OSError, WebSocketException, CdpError):
+            except (OSError, _ws_exception(), CdpError):
                 await self._disconnect()
                 if attempt:
                     raise

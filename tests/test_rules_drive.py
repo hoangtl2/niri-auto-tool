@@ -530,7 +530,9 @@ class DriveTests(unittest.TestCase):
     def test_extract_gdrive_queue(self):
         first, second, third = "document_001", "document_002", "document_003"
         url = f"https://drive.google.com/file/d/{first}/view"
-        self.assertEqual(drive.extract_gdrive_queue(f"{url}\n{second}, {first}\t{third}"),
+        user_url = f"https://drive.google.com/u/0/file/d/{second}/edit?usp=sharing"
+        query_url = f"https://drive.google.com/open?id={second}"
+        self.assertEqual(drive.extract_gdrive_queue(f"{url}\n{user_url}\n{query_url}, {first}\t{third}"),
                          [first, second, third])
         for raw in (" , \n", f"{first} bad", f"{first},https://[bad"):
             with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "ID Google Drive không hợp lệ"):

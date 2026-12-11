@@ -52,7 +52,7 @@ NEW_TOOLS_CREATED: 3/4
 - [x] DONE 8.2 Liquid Glass Vault UI (`Ctrl+8`), Command Palette & Local Drop bridge
 
 ## Round 9 — Startup Speed, UX Depth & Edge-Case Hardening
-- [ ] 9.1 Lazy heavy-module imports & faster startup + PDF Studio / Drive edge-case polish
+- [x] DONE 9.1 Lazy heavy-module imports & faster startup + PDF Studio / Drive edge-case polish
 - [ ] 9.2 Auto Chat / Auto Click ergonomics, quick profiles & accessibility polish
 
 ## Audit 3 (After Round 9)
