@@ -29,6 +29,8 @@ class LocalDropController:
             save_dir=Path(save_dir) if save_dir.strip() else Path.home() / "Downloads" / "LocalDrop",
             on_event=lambda event, payload: GLib.idle_add(self._on_server_event, event, payload),
             lang=cfg.lang if isinstance(cfg, AppConfig) else "vi",
+            require_pin=cfg.drop.require_pin if isinstance(cfg, AppConfig) else False,
+            approve_clients=cfg.drop.approve_clients if isinstance(cfg, AppConfig) else False,
         )
 
     @property
@@ -136,7 +138,15 @@ class LocalDropController:
         if event == "transfer_progress":
             self.window.emit("drop_transfer", payload)
             return
-        if event == "received_file":
+        if event == "client_pending":
+            send_desktop_notification(
+                self.window.tr("Local Drop · Yêu cầu kết nối", "Local Drop · Connection Request"),
+                self.window.tr(f"Thiết bị {payload['ip']} đang chờ phê duyệt.",
+                               f"Device {payload['ip']} is waiting for approval."),
+                app=self.window.get_application(),
+                notification_id=f"drop-client-{payload['id']}",
+            )
+        elif event == "received_file":
             name = payload.get("name", "")
             self.window.log(f"[Local Drop] + {name}")
             send_desktop_notification(
@@ -214,6 +224,25 @@ class LocalDropController:
             self.window.publish()
         elif action == "drop_toggle":
             self.handle({"action": "drop_stop" if self.is_running else "drop_start"})
+        elif action == "drop_set_security":
+            settings = {key: data[key] for key in ("require_pin", "approve_clients")
+                        if isinstance(data.get(key), bool)}
+            self.server.set_security(**settings)
+            cfg = getattr(self.window, "cfg", None)
+            if isinstance(cfg, AppConfig):
+                cfg.drop.require_pin = self.server.require_pin
+                cfg.drop.approve_clients = self.server.approve_clients
+                save_config(cfg)
+            self.push_state()
+        elif action == "drop_regen_pin":
+            self.server.regenerate_pin()
+            self.push_state()
+        elif action in ("drop_approve_client", "drop_deny_client"):
+            if action == "drop_approve_client":
+                self.server.approve_client(data["id"])
+            else:
+                self.server.deny_client(data["id"])
+            self.push_state()
         elif action == "drop_pick_files":
             self._pick(False)
         elif action == "drop_set_ip":

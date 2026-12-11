@@ -403,6 +403,29 @@
             </div>
           </section>
 
+          <section class="glass-panel drop-security" aria-labelledby="dropSecurityHeading">
+            <h3 id="dropSecurityHeading" data-i18n="dropSecurityHeading"></h3>
+            <label class="switch-row">
+              <input id="dropRequirePin" type="checkbox" role="switch">
+              <span data-i18n="dropRequirePin"></span>
+            </label>
+            <div id="dropPinRow" class="actions drop-pin-row" hidden>
+              <span data-i18n="dropPinLabel"></span>
+              <strong id="dropPinCode" class="mono"></strong>
+              <button id="dropRegenPin" type="button" data-i18n="dropRegenPin"></button>
+            </div>
+            <label class="switch-row">
+              <input id="dropApproveClients" type="checkbox" role="switch">
+              <span data-i18n="dropApproveClients"></span>
+            </label>
+            <div id="dropClientLists" hidden>
+              <h4 data-i18n="dropPendingClients"></h4>
+              <div id="dropPendingList" class="drop-list"></div>
+              <h4 data-i18n="dropApprovedClients"></h4>
+              <div id="dropApprovedList" class="drop-list"></div>
+            </div>
+          </section>
+
           <section class="glass-panel">
             <h3>
               <i data-icon="send"></i>

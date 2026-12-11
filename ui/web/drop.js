@@ -182,6 +182,47 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
     pill.textContent = I18N.t("dropHeaderPill", {n: s?.received.length ?? 0});
   }
 
+  function renderClients(listId, clients, pending) {
+    const box = byId(listId);
+    if (!clients.length) {
+      clearEl(box, I18N.t("dropNoClients"));
+      return;
+    }
+    box.replaceChildren(...clients.map(client => {
+      const row = document.createElement("div");
+      row.className = "actions drop-row";
+      const meta = document.createElement("div");
+      meta.className = "drop-meta";
+      const ip = document.createElement("strong");
+      ip.textContent = client.ip;
+      const agent = document.createElement("small");
+      agent.textContent = client.agent;
+      meta.append(ip, agent);
+      row.append(meta);
+      if (pending) {
+        const approve = document.createElement("button");
+        approve.textContent = I18N.t("dropApproveClient");
+        approve.onclick = () => send("drop_approve_client", {id: client.id});
+        row.append(approve);
+      }
+      const deny = document.createElement("button");
+      deny.textContent = I18N.t(pending ? "dropDenyClient" : "dropRevokeClient");
+      deny.onclick = () => send("drop_deny_client", {id: client.id});
+      row.append(deny);
+      return row;
+    }));
+  }
+
+  function renderSecurity(s) {
+    byId("dropRequirePin").checked = !!s.require_pin;
+    byId("dropApproveClients").checked = !!s.approve_clients;
+    byId("dropPinRow").hidden = !s.require_pin || !s.pin_code;
+    byId("dropPinCode").textContent = s.require_pin ? s.pin_code || "" : "";
+    byId("dropClientLists").hidden = !s.approve_clients;
+    renderClients("dropPendingList", s.pending_clients || [], true);
+    renderClients("dropApprovedList", s.approved_clients || [], false);
+  }
+
   function render() {
     const s = lastSnap || {
       running: false, url: "", qr_data_url: "", save_dir: "~/Downloads/LocalDrop",
@@ -229,6 +270,7 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
     byId("dropClear").disabled = !s.received.length && !s.notes.length && !s.clipboard?.text;
 
     renderTransfer(s.transfer);
+    renderSecurity(s);
     byId("dropClearShared").disabled = !s.shared.length;
     renderShared(s.shared);
     renderReceived(s.received);
@@ -237,6 +279,9 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
   }
 
   byId("dropToggle").onclick = () => send("drop_toggle");
+  byId("dropRequirePin").onchange = e => send("drop_set_security", {require_pin: e.target.checked});
+  byId("dropApproveClients").onchange = e => send("drop_set_security", {approve_clients: e.target.checked});
+  byId("dropRegenPin").onclick = () => send("drop_regen_pin");
   byId("copyDropUrl").onclick = () => {
     const url = byId("dropUrl").textContent;
     if (url) send("copy", {text: url});

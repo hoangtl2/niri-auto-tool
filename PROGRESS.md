@@ -29,7 +29,7 @@ NEW_TOOLS_CREATED: 0/4
 ## Round 4 — Local Drop v3
 - [x] DONE 4.1 Image/PDF preview thumbnails
 - [x] DONE 4.2 1-tap Clipboard sync
-- [ ] 4.3 PIN protection / connection approval mode for public Wi-Fi
+- [x] DONE 4.3 PIN protection / connection approval mode for public Wi-Fi
 
 ## Round 5 — New Tool #1: Image / Media Studio (NEW_TOOLS_CREATED -> 1/4)
 - [ ] 5.1 Batch image compress/convert (PNG/JPG/WebP/AVIF), resize, strip EXIF

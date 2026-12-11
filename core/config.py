@@ -102,6 +102,8 @@ class StudioConfig:
 @dataclass
 class DropConfig:
     save_dir: str = field(default_factory=lambda: str(Path.home() / "Downloads" / "LocalDrop"))
+    require_pin: bool = False
+    approve_clients: bool = False
 
 
 @dataclass
@@ -249,9 +251,12 @@ def load_config(path: Path = CONFIG_FILE) -> AppConfig:
         if isinstance(output_dir, str) and output_dir.strip():
             cfg.studio.output_dir = output_dir
         drop = raw.get("drop", {})
-        save_dir = drop.get("save_dir") if isinstance(drop, dict) else None
-        if isinstance(save_dir, str) and save_dir.strip():
-            cfg.drop.save_dir = save_dir
+        if isinstance(drop, dict):
+            save_dir = drop.get("save_dir")
+            if isinstance(save_dir, str) and save_dir.strip():
+                cfg.drop.save_dir = save_dir
+            cfg.drop.require_pin = drop.get("require_pin") is True
+            cfg.drop.approve_clients = drop.get("approve_clients") is True
         if "presets" not in raw:
             return cfg
         cfg.background = raw.get("background") is True

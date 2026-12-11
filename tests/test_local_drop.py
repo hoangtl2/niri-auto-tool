@@ -147,6 +147,151 @@ class LocalDropServerTests(unittest.TestCase):
         jar = http.cookiejar.CookieJar()
         return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 
+    def _pin(self, opener, pin):
+        return opener.open(self.base + "/api/pin", json.dumps({"pin": pin}).encode(), timeout=2)
+
+    def _auth_status(self, opener):
+        with opener.open(self.base + "/api/auth/status", timeout=2) as response:
+            return json.load(response)
+
+    def _assert_protected_routes(self, opener, reason):
+        for route, body in (
+            ("/api/state", None), ("/api/clipboard", None), ("/api/events", None),
+            ("/api/upload", b"file"), ("/api/text", b'{"text":"note"}'), ("/api/clipboard", b"{}"),
+            ("/api/thumb/shared/0123456789ab", None), ("/api/thumb/received/0123456789ab", None),
+            ("/api/download/file", None), ("/api/download-all.zip", None),
+        ):
+            with self.subTest(route=route, reason=reason):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    opener.open(self.base + route, body, timeout=2)
+                with caught.exception as response:
+                    self.assertEqual(response.code, 403)
+                    self.assertEqual(json.load(response), {"error": "Forbidden", "reason": reason})
+
+    def test_pin_gate_and_session_rotation(self):
+        self.assertRegex(self.snap["pin_code"], r"^[0-9]{6}$")
+        with patch("core.local_drop.secrets.randbelow", side_effect=[7, 314159, 7]):
+            self.server.set_security(require_pin=True)
+            self.server.set_clipboard("private clipboard")
+            self.server.add_text("private note")
+            opener = self._opener()
+            with opener.open(self.snap["url"], timeout=2) as response:
+                cookies = response.headers.get_all("Set-Cookie")
+                self.assertEqual(len(cookies), 2)
+                self.assertTrue(all("; HttpOnly; SameSite=Strict; Path=/" in cookie for cookie in cookies))
+                self.assertTrue(any(cookie.startswith("ld_client=") for cookie in cookies))
+                page = response.read().decode()
+                self.assertIn("Nhập mã PIN", page)
+                for secret in ("private clipboard", "private note", "pin_code", self.server.pin_token):
+                    self.assertNotIn(secret, page)
+                self.assertNotIn("000007", page)
+            self.assertEqual(self.server.snapshot()["pin_code"], "000007")
+            self.assertEqual(self._auth_status(opener), {"ok": False, "reason": "pin_required"})
+            self._assert_protected_routes(opener, "pin_required")
+            with self._pin(opener, "000007") as response:
+                cookie = response.headers["Set-Cookie"]
+                self.assertRegex(cookie, r"^ld_pin_ok=[^;]+; HttpOnly; SameSite=Strict; Path=/$")
+                self.assertNotEqual(cookie.split(";", 1)[0], "ld_pin_ok=000007")
+                self.assertEqual(json.load(response), {"ok": True})
+            self.assertEqual(self._auth_status(opener), {"ok": True, "reason": None})
+            with opener.open(self.base + "/api/state", timeout=2) as response:
+                state = json.load(response)
+                self.assertNotIn("pin_code", state)
+                self.assertEqual(state["clipboard"]["text"], "private clipboard")
+            with opener.open(self.base + "/api/events", timeout=2) as stream:
+                self.assertEqual(stream.readline(), b"event: state\n")
+                self.assertNotIn(b"pin_code", stream.readline())
+                self.assertEqual(stream.readline(), b"\n")
+                self.server.regenerate_pin()
+                self.assertEqual(self.server.snapshot()["pin_code"], "314159")
+                self.assertEqual(stream.read(), b"")
+            self.assertEqual(self._auth_status(opener)["reason"], "pin_required")
+            self.server.set_security(require_pin=False)
+            self.assertTrue(self._auth_status(opener)["ok"])
+            self.assertIsNone(self.server.snapshot()["pin_code"])
+            self.server.set_security(require_pin=True)
+            self.assertEqual(self.server.snapshot()["pin_code"], "000007")
+            self.assertEqual(self._auth_status(opener)["reason"], "pin_required")
+
+    def test_pin_lockout_shares_ip_budget_and_expires(self):
+        with patch("core.local_drop.secrets.randbelow", return_value=42):
+            self.server.set_security(require_pin=True)
+        opener, second_browser = self._authenticated(), self._authenticated()
+
+        def attempt(client, pin, status):
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                self._pin(client, pin)
+            with caught.exception as response:
+                self.assertEqual(response.code, status)
+                return json.load(response), response.headers.get("Retry-After")
+
+        with patch("core.local_drop.time.monotonic", return_value=100.0) as clock:
+            attempt(opener, "000000", 403)
+            with self._pin(opener, "000042"):
+                pass
+            for i in range(5):
+                attempt(opener if i % 2 else second_browser, 42, 403)
+            for elapsed, retry in ((0, 60), (59.1, 1)):
+                clock.return_value = 100 + elapsed
+                payload, header = attempt(second_browser, "000042", 429)
+                self.assertEqual(payload["retry_after"], retry)
+                self.assertEqual(header, str(retry))
+            clock.return_value = 160.0
+            with self._pin(second_browser, "000042") as response:
+                self.assertEqual(response.status, 200)
+
+    def test_client_approval_deny_and_revoke(self):
+        self.server.set_security(approve_clients=True)
+        opener = self._authenticated()
+        self.assertEqual(self._auth_status(opener), {"ok": False, "reason": "approval_pending"})
+        self._assert_protected_routes(opener, "approval_pending")
+        first, = self.server.snapshot()["pending_clients"]
+        self.assertEqual(first["ip"], "127.0.0.1")
+        self.assertEqual(set(first), {"id", "ip", "agent", "requested_at"})
+        self.assertEqual([p for e, p in self.events if e == "client_pending"], [first])
+        self.server.approve_client(first["id"])
+        self.assertEqual(self.server.snapshot()["approved_clients"], [first])
+        self.assertTrue(self._auth_status(opener)["ok"])
+
+        other = self._opener()
+        with other.open(self.base + "/api/auth/status?t=" + self.server.token, timeout=2) as response:
+            self.assertTrue(any(cookie.startswith("ld_client=") for cookie in response.headers.get_all("Set-Cookie")))
+            self.assertEqual(json.load(response)["reason"], "approval_pending")
+        second, = self.server.snapshot()["pending_clients"]
+        self.assertNotEqual(first["id"], second["id"])
+        self.server.deny_client(second["id"])
+        self._assert_protected_routes(other, "approval_denied")
+        with opener.open(self.base + "/api/events", timeout=2) as stream:
+            for _ in range(3):
+                self.assertTrue(stream.readline())
+            self.server.deny_client(first["id"])
+            self.assertEqual(stream.read(), b"")
+        self.assertEqual(self._auth_status(opener)["reason"], "approval_denied")
+        self.assertEqual(self.server.snapshot()["approved_clients"], [])
+        self.assertEqual(self.server.snapshot()["pending_clients"], [])
+
+    def test_combined_gate_and_explicit_token_ip_fallback(self):
+        self.server.set_security(require_pin=True, approve_clients=True)
+        opener = self._authenticated()
+        browser, = self.server.snapshot()["pending_clients"]
+        with self._pin(opener, self.server.snapshot()["pin_code"]):
+            pass
+        self.assertEqual(self._auth_status(opener)["reason"], "approval_pending")
+        self.server.approve_client(browser["id"])
+        self.assertTrue(self._auth_status(opener)["ok"])
+
+        request = urllib.request.Request(self.base + "/api/state", headers={"X-Drop-Token": self.server.token})
+        self.server.set_security(require_pin=False)
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=2)
+        with caught.exception as response:
+            self.assertEqual(json.load(response)["reason"], "approval_pending")
+        fallback, = self.server.snapshot()["pending_clients"]
+        self.assertEqual(fallback["id"], "ip:127.0.0.1")
+        self.server.approve_client(fallback["id"])
+        with urllib.request.urlopen(request, timeout=2) as response:
+            self.assertEqual(response.status, 200)
+
     def test_auth_cookie_upload_download_and_notes(self):
         # Unauthenticated requests must fail with 403
         for route in ("/", "/api/state", "/api/download/abc", "/api/events", "/api/download-all.zip"):
@@ -579,6 +724,49 @@ class ThumbnailTests(unittest.TestCase):
         self.assertIsNone(self.server.get_thumbnail("other", keys[-1][1]))
 
 class NoteActionsTests(unittest.TestCase):
+    def test_security_config_round_trip(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "config.json"
+        path.write_text(json.dumps({"drop": {"save_dir": "/tmp/legacy-drop"}}))
+        cfg = load_config(path)
+        self.assertEqual(cfg.drop, DropConfig("/tmp/legacy-drop"))
+        cfg.drop.require_pin = cfg.drop.approve_clients = True
+        save_config(cfg, path)
+        self.assertEqual(load_config(path).drop, DropConfig("/tmp/legacy-drop", True, True))
+        self.assertEqual(set(json.loads(path.read_text())["drop"]), {"save_dir", "require_pin", "approve_clients"})
+
+    def test_security_controller_actions_and_notification(self):
+        from ui.drop import LocalDropController
+
+        cfg = AppConfig(drop=DropConfig(require_pin=True))
+        cfg.lang = "en"
+        win = Mock(cfg=cfg, closing=False, tr=lambda vi, en: en)
+        controller = LocalDropController(win)
+        self.assertTrue(controller.server.require_pin)
+        self.assertFalse(controller.server.approve_clients)
+        initial_pin_token = controller.server.pin_token
+        with patch("ui.drop.save_config") as persist:
+            controller.handle({"action": "drop_set_security", "approve_clients": True})
+        persist.assert_called_once_with(cfg)
+        self.assertTrue(cfg.drop.require_pin)
+        self.assertTrue(cfg.drop.approve_clients)
+        self.assertEqual(controller.server.pin_token, initial_pin_token)
+        with patch("core.local_drop.secrets.randbelow", return_value=23):
+            controller.handle({"action": "drop_regen_pin"})
+        self.assertNotEqual(controller.server.pin_token, initial_pin_token)
+        self.assertEqual(win.emit.call_args.args[1]["pin_code"], "000023")
+
+        client = {"id": "test-device", "ip": "192.168.1.23", "agent": "Phone", "requested_at": "12:00:00"}
+        controller.server.pending_clients[client["id"]] = client
+        with patch("ui.drop.send_desktop_notification") as notify:
+            controller._on_server_event("client_pending", client)
+        notify.assert_called_once_with("Local Drop · Connection Request", "Device 192.168.1.23 is waiting for approval.",
+                                       app=win.get_application(), notification_id="drop-client-test-device")
+        controller.handle({"action": "drop_approve_client", "id": client["id"]})
+        self.assertEqual(win.emit.call_args.args[1]["approved_clients"], [client])
+        controller.handle({"action": "drop_deny_client", "id": client["id"]})
+        self.assertEqual(win.emit.call_args.args[1]["approved_clients"], [])
+        self.assertIn(client["id"], controller.server.denied_clients)
+
     def test_resolve_thumb_bytes_accepts_only_drop_thumbnail_names(self):
         from ui.drop import LocalDropController
 
