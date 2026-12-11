@@ -12,6 +12,7 @@
 <script defer src="media.js"></script>
 <script defer src="ocr.js"></script>
 <script defer src="palette.js"></script>
+<script defer src="vault.js"></script>
 <script defer src="app.js"></script>
 </head>
 <body>
@@ -33,6 +34,7 @@
       <button data-view="drop" data-i18n="navDrop">Local Drop</button>
       <button data-view="media" data-i18n="navMedia" aria-keyshortcuts="Control+6"><i data-icon="media" aria-hidden="true"></i></button>
       <button data-view="ocr" data-i18n="navOcr" aria-keyshortcuts="Control+7"><i data-icon="ocr" aria-hidden="true"></i></button>
+      <button data-view="vault" data-i18n="navVault" aria-keyshortcuts="Control+8"><i data-icon="vault" aria-hidden="true"></i></button>
       <span class="dock-sep" aria-hidden="true"></span>
       <button data-view="log" data-i18n="navLog">Nhật ký</button>
     </nav>
@@ -659,6 +661,62 @@
       </section>
     </article>
 
+    <article id="vault" class="view" hidden>
+      <section class="hero glass-panel">
+        <div class="hero-main">
+          <div class="title-row">
+            <h2 data-i18n="navVault"></h2>
+            <span id="vaultStatus" class="pill" role="status"></span>
+          </div>
+          <div class="hero-actions">
+            <button id="vaultCapture" class="primary" type="button" data-i18n="vaultCapture"></button>
+            <button id="vaultClearUnpinned" type="button" data-i18n="vaultClearUnpinned" disabled></button>
+          </div>
+        </div>
+        <div class="vault-settings">
+          <label class="switch-row"><input type="checkbox" role="switch" data-vault-setting="watch_clipboard"><span data-i18n="vaultWatch"></span></label>
+          <label class="switch-row"><input type="checkbox" role="switch" data-vault-setting="ignore_sensitive"><span data-i18n="vaultIgnoreSensitive"></span></label>
+          <label class="vault-limit"><span data-i18n="vaultMaxItems"></span><input type="number" min="10" max="500" step="1" required data-vault-setting="max_items"></label>
+        </div>
+        <p id="vaultError" class="error" role="alert" hidden></p>
+      </section>
+
+      <section class="glass-panel vault-toolbar">
+        <input id="vaultSearch" type="search" data-i18n-ph="vaultSearchPh">
+        <div class="choices" role="group">
+          <button type="button" class="active" data-vault-filter="all" data-i18n="vaultFilterAll" aria-pressed="true"></button>
+          <button type="button" data-vault-filter="pinned" data-i18n="vaultFilterPinned" aria-pressed="false"></button>
+          <button type="button" data-vault-filter="snippets" data-i18n="vaultFilterSnippets" aria-pressed="false"></button>
+        </div>
+      </section>
+
+      <div class="vault-grid">
+        <section id="vaultHistoryPanel" class="glass-panel">
+          <h3><i data-icon="vault"></i><span data-i18n="vaultHistoryHeading"></span></h3>
+          <div id="vaultHistoryList" class="vault-list"></div>
+          <p id="vaultHistoryEmpty" class="muted" data-i18n="vaultEmptyHistory"></p>
+        </section>
+
+        <section id="vaultSnippetsPanel" class="glass-panel">
+          <h3><i data-icon="edit"></i><span data-i18n="vaultSnippetsHeading"></span></h3>
+          <div class="vault-composer">
+            <div class="vault-composer-row">
+              <input id="vaultSnippetTitle" maxlength="120" required data-i18n-ph="vaultSnippetTitlePh">
+              <input id="vaultSnippetTag" maxlength="40" data-i18n-ph="vaultSnippetTagPh">
+            </div>
+            <textarea id="vaultSnippetBody" rows="3" required data-i18n-ph="vaultSnippetBodyPh"></textarea>
+            <div class="actions vault-composer-foot">
+              <small class="muted" data-i18n="vaultTemplateHint"></small>
+              <button id="vaultSnippetCancel" type="button" data-i18n="cancel" hidden></button>
+              <button id="vaultSnippetSave" class="primary" type="button" data-i18n="vaultAddSnippet"></button>
+            </div>
+          </div>
+          <div id="vaultSnippetList" class="vault-list"></div>
+          <p id="vaultSnippetsEmpty" class="muted" data-i18n="vaultEmptySnippets"></p>
+        </section>
+      </div>
+    </article>
+
     <article id="log" hidden><section class="glass-panel"><h3><i data-icon="log"></i><span data-i18n="logTitle">Nhật ký hoạt động</span><button id="clear" data-i18n="clear">Xóa</button></h3>
       <input type="search" id="filter" data-i18n-ph="filterPh" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
 
@@ -671,6 +729,7 @@
         <p data-i18n="scDrop">Ctrl+5　 Local Drop</p>
         <p data-i18n="scMedia"></p>
         <p data-i18n="scOcr"></p>
+        <p data-i18n="scVault"></p>
         <p data-i18n="scEnter">Ctrl+Enter　 Bắt đầu / Dừng</p>
         <p data-i18n="scLog">Ctrl+L　 Nhật ký</p>
         <p data-i18n="scPalette"></p>

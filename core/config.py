@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .autoclick import normalize_key_name
+from .clipboard_vault import DEFAULT_MAX_ITEMS, MAX_ITEMS_LIMIT, MIN_MAX_ITEMS
 from .media_studio import IMAGE_FORMATS, MEDIA_PRESETS
 from .screen_ocr import OcrOptions
 
@@ -188,6 +189,22 @@ class OcrConfig:
 
 
 @dataclass
+class VaultConfig:
+    watch_clipboard: bool = False
+    max_items: int = DEFAULT_MAX_ITEMS
+    ignore_sensitive: bool = True
+
+    def update(self, key, value):
+        if key == "max_items":
+            value = _config_integer(value)
+            if not MIN_MAX_ITEMS <= value <= MAX_ITEMS_LIMIT:
+                raise ValueError(f"max_items: {MIN_MAX_ITEMS}–{MAX_ITEMS_LIMIT}")
+        elif key not in ("watch_clipboard", "ignore_sensitive") or type(value) is not bool:
+            raise ValueError(key)
+        setattr(self, key, value)
+
+
+@dataclass
 class DropConfig:
     save_dir: str = field(default_factory=lambda: str(Path.home() / "Downloads" / "LocalDrop"))
     require_pin: bool = False
@@ -242,14 +259,16 @@ class AppConfig:
     drop: DropConfig = field(default_factory=DropConfig)
     media: MediaConfig = field(default_factory=MediaConfig)
     ocr: OcrConfig = field(default_factory=OcrConfig)
+    vault: VaultConfig = field(default_factory=VaultConfig)
 
     def __init__(self, chat=None, click=None, *, presets=None, active_preset="Default",
-                 gdrive=None, studio=None, drop=None, media=None, ocr=None):
+                 gdrive=None, studio=None, drop=None, media=None, ocr=None, vault=None):
         self.gdrive = gdrive or GDriveConfig()
         self.studio = studio if studio is not None else StudioConfig()
         self.drop = drop if drop is not None else DropConfig()
         self.media = media if media is not None else MediaConfig()
         self.ocr = ocr if ocr is not None else OcrConfig()
+        self.vault = vault if vault is not None else VaultConfig()
         self.presets = presets or {"Default": Preset(chat or ChatConfig(), click or ClickConfig())}
         self.active_preset = active_preset if active_preset in self.presets else next(iter(self.presets))
 
@@ -349,7 +368,7 @@ def load_config(path: Path = CONFIG_FILE) -> AppConfig:
                 cfg.drop.save_dir = save_dir
             cfg.drop.require_pin = drop.get("require_pin") is True
             cfg.drop.approve_clients = drop.get("approve_clients") is True
-        for section in ("media", "ocr"):
+        for section in ("media", "ocr", "vault"):
             settings = raw.get(section)
             if not isinstance(settings, dict):
                 continue

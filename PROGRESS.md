@@ -1,5 +1,5 @@
 MODE: SELF_CODER
-NEW_TOOLS_CREATED: 2/4
+NEW_TOOLS_CREATED: 3/4
 
 # Niri Auto Tool — v2 Evolution Progress
 
@@ -49,7 +49,7 @@ NEW_TOOLS_CREATED: 2/4
 
 ## Round 8 — New Tool #3: Clipboard Vault & Quick Snippets (NEW_TOOLS_CREATED -> 3/4)
 - [x] DONE 8.1 Persistent encrypted-perm vault, dedupe/pin/search, snippet templates & Wayland watcher
-- [ ] 8.2 Liquid Glass Vault UI (`Ctrl+8`), Command Palette & Local Drop bridge
+- [x] DONE 8.2 Liquid Glass Vault UI (`Ctrl+8`), Command Palette & Local Drop bridge
 
 ## Round 9 — Startup Speed, UX Depth & Edge-Case Hardening
 - [ ] 9.1 Lazy heavy-module imports & faster startup + PDF Studio / Drive edge-case polish

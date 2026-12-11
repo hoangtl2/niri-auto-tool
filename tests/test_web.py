@@ -228,7 +228,7 @@ assert.equal(writes, 5);
         html = (web / "index.html").read_text()
         app = (web / "app.js").read_text()
         dock = re.search(r'<nav class="glass-dock".*?</nav>', html, re.S)[0]
-        self.assertEqual(len(re.findall(r"<button data-view=", dock)), 8)
+        self.assertEqual(len(re.findall(r"<button data-view=", dock)), 9)
         self.assertRegex(dock, r'<button data-view="ocr"[^>]*aria-keyshortcuts="Control\+7"')
         self.assertIn('data-icon="ocr"', dock)
         self.assertRegex(html, r'<button id="helpTrigger"[^>]*data-view="help"')
@@ -241,6 +241,91 @@ assert.equal(writes, 5);
         self.assertIn('view === "ocr") screenOcr.flush()', app)
         self.assertIn('actions("cmdOcrSnip", () => screenOcr.open("ocrSnip"))', app)
         self.assertIn('actions("cmdOcrClipboard", () => screenOcr.open("ocrClipboard"))', app)
+
+    def test_vault_dock_and_shortcut_wiring(self):
+        web = Path(__file__).resolve().parents[1] / "ui" / "web"
+        html = (web / "index.html").read_text()
+        app = (web / "app.js").read_text()
+        dock = re.search(r'<nav class="glass-dock".*?</nav>', html, re.S)[0]
+        self.assertRegex(dock, r'<button data-view="vault"[^>]*aria-keyshortcuts="Control\+8"')
+        self.assertIn('data-icon="vault"', dock)
+        self.assertIn('<article id="vault" class="view" hidden>', html)
+        self.assertIn('data-i18n="scVault"', html)
+        self.assertLess(html.index('src="vault.js"'), html.index('src="app.js"'))
+        self.assertIn('key === "8") navigate("vault")', app)
+        self.assertIn('current === "vault") $("#vaultCapture").click()', app)
+        self.assertIn('() => current === "vault"', app)
+        self.assertIn('view === "vault") clipboardVault.flush()', app)
+        self.assertIn('actions("cmdVaultCapture", () => clipboardVault.open("vaultCapture"))', app)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_vault_defers_render_filters_and_sends_actions(self):
+        web = Path(__file__).resolve().parents[1] / "ui" / "web"
+        code = (web / "palette.js").read_text() + "\n" + (web / "vault.js").read_text() + """
+const assert = require("node:assert/strict");
+const elements = new Map();
+function element() {
+  return {
+    value: "", dataset: {}, style: {}, className: "", children: [],
+    classList: {toggle() {}}, setAttribute() {},
+    reportValidity: () => true, focus() {},
+    append(...children) { this.children = this.children.concat(children); },
+    replaceChildren(...children) { this.children = children; },
+    click() { if (!this.disabled) this.onclick(); },
+  };
+}
+const watchToggle = element();
+watchToggle.type = "checkbox";
+watchToggle.dataset.vaultSetting = "watch_clipboard";
+const pinChip = element();
+pinChip.dataset.vaultFilter = "pinned";
+global.document = {
+  activeElement: null,
+  getElementById(id) {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  },
+  createElement: element,
+  querySelectorAll: selector => selector.includes("setting") ? [watchToggle] : [pinChip],
+};
+global.I18N = {getLang: () => "en", t: (key, vars) => key + (vars ? JSON.stringify(vars) : "")};
+const get = document.getElementById;
+let visible = false;
+const sent = [];
+const vault = createClipboardVault((...args) => sent.push(args), view => {
+  assert.equal(view, "vault");
+  visible = true;
+  vault.flush();
+}, () => visible);
+const snap = {
+  history: [
+    {id: "c1", text: "Đặng Tiếng Việt", pinned: true, source: "ocr", chars: 15, updated_at: "2026-12-11 08:00:00"},
+    {id: "c2", text: "Plain clip", pinned: false, source: "clipboard", chars: 10, updated_at: "2026-12-11 08:01:00"},
+  ],
+  snippets: [{id: "s1", title: "Chào buổi sáng", tag: "work", body: "Hi {date}"}],
+  total_history: 2, pinned_count: 1, total_snippets: 1,
+  settings: {watch_clipboard: false, max_items: 80, ignore_sensitive: true},
+  watching: false, error: "",
+};
+vault.receive(snap);
+assert.equal(elements.has("vaultStatus"), false);
+vault.open("vaultCapture");
+assert.deepEqual(sent.pop(), ["vault_capture"]);
+assert.equal(get("vaultHistoryList").children.length, 2);
+get("vaultSearch").value = "dang";
+get("vaultSearch").oninput();
+assert.equal(get("vaultHistoryList").children.length, 1);
+pinChip.click();
+assert.equal(get("vaultSnippetsPanel").hidden, true);
+get("vaultSnippetTitle").value = "Standup";
+get("vaultSnippetBody").value = "Done {date}";
+get("vaultSnippetSave").click();
+assert.deepEqual(sent.pop(), ["vault_save_snippet", {id: undefined, title: "Standup", tag: "", body: "Done {date}"}]);
+watchToggle.checked = true;
+watchToggle.onchange();
+assert.deepEqual(sent.pop(), ["edit", {section: "vault", key: "watch_clipboard", value: true}]);
+"""
+        subprocess.run(["node", "-"], input=code, text=True, check=True)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_dock_scroll_fades_follow_overflow(self):
@@ -624,6 +709,7 @@ class LowMemoryWindowTests(unittest.TestCase):
         win.studio.restore_payload.return_value = []
         win.media = Mock()
         win.ocr = Mock()
+        win.vault = Mock()
         win.drop = Mock()
         win.drive = Mock()
         win._show_drop_on_ready = False
@@ -639,22 +725,30 @@ class LowMemoryWindowTests(unittest.TestCase):
         win.handle({"action": "init"})
         win.media.push_state.assert_called_once_with()
         win.ocr.push_state.assert_called_once_with()
+        win.vault.push_state.assert_called_once_with()
         data = {"action": "media_cancel"}
         win.handle(data)
         win.media.handle.assert_called_once_with(data)
         data = {"action": "ocr_cancel"}
         win.handle(data)
         win.ocr.handle.assert_called_once_with(data)
+        data = {"action": "vault_capture"}
+        win.handle(data)
+        win.vault.handle.assert_called_once_with(data)
         win.cfg = AppConfig()
         with patch("ui.window.GLib.timeout_add", return_value=0):
             win.handle({"action": "edit", "section": "ocr", "key": "lang", "value": "eng"})
+            win.handle({"action": "edit", "section": "vault", "key": "max_items", "value": 40})
         self.assertEqual(win.cfg.ocr.lang, "eng")
+        self.assertEqual(win.cfg.vault.max_items, 40)
         win.drop.set_lang.assert_not_called()
         self.assertEqual(win.ocr.push_state.call_count, 2)
+        win.vault.apply_settings.assert_called_once_with()
         win.shutdown()
         win.shutdown()
         win.media.cleanup.assert_called_once_with()
         win.ocr.cleanup.assert_called_once_with()
+        win.vault.cleanup.assert_called_once_with()
 
     def test_native_drop_routes_to_media_and_ocr_views(self):
         from ui.studio import Studio

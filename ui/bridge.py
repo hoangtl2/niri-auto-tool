@@ -23,7 +23,7 @@ def form_state(cfg: AppConfig) -> dict:
                 chat=chat, gdrive=asdict(cfg.gdrive), click=asdict(cfg.click),
                 click_key_names={**{name: name for name in YDOTOOL_KEY_CODES}, **KEY_NAME_ALIASES},
                 studio=asdict(cfg.studio), drop=asdict(cfg.drop),
-                media=asdict(cfg.media), ocr=asdict(cfg.ocr),
+                media=asdict(cfg.media), ocr=asdict(cfg.ocr), vault=asdict(cfg.vault),
                 background=cfg.background, glass=cfg.glass, theme=cfg.theme, lang=cfg.lang)
 
 
@@ -32,7 +32,7 @@ def script(event: str, payload) -> str:
 
 
 def edit(cfg, section, key, value, rid=None):
-    if section in ("media", "ocr"):
+    if section in ("media", "ocr", "vault"):
         getattr(cfg, section).update(key, value)
         return
     obj = {"chat": cfg.chat, "click": cfg.click, "app": cfg, "gdrive": cfg.gdrive}[section]

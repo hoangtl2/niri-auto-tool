@@ -32,6 +32,7 @@ from .studio import Studio
 from .drop import LocalDropController
 from .media import MediaStudioController
 from .ocr import ScreenOcrController
+from .vault import ClipboardVaultController
 from .bridge import edit, form_state, script
 from .notify import send_desktop_notification
 from .telemetry import preview, progress, clock
@@ -151,6 +152,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.drop = LocalDropController(self)
         self.media = MediaStudioController(self)
         self.ocr = ScreenOcrController(self)
+        self.vault = ClipboardVaultController(self)
         self._mount_webview()
         self.connect("notify::is-active", self._on_active_changed)
         self.connect("close-request", self.close_request)
@@ -321,6 +323,7 @@ class MainWindow(Adw.ApplicationWindow):
                 self.drop.push_state(show=self._show_drop_on_ready)
                 self.media.push_state()
                 self.ocr.push_state()
+                self.vault.push_state()
                 self._show_drop_on_ready = False
                 self.refresh()
                 if self.busy():
@@ -340,6 +343,9 @@ class MainWindow(Adw.ApplicationWindow):
             elif action.startswith("ocr_"):
                 self.ocr.handle(data)
                 return
+            elif action.startswith("vault_"):
+                self.vault.handle(data)
+                return
             elif action in ("drive", "cancel", "identify", "open", "paste"):
                 self.drive_action(data)
             elif action == "rule":
@@ -350,6 +356,8 @@ class MainWindow(Adw.ApplicationWindow):
                     self.media.push_state()
                 elif data["section"] == "ocr":
                     self.ocr.push_state()
+                elif data["section"] == "vault":
+                    self.vault.apply_settings()
                 if data["key"] == "background" and not self.cfg.background:
                     self._cancel_idle_hibernate()
                 if data["key"] == "messages":
@@ -824,6 +832,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.studio.cleanup()
         self.media.cleanup()
         self.ocr.cleanup()
+        self.vault.cleanup()
         self.drive.stop()
         self.drop.stop()
         for source in (self.timer, self.poll, self.pending):

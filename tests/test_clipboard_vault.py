@@ -12,6 +12,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from core import clipboard_vault
+from core.config import AppConfig, VaultConfig, load_config, save_config
+from ui.bridge import edit, form_state
 from core.clipboard_vault import (
     MAX_VAULT_TEXT_CHARS,
     ClipboardVault,
@@ -156,6 +158,82 @@ class ClipboardVaultTests(unittest.TestCase):
         self.assertEqual(seen, ["first\nline", "second clip"])
         self.assertEqual(len(errors), 1)
         watcher2.stop()
+
+
+class VaultConfigAndControllerTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.vault_path = self.root / "vault.json"
+
+    def test_config_round_trip_and_bridge_edits(self):
+        cfg_file = self.root / "config.json"
+        cfg_file.write_text(json.dumps({"lang": "en"}), encoding="utf-8")
+        legacy = load_config(cfg_file)
+        self.assertEqual(legacy.vault, VaultConfig())
+
+        cfg = AppConfig(vault=VaultConfig(watch_clipboard=True, max_items=120, ignore_sensitive=False))
+        save_config(cfg, cfg_file)
+        reloaded = load_config(cfg_file)
+        self.assertEqual(reloaded.vault, VaultConfig(watch_clipboard=True, max_items=120, ignore_sensitive=False))
+
+        state = form_state(reloaded)
+        self.assertEqual(state["vault"], {"watch_clipboard": True, "max_items": 120, "ignore_sensitive": False})
+
+        edit(reloaded, "vault", "max_items", 50)
+        edit(reloaded, "vault", "watch_clipboard", False)
+        self.assertEqual(reloaded.vault.max_items, 50)
+        self.assertFalse(reloaded.vault.watch_clipboard)
+        for bad in (("max_items", 5), ("max_items", 999), ("watch_clipboard", "yes"), ("unknown", True)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                edit(reloaded, "vault", *bad)
+
+    def test_controller_capture_snippets_bridge_and_cleanup(self):
+        from ui.vault import ClipboardVaultController
+
+        cfg = AppConfig()
+        win = Mock(cfg=cfg)
+        clipboard = win.get_clipboard.return_value
+        watcher = Mock(is_running=False)
+        with patch("ui.vault.ClipboardWatcher", return_value=watcher):
+            controller = ClipboardVaultController(win, vault_path=self.vault_path)
+            controller.push_state()
+            self.assertEqual(win.emit.call_args.args[0], "vault")
+
+            controller.handle({"action": "vault_capture"})
+            cb = clipboard.read_text_async.call_args.args[1]
+            clipboard.read_text_finish.return_value = "   "
+            cb(clipboard, object())
+            win.emit.assert_called_with("vault_notice", "vaultClipboardEmpty")
+
+            clipboard.read_text_finish.return_value = "AKIAIOSFODNN7EXAMPLE"
+            cb(clipboard, object())
+            win.emit.assert_called_with("vault_notice", "vaultSensitiveSkipped")
+
+            clipboard.read_text_finish.return_value = "Ghi chú nhanh"
+            cb(clipboard, object())
+            win.emit.assert_called_with("vault_notice", "vaultCaptured")
+            clip_id = controller.vault.history[0].id
+
+            controller.handle({"action": "vault_copy_clip", "id": clip_id})
+            clipboard.set.assert_called_with("Ghi chú nhanh")
+            controller.handle({"action": "vault_pin_clip", "id": clip_id})
+            self.assertTrue(controller.vault.history[0].pinned)
+
+            controller.handle({"action": "vault_save_snippet", "title": "Daily", "body": "Hi {date}", "tag": "work"})
+            snip_id = controller.vault.snippets[0].id
+            with patch("core.clipboard_vault.datetime") as dt:
+                dt.now.return_value = datetime(2026, 12, 11, 8, 30)
+                controller.handle({"action": "vault_copy_snippet", "id": snip_id})
+                clipboard.set.assert_called_with("Hi 2026-12-11")
+                controller.handle({"action": "vault_send_to_drop", "snippet_id": snip_id})
+                win.drop.server.add_text.assert_called_with("Hi 2026-12-11", sender="laptop")
+                win.drop.push_state.assert_called_with(show=True)
+
+            edit(cfg, "vault", "watch_clipboard", True)
+            controller.apply_settings()
+            watcher.start.assert_called_once()
+            controller.cleanup()
+            watcher.stop.assert_called()
 
 
 if __name__ == "__main__":
