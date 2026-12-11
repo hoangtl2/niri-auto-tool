@@ -59,7 +59,7 @@ NEW_TOOLS_CREATED: 3/4
 - [x] DONE A3 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
 
 ## Round 10 — New Tool #4 (Final Cap 4/4): Niri Workspace & Window Hub
-- [ ] 10.1 Niri IPC workspace/window snapshot, safe compositor actions & persistent macro backend
+- [x] DONE 10.1 Niri IPC workspace/window snapshot, safe compositor actions & persistent macro backend
 - [ ] 10.2 Liquid Glass Niri Hub UI (`Ctrl+9`), Command Palette, VI/EN i18n & tests
 
 ## Round 11 — Deep RAM Optimization & Existing Tool Depth
