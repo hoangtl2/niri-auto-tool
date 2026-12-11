@@ -1,0 +1,40 @@
+MODE: CODEX_LEAD
+NEW_TOOLS_CREATED: 0/4
+
+# Niri Auto Tool — v2 Evolution Progress
+
+## Round 1 — Core Optimization & Dock v2 + Ctrl+K
+- [ ] 1.1 Persist PDF Studio & Local Drop directories in config
+- [ ] 1.2 Multi-threaded PDF Studio image export
+- [ ] 1.3 Optimize ydotool click batching to reduce subprocess spawning
+- [ ] 1.4 Tab-scoped UI rendering & pause background animations on window blur
+- [ ] 1.5 Upgrade Dock v2 (smooth sliding glass pill, overflow-safe track, Ctrl+K Command Palette)
+
+## Round 2 — Auto Chat & Auto Click v2
+- [ ] 2.1 Auto Chat: target Discord channel lock
+- [ ] 2.2 Auto Chat: Regex Stop Guard
+- [ ] 2.3 Auto Chat: Pause/Resume preserving counters & `{rand_num:min-max}` variable
+- [ ] 2.4 Auto Click: Niri focused-window lock (`niri msg -j focused-window`)
+- [ ] 2.5 Auto Click: Double-click / Hold / Auto Key modes
+
+## Round 3 — Drive Download & PDF Studio v3
+- [ ] 3.1 Drive Download: multi-link queue, per-page retry on network error, page range selection
+- [ ] 3.2 PDF Studio: Clean Scan / Grayscale filter
+- [ ] 3.3 PDF Studio: PDF password protect / unlock via `gs`
+- [ ] 3.4 PDF Studio: N-up merge (2-in-1 / 4-in-1) & insert blank page
+
+## Audit 1 (After Round 3)
+- [ ] A1 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 4 — Local Drop v3
+- [ ] 4.1 Image/PDF preview thumbnails
+- [ ] 4.2 1-tap Clipboard sync
+- [ ] 4.3 PIN protection / connection approval mode for public Wi-Fi
+
+## Round 5 — New Tool #1: Image / Media Studio (NEW_TOOLS_CREATED -> 1/4)
+- [ ] 5.1 Batch image compress/convert (PNG/JPG/WebP/AVIF), resize, strip EXIF
+- [ ] 5.2 Lightweight video/audio trim & compress via `ffmpeg`
+- [ ] 5.3 Liquid Glass UI + VI/EN i18n + 1-tap bridge to Local Drop & PDF Studio
+
+## Round 6+ — Continuous Evolution (Max 4 New Tools Total + Deep Perf/UX/Glass/Audit Every 3 Rounds)
+- [ ] Planned dynamically after Round 5
