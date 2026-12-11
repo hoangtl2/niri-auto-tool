@@ -1,16 +1,24 @@
-"""Batch image conversion with atomic, non-clobbering output."""
+"""Image conversion and media transcoding with atomic, non-clobbering output."""
 
+import json
+import math
 import os
+import re
+import selectors
 import subprocess
 import threading
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 
 from .pdf_studio import _candidates
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif", ".avif"}
+VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".ts", ".flv"}
+AUDIO_EXTENSIONS = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".aac"}
+MEDIA_EXTENSIONS = IMAGE_EXTENSIONS | VIDEO_EXTENSIONS | AUDIO_EXTENSIONS
+MEDIA_PRESETS = {"mp4", "webm", "mp3", "m4a", "opus"}
 IMAGE_FORMATS = {"png", "jpg", "webp", "avif"}
 _ORIENTATION = 0x0112
 _PNG_MODES = {"1", "L", "LA", "P", "RGB", "RGBA", "I", "I;16", "I;16B"}
@@ -36,7 +44,7 @@ class ImageOptions:
 
 def _check_cancelled(cancel_event: threading.Event | None) -> None:
     if cancel_event is not None and cancel_event.is_set():
-        raise CancelledError("Image processing cancelled.")
+        raise CancelledError("Media Studio job cancelled.")
 
 
 def _ffmpeg(*args) -> None:
@@ -218,3 +226,348 @@ def batch_process_images(paths: list[str | Path], output_dir: str | Path, option
     after = sum(item["after_bytes"] for item in ordered_items)
     return dict(items=ordered_items, errors=ordered_errors, processed=len(ordered_items),
                 total=total, cancelled=event.is_set(), output_dir=str(root), **_savings(before, after))
+
+
+def parse_timecode(raw: str | int | float | None) -> float | None:
+    """Parse seconds, minutes and seconds, or hours, minutes and seconds."""
+    if raw is None:
+        return None
+    try:
+        if isinstance(raw, str):
+            value = raw.strip()
+            if not value:
+                return None
+            if re.fullmatch(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", value):
+                seconds = float(value)
+            else:
+                match = re.fullmatch(r"(?:([0-9]+):)?([0-9]{1,2}):([0-9]{1,2}(?:\.[0-9]+)?)", value)
+                if not match:
+                    raise ValueError
+                hours, minutes, seconds = match.groups()
+                minutes, seconds = int(minutes), float(seconds)
+                if minutes >= 60 or seconds >= 60:
+                    raise ValueError
+                seconds += 60 * minutes + 3600 * float(hours or 0)
+        elif isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            seconds = float(raw)
+        else:
+            raise ValueError
+        if not math.isfinite(seconds) or seconds < 0:
+            raise ValueError
+    except (ValueError, OverflowError):
+        raise ValueError(f"Invalid timecode: {raw!r}") from None
+    return seconds
+
+
+def _probe_duration(value) -> float | None:
+    try:
+        duration = float(value)
+    except (TypeError, ValueError):
+        return None
+    return duration if math.isfinite(duration) and duration > 0 else None
+
+
+def probe_media_info(src_path: str | Path) -> dict:
+    """Identify the first playable video and audio streams in a local file."""
+    source = Path(src_path).expanduser().resolve()
+    if not source.is_file():
+        raise ValueError(f"Not a readable media file: {source}")
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", source],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+            timeout=30, check=True,
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeError("ffprobe is required for media processing.") from exc
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f"Could not probe {source}: {exc.stderr.strip()}") from exc
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"Could not probe media file: {source}") from exc
+    try:
+        metadata = json.loads(result.stdout)
+        size = source.stat().st_size
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Could not probe media file: {source}") from exc
+
+    streams = metadata.get("streams", [])
+    video = next((stream for stream in streams if stream.get("codec_type") == "video"
+                  and not stream.get("disposition", {}).get("attached_pic")), {})
+    audio = next((stream for stream in streams if stream.get("codec_type") == "audio"), {})
+    if not (video or audio):
+        raise ValueError(f"No video or audio stream in {source}")
+    kind = "video" if video else "audio"
+    duration = _probe_duration(metadata.get("format", {}).get("duration"))
+    if duration is None:
+        duration = max(filter(None, (_probe_duration(s.get("duration")) for s in (video, audio))),
+                       default=None)
+    if (video and not audio and source.suffix.lower() in IMAGE_EXTENSIONS
+            and video.get("nb_frames", "N/A") in ("N/A", "1", 1)):
+        kind, duration = "image", None
+    return dict(path=str(source), name=source.name, kind=kind, duration_s=duration,
+                size_bytes=size, width=video.get("width"), height=video.get("height"),
+                video_codec=video.get("codec_name"), audio_codec=audio.get("codec_name"),
+                has_video=bool(video), has_audio=bool(audio))
+
+
+@dataclass
+class MediaTranscodeOptions:
+    preset: str = "mp4"
+    crf: int = 26
+    max_height: int = 0
+    audio_bitrate: str = "128k"
+    start_time: str = ""
+    end_time: str = ""
+    mute: bool = False
+    suffix: str = ""
+
+    def validate(self) -> None:
+        if not isinstance(self.preset, str) or self.preset not in MEDIA_PRESETS:
+            raise ValueError(f"Unsupported media preset: {self.preset}")
+        if type(self.crf) is not int or not 0 <= self.crf <= 51:
+            raise ValueError("CRF must be an integer from 0 to 51.")
+        if type(self.max_height) is not int or self.max_height < 0:
+            raise ValueError("Maximum height must be a non-negative integer.")
+        if (not isinstance(self.audio_bitrate, str)
+                or not re.fullmatch(r"[0-9]+[kKmM]", self.audio_bitrate)):
+            raise ValueError("Audio bitrate must be a number followed by k or M.")
+        if not isinstance(self.mute, bool) or not isinstance(self.suffix, str):
+            raise ValueError("Mute must be a boolean and suffix must be a string.")
+        start, end = parse_timecode(self.start_time), parse_timecode(self.end_time)
+        if end is not None and end <= (start if start is not None else 0):
+            raise ValueError("End time must be after the start time.")
+
+
+def _transcode_command(source, target, options, info, start, end):
+    command = ["ffmpeg", "-progress", "pipe:1", "-nostats", "-hide_banner",
+               "-loglevel", "error", "-nostdin"]
+    if start is not None:
+        # Input seeking decodes and discards the frames before the requested time.
+        command += ["-ss", f"{start:.6f}"]
+    command += ["-i", source]
+    if end is not None:
+        command += ["-t", f"{end - (start or 0):.6f}"]
+
+    preset = options.preset
+    if preset in {"mp4", "webm"}:
+        command += ["-map", "0:V:0", "-crf", str(options.crf)]
+        if preset == "mp4":
+            command += ["-c:v", "libx264", "-pix_fmt", "yuv420p"]
+        else:
+            command += ["-c:v", "libvpx-vp9", "-b:v", "0", "-row-mt", "1"]
+        if options.max_height or preset == "mp4":
+            height = f"min(ih,{options.max_height})" if options.max_height else "ih"
+            if preset == "mp4":
+                width = "max(2,trunc(iw*oh/ih/2)*2)"
+                height = f"trunc({height}/2)*2"
+            else:
+                width = "max(1,trunc(iw*oh/ih))"
+            command += ["-vf", f"scale=w='{width}':h='{height}'"]
+    else:
+        command += ["-vn"]
+
+    if preset in {"mp4", "webm"} and (options.mute or not info["has_audio"]):
+        command += ["-an"]
+    else:
+        codec = {"mp4": "aac", "webm": "libopus", "mp3": "libmp3lame",
+                 "m4a": "aac", "opus": "libopus"}[preset]
+        bitrate = options.audio_bitrate
+        bitrate = bitrate[:-1] + ("k" if bitrate[-1].lower() == "k" else "M")
+        command += ["-map", "0:a:0", "-c:a", codec, "-b:a", bitrate]
+    if preset in {"mp4", "m4a"}:
+        command += ["-movflags", "+faststart"]
+    return [*command, target]
+
+
+def _terminate_process(process):
+    try:
+        process.terminate()
+    except ProcessLookupError:
+        pass
+
+
+def _read_transcode_progress(process, duration, emit, cancel_event):
+    pending = b""
+    done = 0
+    if emit is not None:
+        emit(0, 1000)
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ)
+        while True:
+            _check_cancelled(cancel_event)
+            if not selector.select(timeout=0.1):
+                continue
+            chunk = os.read(process.stdout.fileno(), 8192)
+            if not chunk:
+                break
+            *lines, pending = (pending + chunk).split(b"\n")
+            if emit is None or duration is None:
+                continue
+            for line in lines:
+                key, _, value = line.partition(b"=")
+                if key in (b"out_time_us", b"out_time_ms") and value.strip().isdigit():
+                    # Older FFmpeg names this field out_time_ms but still reports microseconds.
+                    seconds = int(value) / 1_000_000
+                    permille = min(999, int(min(seconds, duration) / duration * 1000))
+                    if permille > done:
+                        done = permille
+                        emit(done, 1000)
+                        _check_cancelled(cancel_event)
+
+
+def _run_transcode(command, duration, emit, cancel_event, on_process):
+    with TemporaryFile() as stderr:
+        _check_cancelled(cancel_event)
+        try:
+            process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=stderr)
+        except FileNotFoundError as exc:
+            raise RuntimeError("ffmpeg is required for media processing.") from exc
+
+        try:
+            if on_process is not None:
+                on_process(process)
+            _check_cancelled(cancel_event)
+            _read_transcode_progress(process, duration, emit, cancel_event)
+            while process.poll() is None:
+                _check_cancelled(cancel_event)
+                try:
+                    process.wait(timeout=0.1)
+                except subprocess.TimeoutExpired:
+                    continue
+            _check_cancelled(cancel_event)
+            if process.returncode:
+                stderr.seek(0)
+                detail = stderr.read(8192).decode(errors="replace").strip()
+                raise ValueError(f"ffmpeg: {detail or 'Could not transcode media.'}")
+        finally:
+            if process.poll() is None:
+                _terminate_process(process)
+                try:
+                    process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            process.stdout.close()
+            if on_process is not None:
+                on_process(None)
+
+
+def transcode_media(src_path: str | Path, output_dir: str | Path, options: MediaTranscodeOptions, *,
+                    emit=None, cancel_event: threading.Event | None = None, on_process=None) -> dict:
+    """Transcode media, reporting permille progress and the active process (or None)."""
+    _check_cancelled(cancel_event)
+    options.validate()
+    info = probe_media_info(src_path)
+    _check_cancelled(cancel_event)
+    video_preset = options.preset in {"mp4", "webm"}
+    if video_preset:
+        if not info["has_video"]:
+            raise ValueError("The video preset requires a video stream.")
+    elif not info["has_audio"]:
+        raise ValueError("The audio preset requires an audio stream.")
+
+    start, end = parse_timecode(options.start_time), parse_timecode(options.end_time)
+    duration = info["duration_s"]
+    if duration is not None and start is not None and start >= duration:
+        raise ValueError("Start time must be before the end of the source media.")
+    if options.preset == "mp4" and (options.max_height == 1
+                                    or 1 in (info["width"], info["height"])):
+        raise ValueError("MP4 needs source and target dimensions of at least two pixels.")
+    expected_end = end
+    if duration is not None:
+        expected_end = duration if end is None else min(duration, end)
+    expected_duration = expected_end - (start or 0) if expected_end is not None else None
+
+    source = Path(info["path"])
+    root = Path(output_dir).expanduser().resolve()
+    target = (root / source.name).with_name(f"{source.stem}{options.suffix}.{options.preset}")
+    root.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=root) as tmp:
+        encoded = Path(tmp) / f"encoded.{options.preset}"
+        command = _transcode_command(source, encoded, options, info, start, end)
+        _run_transcode(command, expected_duration, emit, cancel_event, on_process)
+        _check_cancelled(cancel_event)
+        output_info = probe_media_info(encoded)
+        if video_preset and not output_info["has_video"]:
+            raise ValueError("The selected range produced no video frames.")
+
+        for candidate in _candidates(target):
+            _check_cancelled(cancel_event)
+            try:
+                os.link(encoded, candidate)
+            except FileExistsError:
+                continue
+            break
+
+    if emit is not None:
+        emit(1000, 1000)
+    return dict(source=str(source), output=str(candidate), name=candidate.name,
+                preset=options.preset, duration_s=output_info["duration_s"],
+                width=output_info["width"], height=output_info["height"],
+                has_audio=output_info["has_audio"],
+                **_savings(info["size_bytes"], output_info["size_bytes"]))
+
+
+class MediaStudioWorker:
+    """Run one job at a time and send (event, value) callbacks from its thread."""
+
+    def __init__(self, on_event):
+        self.emit = on_event
+        self.thread = None
+        self._lock = threading.Lock()
+        self._cancel_event = threading.Event()
+        self._process = None
+
+    @property
+    def is_running(self):
+        return self.thread is not None and self.thread.is_alive()
+
+    def start(self, operation, *args, **kwargs):
+        if operation not in ("images", "media"):
+            raise ValueError(f"Unsupported Media Studio operation: {operation}")
+
+        def progress(done, total):
+            self.emit("progress", (done, total))
+
+        def run():
+            try:
+                _check_cancelled(self._cancel_event)
+                stage = "Processing images…" if operation == "images" else "Transcoding media…"
+                self.emit("stage", stage)
+                if operation == "images":
+                    result = batch_process_images(*args, emit=progress, cancel_event=self._cancel_event,
+                                                  **kwargs)
+                    if result["cancelled"]:
+                        raise CancelledError
+                else:
+                    result = transcode_media(*args, emit=progress, cancel_event=self._cancel_event,
+                                             on_process=self._track_process, **kwargs)
+            except CancelledError:
+                self.emit("cancelled", None)
+            except Exception as exc:
+                if self._cancel_event.is_set():
+                    self.emit("cancelled", None)
+                else:
+                    self.emit("error", str(exc))
+            else:
+                self.emit("complete", result)
+
+        with self._lock:
+            if self.is_running:
+                raise ValueError("Media Studio is already processing a job.")
+            self._cancel_event.clear()
+            self.thread = threading.Thread(target=run, name="media-studio", daemon=False)
+            self.thread.start()
+
+    def _track_process(self, process):
+        with self._lock:
+            self._process = process
+            if process is not None and self._cancel_event.is_set():
+                _terminate_process(process)
+
+    def cancel(self):
+        with self._lock:
+            self._cancel_event.set()
+            if self._process is not None:
+                _terminate_process(self._process)

@@ -33,7 +33,7 @@ NEW_TOOLS_CREATED: 0/4
 
 ## Round 5 — New Tool #1: Image / Media Studio (NEW_TOOLS_CREATED -> 1/4)
 - [x] DONE 5.1 Batch image compress/convert (PNG/JPG/WebP/AVIF), resize, strip EXIF
-- [ ] 5.2 Lightweight video/audio trim & compress via `ffmpeg`
+- [x] DONE 5.2 Lightweight video/audio trim & compress via `ffmpeg`
 - [ ] 5.3 Liquid Glass UI + VI/EN i18n + 1-tap bridge to Local Drop & PDF Studio
 
 ## Round 6+ — Continuous Evolution (Max 4 New Tools Total + Deep Perf/UX/Glass/Audit Every 3 Rounds)

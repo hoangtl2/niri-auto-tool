@@ -1,4 +1,4 @@
-"""Image Studio conversion, metadata, and batch processing tests."""
+"""Image and media conversion, metadata, progress, and cancellation tests."""
 
 import json
 import subprocess
@@ -13,7 +13,16 @@ from unittest.mock import patch
 from PIL import Image, PngImagePlugin, UnidentifiedImageError
 
 from core import media_studio
-from core.media_studio import ImageOptions, batch_process_images, process_image
+from core.media_studio import (
+    ImageOptions,
+    MediaStudioWorker,
+    MediaTranscodeOptions,
+    batch_process_images,
+    parse_timecode,
+    probe_media_info,
+    process_image,
+    transcode_media,
+)
 
 
 class MediaStudioTests(unittest.TestCase):
@@ -226,6 +235,274 @@ class MediaStudioTests(unittest.TestCase):
             with self.assertRaises(CancelledError):
                 process_image(self.png, self.output, ImageOptions(), cancel_event=event)
         self.assertEqual(list(self.output.iterdir()), [])
+
+
+class TimecodeTests(unittest.TestCase):
+    def test_valid_timecodes(self):
+        cases = (
+            (None, None), ("", None), ("  ", None), (0, 0.0), (12, 12.0),
+            (12.5, 12.5), (" 12.5 ", 12.5), (".5", 0.5), ("2:03.25", 123.25),
+            ("01:02:03.125", 3723.125), ("25:59:59.5", 93599.5),
+        )
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                actual = parse_timecode(raw)
+                self.assertEqual(actual, expected)
+                if actual is not None:
+                    self.assertIsInstance(actual, float)
+
+    def test_invalid_timecodes(self):
+        for raw in (True, False, -1, -0.5, "-0.5", float("nan"), float("inf"),
+                    float("-inf"), "NaN", "inf", "1:60", "60:00", "0:60:00",
+                    "0:00:60", "1.5:30", "1:2:3:4", "1::2", ":30", "1: 02", [], "x"):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                parse_timecode(raw)
+
+    def test_options_validation(self):
+        options = MediaTranscodeOptions()
+        for changes in ({}, {"crf": 0}, {"crf": 51}, {"audio_bitrate": "192K"},
+                        {"audio_bitrate": "1m"}, {"start_time": "0:01", "end_time": "0:02"}):
+            with self.subTest(changes=changes):
+                replace(options, **changes).validate()
+        for changes in ({"preset": "avi"}, {"preset": []}, {"crf": True}, {"crf": -1},
+                        {"crf": 52}, {"crf": 26.0}, {"max_height": -1}, {"max_height": 10.5},
+                        {"max_height": True}, {"audio_bitrate": "128"}, {"audio_bitrate": "1.5M"},
+                        {"audio_bitrate": "128 kbps"}, {"start_time": "-1"}, {"end_time": "0"},
+                        {"start_time": "1.5", "end_time": "1.5"},
+                        {"start_time": "2", "end_time": "1"}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                replace(options, **changes).validate()
+
+
+class MediaTranscodeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        fixtures = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        cls.video = fixtures / "sample.mp4"
+        cls.silent = fixtures / "silent.mp4"
+        cls.audio = fixtures / "sample.wav"
+        cls.image = fixtures / "sample.PNG"
+        cls.ffmpeg("-f", "lavfi", "-i", "color=c=red:s=320x240:r=24:d=2",
+                   "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                   "-c:v", "libx264", "-c:a", "aac", "-shortest", cls.video)
+        cls.ffmpeg("-i", cls.video, "-map", "0:v:0", "-c:v", "copy", cls.silent)
+        cls.ffmpeg("-i", cls.video, "-map", "0:a:0", cls.audio)
+        with Image.new("RGB", (40, 20), "blue") as image:
+            image.save(cls.image)
+
+    @staticmethod
+    def ffmpeg(*args):
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", *args],
+                       capture_output=True, check=True, timeout=15)
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.output = self.root / "output"
+
+    def test_probe_video_audio_and_image(self):
+        video = probe_media_info(self.video)
+        self.assertEqual(video, dict(
+            path=str(self.video), name=self.video.name, kind="video", duration_s=2.0,
+            size_bytes=self.video.stat().st_size, width=320, height=240, video_codec="h264",
+            audio_codec="aac", has_video=True, has_audio=True,
+        ))
+        audio = probe_media_info(str(self.audio))
+        self.assertEqual(audio["kind"], "audio")
+        self.assertTrue(audio["has_audio"])
+        self.assertFalse(audio["has_video"])
+        self.assertEqual(audio["audio_codec"], "pcm_s16le")
+        self.assertIsNone(audio["width"])
+        self.assertAlmostEqual(audio["duration_s"], 2.0, delta=0.05)
+        image = probe_media_info(self.image)
+        self.assertEqual(image["kind"], "image")
+        self.assertIsNone(image["duration_s"])
+        self.assertFalse(image["has_audio"])
+        self.assertEqual((image["width"], image["height"]), (40, 20))
+        self.assertEqual(image["video_codec"], "png")
+
+    def test_probe_corrupt_missing_or_unavailable(self):
+        corrupt = self.root / "corrupt.mp4"
+        corrupt.write_bytes(b"invalid video")
+        for source in (corrupt, self.root / "missing.mp4"):
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                probe_media_info(source)
+        with patch.dict("os.environ", {"PATH": str(self.root)}):
+            with self.assertRaisesRegex(RuntimeError, "ffprobe"):
+                probe_media_info(self.video)
+
+    def test_mp4_trim_and_progress(self):
+        progress = []
+        result = transcode_media(
+            self.video, self.output, MediaTranscodeOptions(start_time="0.5", end_time="1.5"),
+            emit=lambda done, total: progress.append((done, total)),
+        )
+        self.assertEqual(result["name"], "sample.mp4")
+        self.assertEqual(result["preset"], "mp4")
+        self.assertEqual(result["source"], str(self.video))
+        self.assertTrue(result["has_audio"])
+        self.assertAlmostEqual(result["duration_s"], 1.0, delta=0.05)
+        self.assertEqual((result["width"], result["height"]), (320, 240))
+        self.assertEqual(result["before_bytes"], self.video.stat().st_size)
+        self.assertEqual(result["after_bytes"], Path(result["output"]).stat().st_size)
+        self.assertEqual(result["saved_bytes"], result["before_bytes"] - result["after_bytes"])
+        self.assertEqual(result["saved_pct"], round(100 * result["saved_bytes"] / result["before_bytes"], 2))
+        self.assertEqual(progress[0], (0, 1000))
+        self.assertEqual(progress[-1], (1000, 1000))
+        self.assertTrue(any(0 < done < 1000 for done, _ in progress))
+        self.assertEqual(progress, sorted(set(progress)))
+        self.assertTrue(all(total == 1000 for _, total in progress))
+
+    def test_start_only_and_end_only_trims(self):
+        for options in (MediaTranscodeOptions(start_time="1.25"), MediaTranscodeOptions(end_time="0:00.75")):
+            with self.subTest(options=options):
+                result = transcode_media(self.video, self.output, options)
+                self.assertAlmostEqual(result["duration_s"], 0.75, delta=0.05)
+
+    def test_scaling_mute_and_video_without_audio(self):
+        for source, options, dimensions in (
+            (self.video, MediaTranscodeOptions(max_height=120, mute=True), (160, 120)),
+            (self.silent, MediaTranscodeOptions(max_height=720), (320, 240)),
+        ):
+            with self.subTest(options=options):
+                result = transcode_media(source, self.output, options)
+                self.assertEqual((result["width"], result["height"]), dimensions)
+                self.assertFalse(result["has_audio"])
+                self.assertFalse(probe_media_info(result["output"])["has_audio"])
+
+    def test_webm_transcode(self):
+        result = transcode_media(self.video, self.output,
+                                 MediaTranscodeOptions(preset="webm", max_height=120))
+        self.assertEqual(result["name"], "sample.webm")
+        self.assertEqual((result["width"], result["height"]), (160, 120))
+        info = probe_media_info(result["output"])
+        self.assertEqual((info["video_codec"], info["audio_codec"]), ("vp9", "opus"))
+
+    def test_audio_extraction(self):
+        for preset, codec in (("mp3", "mp3"), ("m4a", "aac"), ("opus", "opus")):
+            with self.subTest(preset=preset):
+                result = transcode_media(self.video, self.output,
+                                         MediaTranscodeOptions(preset=preset, audio_bitrate="96K"))
+                self.assertEqual(result["name"], f"sample.{preset}")
+                self.assertTrue(result["has_audio"])
+                self.assertIsNone(result["width"])
+                self.assertIsNone(result["height"])
+                self.assertAlmostEqual(result["duration_s"], 2.0, delta=0.1)
+                info = probe_media_info(result["output"])
+                self.assertFalse(info["has_video"])
+                self.assertEqual(info["audio_codec"], codec)
+
+    def test_rejects_missing_streams_and_out_of_range_start(self):
+        for source, options, message in (
+            (self.silent, MediaTranscodeOptions(preset="mp3"), "audio stream"),
+            (self.audio, MediaTranscodeOptions(preset="webm"), "video stream"),
+            (self.video, MediaTranscodeOptions(start_time="2", end_time="3"), "Start time"),
+            (self.video, MediaTranscodeOptions(max_height=1), "two pixels"),
+        ):
+            with self.subTest(source=source, options=options), self.assertRaisesRegex(ValueError, message):
+                transcode_media(source, self.output, options)
+        self.assertFalse(self.output.exists())
+
+    def test_preserves_existing_filenames(self):
+        self.output.mkdir()
+        existing = self.output / "sample-small.mp4"
+        existing.write_bytes(b"existing file")
+        options = MediaTranscodeOptions(suffix="-small")
+        first = transcode_media(self.video, self.output, options)
+        second = transcode_media(self.video, self.output, options)
+        self.assertEqual(first["name"], "sample-small (1).mp4")
+        self.assertEqual(second["name"], "sample-small (2).mp4")
+        self.assertEqual(existing.read_bytes(), b"existing file")
+        self.assertEqual(len(list(self.output.iterdir())), 3)
+
+    def run_ffmpeg_in_real_time(self):
+        popen = subprocess.Popen
+        processes = []
+
+        def launch(command, *args, **kwargs):
+            if command[0] != "ffmpeg":
+                return popen(command, *args, **kwargs)
+            input_index = command.index("-i")
+            command = [*command[:input_index], "-re", *command[input_index:]]
+            process = popen(command, *args, **kwargs)
+            processes.append(process)
+            return process
+
+        self.enterContext(patch.object(media_studio.subprocess, "Popen", side_effect=launch))
+        return processes
+
+    def test_cancel_event_stops_live_ffmpeg_and_cleans_up(self):
+        processes = self.run_ffmpeg_in_real_time()
+        event = threading.Event()
+        tracked = []
+
+        def progress(done, total):
+            if 0 < done < total:
+                self.assertIsNone(processes[0].poll())
+                event.set()
+
+        with self.assertRaises(CancelledError):
+            transcode_media(self.video, self.output, MediaTranscodeOptions(),
+                            emit=progress, cancel_event=event, on_process=tracked.append)
+        self.assertEqual(tracked, [processes[0], None])
+        self.assertIsNotNone(processes[0].poll())
+        self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_worker_cancels_running_ffmpeg_and_accepts_next_job(self):
+        processes = self.run_ffmpeg_in_real_time()
+        encoding = threading.Event()
+        events = []
+
+        def handle_event(event, value):
+            events.append((event, value))
+            if event == "progress" and 0 < value[0] < value[1]:
+                encoding.set()
+
+        worker = MediaStudioWorker(handle_event)
+        worker.start("media", self.video, self.output, MediaTranscodeOptions())
+        try:
+            self.assertTrue(encoding.wait(timeout=5))
+            self.assertTrue(worker.is_running)
+            self.assertIsNone(processes[0].poll())
+            with self.assertRaises(ValueError):
+                worker.start("images", [self.image], self.output, ImageOptions())
+        finally:
+            worker.cancel()
+            worker.thread.join(timeout=5)
+        self.assertFalse(worker.is_running)
+        self.assertIsNotNone(processes[0].poll())
+        self.assertEqual(list(self.output.iterdir()), [])
+        self.assertEqual(events[0][0], "stage")
+        self.assertEqual(events[-1], ("cancelled", None))
+        self.assertNotIn("complete", [event for event, _ in events])
+
+        worker.start("images", [self.image], self.output, ImageOptions(fmt="png"))
+        worker.thread.join(timeout=5)
+        self.assertFalse(worker.is_running)
+        self.assertEqual(events[-2], ("progress", (1, 1)))
+        self.assertEqual(events[-1][0], "complete")
+        self.assertEqual(events[-1][1]["processed"], 1)
+
+    def test_worker_cancels_before_launch_and_reports_errors(self):
+        events = []
+
+        def handle_event(event, value):
+            events.append((event, value))
+            if event == "stage":
+                worker.cancel()
+
+        worker = MediaStudioWorker(handle_event)
+        worker.start("media", self.video, self.output, MediaTranscodeOptions())
+        worker.thread.join(timeout=5)
+        self.assertFalse(worker.is_running)
+        self.assertEqual(events[-1], ("cancelled", None))
+        self.assertFalse(self.output.exists())
+
+        worker = MediaStudioWorker(lambda event, value: events.append((event, value)))
+        worker.start("media", self.audio, self.output, MediaTranscodeOptions())
+        worker.thread.join(timeout=5)
+        self.assertFalse(worker.is_running)
+        self.assertEqual(events[-1][0], "error")
+        self.assertIn("video stream", events[-1][1])
 
 
 if __name__ == "__main__":
