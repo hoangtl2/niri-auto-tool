@@ -37,7 +37,7 @@ NEW_TOOLS_CREATED: 1/4
 - [x] DONE 5.3 Liquid Glass UI + VI/EN i18n + 1-tap bridge to Local Drop & PDF Studio
 
 ## Round 6 — New Tool #2: Screen OCR & Quick Snip (NEW_TOOLS_CREATED -> 2/4)
-- [ ] 6.1 Wayland snip/fullscreen/clipboard OCR backend (grim + slurp + tesseract)
+- [x] DONE 6.1 Wayland snip/fullscreen/clipboard OCR backend (grim + slurp + tesseract)
 - [ ] 6.2 Liquid Glass OCR UI + Re-OCR + history + tool bridges
 
 ## Audit 2 (After Round 6)
