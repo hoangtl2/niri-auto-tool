@@ -42,17 +42,71 @@ def render_message_template(template: str, count: int, now: datetime | None = No
 
 
 _ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u2060\ufeff\u00ad]")
+_STOP_REGEX_FLAGS = {"i": re.IGNORECASE, "m": re.MULTILINE, "s": re.DOTALL}
+
+
+def _is_stop_regex_marker(pattern: str) -> bool:
+    return pattern[:3].lower() == "re:" or pattern.startswith("/")
+
+
+def parse_stop_regex(pattern: str) -> tuple[str, int] | None:
+    """Extract a regex body and flags from a Stop Guard rule."""
+    pattern = pattern.strip()
+    flags = 0
+    if pattern[:3].lower() == "re:":
+        expr = pattern[3:]
+        flags = re.IGNORECASE
+    elif pattern.startswith("/"):
+        expr, delimiter, suffix = pattern[1:].rpartition("/")
+        if not delimiter or any(flag not in _STOP_REGEX_FLAGS for flag in suffix):
+            return None
+        for flag in suffix:
+            flags |= _STOP_REGEX_FLAGS[flag]
+    else:
+        return None
+    return (expr, flags) if 0 < len(expr) <= 200 else None
+
+
+def find_invalid_stop_patterns(keywords: list[str]) -> list[str]:
+    """Return malformed or uncompilable regex rules in input order."""
+    invalid = []
+    for keyword in keywords:
+        raw = str(keyword).strip()
+        if not _is_stop_regex_marker(raw):
+            continue
+        parsed = parse_stop_regex(raw)
+        if parsed is None:
+            invalid.append(raw)
+            continue
+        try:
+            re.compile(*parsed)
+        except (re.error, OverflowError, RecursionError):
+            invalid.append(raw)
+    return invalid
 
 
 def match_stop_keyword(text: str, keywords: list[str]) -> str | None:
-    """Return the first matching stop keyword in normalized message text, or None."""
-    haystack = " ".join(_ZERO_WIDTH_RE.sub("", text).lower().split())
-    if not haystack:
+    """Return the first matching Stop Guard rule, or None."""
+    cleaned = _ZERO_WIDTH_RE.sub("", text)
+    if not cleaned.strip():
         return None
+    haystack = " ".join(cleaned.lower().split())
     for kw in keywords:
-        needle = " ".join(_ZERO_WIDTH_RE.sub("", str(kw)).lower().split())
+        raw = str(kw).strip()
+        if not raw:
+            continue
+        if _is_stop_regex_marker(raw):
+            if parsed := parse_stop_regex(raw):
+                try:
+                    regex = re.compile(*parsed)
+                except (re.error, OverflowError, RecursionError):
+                    continue
+                if regex.search(cleaned):
+                    return raw
+            continue
+        needle = " ".join(_ZERO_WIDTH_RE.sub("", raw).lower().split())
         if needle and needle in haystack:
-            return str(kw).strip()
+            return raw
     return None
 
 

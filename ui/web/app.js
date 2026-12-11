@@ -163,7 +163,7 @@ document.addEventListener("click", e => {
 function edit(section, key, value) {
   let modelValue = value;
   if (section === "chat" && key === "stop_keywords") {
-    modelValue = String(value).split("\n");
+    modelValue = String(value).split("\n").slice(0, 50);
   } else if (section === "chat" && key === "target_channel_lock") {
     modelValue = Array.from(value.trim()).slice(0, 120).join("");
   }
@@ -352,12 +352,42 @@ function renderChannelLock(s) {
   const label = status ? I18N.t("channelLockWaiting") : "";
   if (pill.textContent !== label) pill.textContent = label;
 }
+function guardRegexFeedback(keywords) {
+  let valid = 0;
+  const invalid = [];
+  for (const keyword of keywords) {
+    let expr, flags;
+    if (keyword.slice(0, 3).toLowerCase() === "re:") {
+      expr = keyword.slice(3);
+      flags = "i";
+    } else if (keyword.startsWith("/")) {
+      const delimiter = keyword.lastIndexOf("/");
+      expr = keyword.slice(1, delimiter);
+      flags = keyword.slice(delimiter + 1);
+    } else {
+      continue;
+    }
+    if (!expr || Array.from(expr).length > 200 || /[^ims]/.test(flags)) {
+      invalid.push(keyword);
+      continue;
+    }
+    try {
+      new RegExp(expr, [...new Set(flags)].join(""));
+      valid++;
+    } catch {
+      invalid.push(keyword);
+    }
+  }
+  return {valid, invalid};
+}
+
 function renderGuard(s) {
   if (!model || !model.chat) return;
   const running = !!(s && s.chat && s.chat.running);
   const guardStop = !running && s && s.chat ? s.chat.guard_stop : null;
   const enabled = !!model.chat.stop_guard_enabled;
-  const count = (model.chat.stop_keywords || []).filter(k => String(k).trim()).length;
+  const keywords = (model.chat.stop_keywords || []).map(k => String(k).trim()).filter(Boolean);
+  const count = keywords.length;
   $("#guardEnabled").disabled = running;
   $("#guardKeywords").disabled = running;
   const pill = $("#guardState");
@@ -371,6 +401,16 @@ function renderGuard(s) {
     pill.textContent = I18N.t("guardOff");
     pill.className = "pill";
   }
+  const {valid, invalid} = guardRegexFeedback(keywords);
+  const regexHint = $("#guardRegexHint");
+  const feedback = [
+    valid ? I18N.t("guardRegexCount", {n: valid}) : "",
+    invalid.length ? I18N.t("guardRegexInvalid", {patterns: invalid.join(", ")}) : "",
+  ].filter(Boolean).join(" ");
+  regexHint.hidden = !feedback;
+  regexHint.classList.toggle("error", invalid.length > 0);
+  if (regexHint.textContent !== feedback) regexHint.textContent = feedback;
+
   const alertBox = $("#guardAlert");
   if (guardStop) {
     alertBox.hidden = false;

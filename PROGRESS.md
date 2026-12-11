@@ -12,7 +12,7 @@ NEW_TOOLS_CREATED: 0/4
 
 ## Round 2 — Auto Chat & Auto Click v2
 - [x] DONE 2.1 Auto Chat: target Discord channel lock
-- [ ] 2.2 Auto Chat: Regex Stop Guard
+- [x] DONE 2.2 Auto Chat: Regex Stop Guard
 - [ ] 2.3 Auto Chat: Pause/Resume preserving counters & `{rand_num:min-max}` variable
 - [ ] 2.4 Auto Click: Niri focused-window lock (`niri msg -j focused-window`)
 - [ ] 2.5 Auto Click: Double-click / Hold / Auto Key modes

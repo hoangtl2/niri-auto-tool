@@ -86,8 +86,10 @@ window.I18N = (() => {
       guardHeading: "Tự dừng an toàn",
       testNotify: "Thử thông báo",
       guardToggle: "Bật giám sát",
-      guardHint: "Tự động dừng Auto Chat và gửi thông báo ngay khi kênh có tin nhắn mới chứa một trong các từ khóa dưới đây (mỗi dòng một từ khóa, không phân biệt hoa thường).",
-      guardKeywordsPh: "Ví dụ:\ncaptcha\nverify\nare you human",
+      guardHint: "Dừng Auto Chat và gửi thông báo khi tin nhắn mới khớp quy tắc. Mỗi dòng là một từ khóa không phân biệt hoa thường hoặc một regex dạng re:... hay /pattern/i.",
+      guardKeywordsPh: "Ví dụ:\ncaptcha\nre:verify.*account\n/are you human/i",
+      guardRegexCount: "Số quy tắc regex hợp lệ: {n}.",
+      guardRegexInvalid: "Regex không hợp lệ: {patterns}",
       guardOn: "Đang bật · {n} từ khóa",
       guardOff: "Đã tắt",
       guardStoppedPill: "Đã tự dừng",
@@ -362,8 +364,10 @@ window.I18N = (() => {
       guardHeading: "Safety Stop Guard",
       testNotify: "Test alert",
       guardToggle: "Watch channel",
-      guardHint: "Automatically stops Auto Chat and alerts you as soon as a new channel message contains any keyword below (one per line, case-insensitive).",
-      guardKeywordsPh: "Example:\ncaptcha\nverify\nare you human",
+      guardHint: "Stops Auto Chat and sends an alert when a new channel message matches a rule. Enter one case-insensitive keyword or regex per line. Use re:... or /pattern/i for regex.",
+      guardKeywordsPh: "Example:\ncaptcha\nre:verify.*account\n/are you human/i",
+      guardRegexCount: "Valid regex rules: {n}.",
+      guardRegexInvalid: "Invalid regex: {patterns}",
       guardOn: "Active · {n} keywords",
       guardOff: "Off",
       guardStoppedPill: "Auto-stopped",
@@ -572,7 +576,7 @@ window.I18N = (() => {
     let str = table[key] ?? dict.vi[key] ?? key;
     if (vars) {
       for (const [k, v] of Object.entries(vars)) {
-        str = str.replaceAll("{" + k + "}", String(v));
+        str = str.replaceAll("{" + k + "}", () => String(v));
       }
     }
     return str;

@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -173,6 +174,53 @@ class RuleTests(unittest.TestCase):
             payload = form_state(loaded)
             self.assertTrue(payload["chat"]["stop_guard_enabled"])
             self.assertEqual(payload["chat"]["stop_keywords"], ["captcha", "xác minh", "verify"])
+
+    def test_parse_stop_regex(self):
+        self.assertEqual(chat.parse_stop_regex("  Re:code [0-9]+  "), ("code [0-9]+", re.IGNORECASE))
+        self.assertEqual(chat.parse_stop_regex("/Pattern/"), ("Pattern", 0))
+        self.assertEqual(chat.parse_stop_regex("/a/b/ims"), ("a/b", re.I | re.M | re.S))
+        self.assertEqual(chat.parse_stop_regex("re:" + "x" * 200), ("x" * 200, re.I))
+        for pattern in ("captcha", "re:  ", "//i", "/foo", "/foo/xyz", "re:" + "x" * 201):
+            with self.subTest(pattern=pattern):
+                self.assertIsNone(chat.parse_stop_regex(pattern))
+
+    def test_find_invalid_stop_patterns(self):
+        invalid = ["re:[", "/foo/xyz", "//i", "/missing", "RE:", "/" + "x" * 201 + "/"]
+        keywords = ["captcha", "re:verify", "/Pattern/", *[f" {pattern} " for pattern in invalid]]
+        self.assertEqual(chat.find_invalid_stop_patterns(keywords), invalid)
+
+    def test_match_stop_regex(self):
+        self.assertEqual(chat.match_stop_keyword("CODE 123", [r" re:code \d+ "]), r"re:code \d+")
+        self.assertEqual(chat.match_stop_keyword("CAP\u200bTCHA", ["/captcha/i"]), "/captcha/i")
+        self.assertIsNone(chat.match_stop_keyword("pattern", ["/Pattern/"]))
+        self.assertEqual(chat.match_stop_keyword("Pattern", ["/Pattern/"]), "/Pattern/")
+        self.assertEqual(chat.match_stop_keyword("header\nFirst\nSecond", ["/^first.second$/ims"]), "/^first.second$/ims")
+        self.assertIsNone(chat.match_stop_keyword(" \u200b ", ["/.*/"]))
+        self.assertEqual(chat.match_stop_keyword("verify", ["re:[", "/foo/xyz", "/(/", "verify"]), "verify")
+        self.assertIsNone(chat.match_stop_keyword("/foo/xyz", ["/foo/xyz"]))
+
+    def test_guard_stops_on_regex_match(self):
+        events = []
+        worker = chat.AutoChatWorker(on_event=lambda k, v: events.append((k, v)))
+        pattern = r"/verify account \d+/i"
+        cfg = ChatConfig(
+            rules=[ChatRule(messages=["ping"], max_count=1)],
+            stop_guard_enabled=True,
+            stop_keywords=[pattern],
+        )
+        with (
+            patch.object(chat, "read_vesktop_recent_messages", side_effect=[
+                ("#bot", [(10, "Old message")]),
+                ("#bot", [(11, "Please VERIFY ACCOUNT 123")]),
+            ]),
+            patch.object(chat, "send_vesktop_message") as send,
+        ):
+            worker._run_loop(cfg)
+
+        send.assert_not_called()
+        self.assertEqual([v for k, v in events if k == "guard_stop"], [
+            {"keyword": pattern, "snippet": "Please VERIFY ACCOUNT 123", "channel": "#bot"},
+        ])
 
     def test_guard_ignores_existing_and_stops_on_new_before_send(self):
         now = 0.0

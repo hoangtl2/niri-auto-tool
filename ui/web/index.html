@@ -126,8 +126,9 @@
             </label>
           </div>
         </div>
-        <p class="guard-hint" data-i18n="guardHint">Tự động dừng Auto Chat và gửi thông báo ngay khi kênh có tin nhắn mới chứa một trong các từ khóa dưới đây (mỗi dòng một từ khóa, không phân biệt hoa thường).</p>
-        <textarea id="guardKeywords" data-field="chat.stop_keywords" rows="2" data-i18n-ph="guardKeywordsPh" placeholder="Ví dụ:&#10;captcha&#10;verify&#10;are you human"></textarea>
+        <p class="guard-hint" data-i18n="guardHint">Dừng Auto Chat và gửi thông báo khi tin nhắn mới khớp quy tắc. Mỗi dòng là một từ khóa không phân biệt hoa thường hoặc một regex dạng re:... hay /pattern/i.</p>
+        <textarea id="guardKeywords" data-field="chat.stop_keywords" rows="2" data-i18n-ph="guardKeywordsPh" placeholder="Ví dụ:&#10;captcha&#10;re:verify.*account&#10;/are you human/i"></textarea>
+        <div id="guardRegexHint" class="guard-regex-hint" hidden></div>
         <div id="guardAlert" class="guard-alert" hidden></div>
       </section>
 
