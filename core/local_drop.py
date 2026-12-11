@@ -7,11 +7,13 @@ import ipaddress
 import json
 import re
 import secrets
-import shutil
 import socket
 import subprocess
 import threading
+import time
 import urllib.parse
+import zipfile
+from tempfile import TemporaryDirectory
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from http import HTTPStatus
@@ -46,43 +48,76 @@ def detect_lan_ip() -> str:
         finally:
             sock.close()
 
-    if shutil.which("ip"):
-        try:
-            out = subprocess.check_output(
-                ["ip", "-4", "-o", "addr", "show", "scope", "global"],
-                text=True,
-                timeout=1.5,
-                stderr=subprocess.DEVNULL,
-            )
-            candidates: list[tuple[int, str]] = []
-            for line in out.splitlines():
-                parts = line.split()
-                if len(parts) < 4:
-                    continue
-                iface = parts[1]
-                ip_str = parts[3].split("/", 1)[0]
-                try:
-                    addr = ipaddress.ip_address(ip_str)
-                except ValueError:
-                    continue
-                if addr.is_loopback or addr.is_link_local:
-                    continue
-                if iface.startswith(("wl", "wlan")):
-                    prio = 0
-                elif iface.startswith(("en", "eth", "usb")):
-                    prio = 1
-                elif iface.startswith(_VIRTUAL_IFACE_PREFIXES):
-                    prio = 3
-                else:
-                    prio = 2
-                candidates.append((prio, ip_str))
-            if candidates:
-                candidates.sort(key=lambda item: item[0])
-                return candidates[0][1]
-        except (OSError, subprocess.SubprocessError):
-            pass
+    entries = _interface_ips()
+    return entries[0]["ip"] if entries else "127.0.0.1"
 
-    return "127.0.0.1"
+
+def _interface_ips() -> list[dict]:
+    try:
+        output = subprocess.check_output(["ip", "-4", "-o", "addr", "show", "scope", "global"],
+                                         text=True, timeout=1.5, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    entries = []
+    for line in output.splitlines():
+        parts = line.split()
+        if len(parts) < 4 or parts[2] != "inet":
+            continue
+        iface = parts[1].partition("@")[0]
+        try:
+            addr = ipaddress.IPv4Interface(parts[3]).ip
+        except ValueError:
+            continue
+        if addr.is_loopback or addr.is_link_local or addr.is_unspecified or addr.is_multicast:
+            continue
+        if iface.startswith("wl"):
+            rank = 0
+        elif iface.startswith(("en", "eth", "usb")):
+            rank = 1
+        elif iface.startswith(_VIRTUAL_IFACE_PREFIXES):
+            rank = 3
+        else:
+            rank = 2
+        entries.append((rank, iface, str(addr)))
+    unique = {}
+    for _, iface, ip in sorted(entries):
+        unique.setdefault(ip, {"ip": ip, "iface": iface})
+    return list(unique.values())
+
+
+def list_lan_ips() -> list[dict]:
+    return _interface_ips() or [{"ip": detect_lan_ip(), "iface": ""}]
+
+
+def valid_http_url(url: str) -> bool:
+    if not isinstance(url, str) or re.search(r'[\s\x00-\x1f\x7f\\<>"\x60]', url):
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return False
+        parsed.port  # Reject malformed or out-of-range ports.
+        host = parsed.hostname
+        if ":" in host:
+            ipaddress.IPv6Address(host)
+        else:
+            labels = host.rstrip(".").encode("idna").decode("ascii").split(".")
+            if not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", label, re.I) for label in labels):
+                return False
+    except (ValueError, UnicodeError):
+        return False
+    return True
+
+
+def extract_first_http_url(text: str) -> str | None:
+    for match in re.finditer(r"""\bhttps?://[^\s<>"']+""", text, re.I):
+        url = match[0].rstrip(".,;!")
+        for left, right in [("(", ")"), ("[", "]")]:
+            while url.endswith(right) and url.count(right) > url.count(left):
+                url = url[:-1]
+        if valid_http_url(url):
+            return url
+    return None
 
 
 def sanitize_drop_filename(raw: str) -> str:
@@ -148,6 +183,7 @@ class DropNote:
     sender: str
     text: str
     created_at: str
+    url: str | None = None
 
 
 def _render_mobile_html(lang: str, host_label: str) -> str:
@@ -166,6 +202,8 @@ def _render_mobile_html(lang: str, host_label: str) -> str:
         "download": "Download" if en else "Tải về",
         "notesTitle": "Recent Notes" if en else "Ghi chú gần đây",
         "emptyNotes": "No notes yet." if en else "Chưa có ghi chú nào.",
+        "openLink": "Open" if en else "Mở",
+        "downloadAll": "Download All (.zip)" if en else "Tải tất cả (.zip)",
         "copyBtn": "Copy" if en else "Sao chép",
         "copied": "Copied!" if en else "Đã sao chép!",
         "uploading": "Uploading" if en else "Đang gửi",
@@ -235,7 +273,7 @@ def _render_mobile_html(lang: str, host_label: str) -> str:
   .name {{ font-weight: 600; overflow-wrap: anywhere; }}
   .sub {{ color: var(--muted); font-size: 12px; }}
   .progress-wrap {{ margin-top: 12px; display: grid; gap: 6px; }}
-  .progress-wrap[hidden] {{ display: none; }}
+  [hidden] {{ display: none; }}
   .track {{ height: 6px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }}
   .bar {{ height: 100%; width: 0%; background: var(--accent); transition: width 0.12s linear; }}
   .pill {{ display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(112,181,217,0.18); color: var(--accent); margin-right: 6px; }}
@@ -269,6 +307,7 @@ def _render_mobile_html(lang: str, host_label: str) -> str:
 
   <section class="card">
     <h2>{html.escape(copy["fromLaptop"])}</h2>
+    <a id="downloadAll" class="btn sm" href="/api/download-all.zip" hidden>{html.escape(copy["downloadAll"])}</a>
     <div id="sharedList"></div>
   </section>
 
@@ -309,14 +348,16 @@ function fallbackCopy(text, done) {{
 
 function uploadOne(file, idx, total) {{
   return new Promise((resolve, reject) => {{
+    const started = performance.now();
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/upload");
     xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
     xhr.upload.onprogress = e => {{
       if (!e.lengthComputable) return;
       const pct = Math.round((100 * e.loaded) / e.total);
+      const speed = e.loaded * 1000 / Math.max(1, performance.now() - started);
       $("progBar").style.width = pct + "%";
-      $("progLabel").textContent = `${{T.uploading}} (${{idx + 1}}/${{total}}): ${{file.name}} · ${{pct}}%`;
+      $("progLabel").textContent = `${{T.uploading}} (${{idx + 1}}/${{total}}): ${{file.name}} · ${{pct}}% · ${{fmtSize(speed)}}/s`;
     }};
     xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(xhr.statusText || "HTTP " + xhr.status));
     xhr.onerror = () => reject(new Error("Network error"));
@@ -341,7 +382,6 @@ $("fileInput").onchange = async () => {{
     $("progBar").style.width = "100%";
     $("uploadMsg").style.color = "var(--green)";
     $("uploadMsg").textContent = `${{T.uploadedOk}} (${{ok}}/${{files.length}})`;
-    loadState();
   }} catch (err) {{
     $("uploadMsg").style.color = "var(--red)";
     $("uploadMsg").textContent = `${{T.uploadErr}}: ${{err.message}}`;
@@ -362,7 +402,6 @@ $("sendNoteBtn").onclick = async () => {{
     }});
     if (res.ok) {{
       $("noteInput").value = "";
-      loadState();
     }}
   }} finally {{
     $("sendNoteBtn").disabled = false;
@@ -373,7 +412,12 @@ async function loadState() {{
   try {{
     const res = await fetch("/api/state", {{cache: "no-store"}});
     if (!res.ok) return;
-    const data = await res.json();
+    applyState(await res.json());
+  }} catch {{}}
+}}
+
+function applyState(data) {{
+    $("downloadAll").hidden = data.shared.length < 2;
     const sharedBox = $("sharedList");
     sharedBox.replaceChildren();
     if (!data.shared.length) {{
@@ -429,14 +473,42 @@ async function loadState() {{
         btn.textContent = T.copyBtn;
         btn.onclick = () => copyText(n.text, btn);
         row.append(meta, btn);
+        if (n.url) {{
+          const link = document.createElement("a");
+          link.className = "btn sm";
+          link.href = n.url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = T.openLink;
+          row.appendChild(link);
+        }}
         notesBox.appendChild(row);
       }}
     }}
-  }} catch {{}}
 }}
 
-loadState();
-setInterval(loadState, 1500);
+async function subscribe() {{
+  await loadState();
+  if (window.EventSource) {{
+    const stream = new EventSource("/api/events");
+    let failures = 0;
+    stream.addEventListener("state", ev => {{
+      failures = 0;
+      applyState(JSON.parse(ev.data));
+    }});
+    stream.onerror = () => {{
+      if (++failures >= 3) {{
+        stream.close();
+        pollState();
+      }}
+    }};
+  }} else pollState();
+}}
+async function pollState() {{
+  await loadState();
+  setTimeout(pollState, 1500);
+}}
+subscribe();
 </script>
 </body>
 </html>"""
@@ -460,6 +532,9 @@ class LocalDropServer:
         lang: str = "vi",
     ) -> None:
         self._lock = threading.RLock()
+        self._cond = threading.Condition(self._lock)
+        self._state_version = 0
+        self._transfers = {}
         self.save_dir = Path(save_dir).expanduser()
         self._emit = on_event or (lambda _event, _payload: None)
         self.lang = "en" if lang == "en" else "vi"
@@ -483,9 +558,15 @@ class LocalDropServer:
         with self._lock:
             self.save_dir = Path(folder).expanduser()
 
+    def _notify_state_changed(self):
+        with self._cond:
+            self._state_version += 1
+            self._cond.notify_all()
+
     def set_lang(self, lang: str) -> None:
         with self._lock:
             self.lang = "en" if lang == "en" else "vi"
+            self._notify_state_changed()
 
     def share_files(self, paths: list[str]) -> list[dict]:
         with self._lock:
@@ -505,14 +586,18 @@ class LocalDropServer:
                     size_bytes=p.stat().st_size,
                     added_at=datetime.now().strftime("%H:%M:%S"),
                 )
-                self.shared_files.insert(0, entry)
+
                 existing_paths[resolved] = entry
-                added.append(asdict(entry))
-            return added
+                added.append(entry)
+            if added:
+                self.shared_files[:0] = reversed(added)
+                self._notify_state_changed()
+            return [asdict(entry) for entry in added]
 
     def unshare_file(self, file_id: str) -> None:
         with self._lock:
             self.shared_files = [item for item in self.shared_files if item.id != file_id]
+            self._notify_state_changed()
 
     def add_text(self, text: str, sender: str = "laptop") -> dict:
         cleaned = str(text).strip()[:_MAX_TEXT_CHARS]
@@ -522,17 +607,40 @@ class LocalDropServer:
             id=uuid4().hex[:12],
             sender="phone" if sender == "phone" else "laptop",
             text=cleaned,
+            url=extract_first_http_url(cleaned),
             created_at=datetime.now().strftime("%H:%M:%S"),
         )
         with self._lock:
             self.notes.insert(0, note)
             del self.notes[_MAX_NOTES:]
+            self._notify_state_changed()
         return asdict(note)
+
+    def clear_shared(self) -> None:
+        with self._lock:
+            self.shared_files.clear()
+            self._notify_state_changed()
+
+    def _remove_item(self, items, item_id):
+        with self._lock:
+            for i, item in enumerate(items):
+                if item.id == item_id:
+                    del items[i]
+                    self._notify_state_changed()
+                    return True
+            return False
+
+    def remove_received(self, file_id: str) -> bool:
+        return self._remove_item(self.received_files, file_id)
+
+    def remove_note(self, note_id: str) -> bool:
+        return self._remove_item(self.notes, note_id)
 
     def clear_history(self) -> None:
         with self._lock:
             self.received_files.clear()
             self.notes.clear()
+            self._notify_state_changed()
 
     def get_received(self, file_id: str) -> ReceivedFile | None:
         with self._lock:
@@ -552,18 +660,33 @@ class LocalDropServer:
                 "notes": [asdict(n) for n in self.notes],
             }
 
+    def set_lan_ip(self, ip: str) -> dict:
+        address = str(ipaddress.IPv4Address(ip))
+        with self._lock:
+            if not self.is_running:
+                raise ValueError("Local Drop is stopped")
+            self._set_address(address)
+            return self.snapshot()
+
+    def _set_address(self, address):
+        url = f"http://{address}:{self.port}/?t={self.token}"
+        qr = qr_svg_data_url(url)
+        self.lan_ip, self.url, self.qr_data_url = address, url, qr
+
     def snapshot(self) -> dict:
         with self._lock:
             return {
                 "running": self.is_running,
                 "url": self.url,
                 "lan_ip": self.lan_ip,
+                "lan_ips": list_lan_ips() if self.is_running else [],
                 "port": self.port,
                 "qr_data_url": self.qr_data_url,
                 "save_dir": str(self.save_dir),
                 "shared": [asdict(f) for f in self.shared_files],
                 "received": [asdict(f) for f in self.received_files],
                 "notes": [asdict(n) for n in self.notes],
+                "transfer": next(reversed(self._transfers.values()), None),
                 "connected_clients": len(self.connected_clients),
             }
 
@@ -615,6 +738,105 @@ class LocalDropServer:
                     self.end_headers()
                     self.wfile.write(raw)
 
+                def _events(self):
+                    self.close_connection = True
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache, no-store")
+                    self.send_header("Connection", "close")
+                    self.send_header("X-Accel-Buffering", "no")
+                    self.end_headers()
+                    version = -1
+                    try:
+                        while True:
+                            with server_ref._cond:
+                                server_ref._cond.wait_for(
+                                    lambda: server_ref._httpd is not httpd or server_ref._state_version != version,
+                                    timeout=15.0,
+                                )
+                                if server_ref._httpd is not httpd:
+                                    return
+                                state = None
+                                if version != server_ref._state_version:
+                                    version = server_ref._state_version
+                                    state = server_ref._public_state()
+                            frame = ": ping" if state is None else "event: state\ndata: " + json.dumps(state, ensure_ascii=False)
+                            self.wfile.write((frame + "\n\n").encode("utf-8"))
+                            self.wfile.flush()
+                    except OSError:
+                        return
+
+                def _stream_file(self, src, dst, direction, name, total):
+                    started = last_emit = time.monotonic()
+                    transferred = 0
+
+                    def progress(now):
+                        state = dict(active=True, direction=direction, name=name, total=total,
+                                     transferred=transferred, speed_bps=transferred / max(now - started, 0.001))
+                        with server_ref._lock:
+                            if server_ref._httpd is httpd:
+                                server_ref._transfers[self] = state
+                                if next(reversed(server_ref._transfers)) is self:
+                                    server_ref._emit("transfer_progress", state)
+
+                    try:
+                        progress(started)
+                        while transferred < total:
+                            chunk = src.read(min(_CHUNK_SIZE, total - transferred))
+                            if not chunk:
+                                raise ConnectionResetError("Incomplete transfer")
+                            dst.write(chunk)
+                            transferred += len(chunk)
+                            now = time.monotonic()
+                            if now - last_emit >= 0.15 or transferred == total:
+                                progress(now)
+                                last_emit = now
+                    finally:
+                        with server_ref._lock:
+                            visible = next(reversed(server_ref._transfers), None) is self
+                            server_ref._transfers.pop(self, None)
+                            if visible:
+                                state = next(reversed(server_ref._transfers.values()), {"active": False})
+                                server_ref._emit("transfer_progress", state)
+
+                def _download_all(self):
+                    with server_ref._lock:
+                        items = list(server_ref.shared_files)
+                    items = [item for item in items if Path(item.path).is_file()]
+                    if not items:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "No shared files"})
+                        return
+                    with TemporaryDirectory() as tmp:
+                        path = Path(tmp) / "bundle.zip"
+                        used = set()
+                        try:
+                            with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED, strict_timestamps=False) as archive:
+                                for item in items:
+                                    base = Path(sanitize_drop_filename(item.name))
+                                    name = base.name
+                                    index = 0
+                                    while name.casefold() in used:
+                                        index += 1
+                                        name = f"{base.stem} ({index}){base.suffix}"
+                                    used.add(name.casefold())
+                                    archive.write(item.path, name)
+                        except OSError:
+                            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Archive unavailable"})
+                            return
+                        size = path.stat().st_size
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "application/zip")
+                        self.send_header("Content-Length", str(size))
+                        self.send_header("Content-Disposition", 'attachment; filename="local-drop-files.zip"')
+                        self.send_header("X-Content-Type-Options", "nosniff")
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        try:
+                            with path.open("rb") as src:
+                                self._stream_file(src, self.wfile, "download", "local-drop-files.zip", size)
+                        except (BrokenPipeError, ConnectionResetError):
+                            pass
+
                 def do_GET(self) -> None:  # noqa: N802
                     if not self._check_auth():
                         return
@@ -630,6 +852,10 @@ class LocalDropServer:
                         self.wfile.write(body)
                         return
 
+                    if route == "/api/events":
+                        return self._events()
+                    if route == "/api/download-all.zip":
+                        return self._download_all()
                     if route == "/api/state":
                         self._send_json(HTTPStatus.OK, server_ref._public_state())
                         return
@@ -655,8 +881,7 @@ class LocalDropServer:
                         self.end_headers()
                         try:
                             with file_path.open("rb") as src:
-                                while chunk := src.read(_CHUNK_SIZE):
-                                    self.wfile.write(chunk)
+                                self._stream_file(src, self.wfile, "download", item.name, size)
                         except (BrokenPipeError, ConnectionResetError):
                             pass
                         return
@@ -684,17 +909,9 @@ class LocalDropServer:
                             folder = server_ref.save_dir
 
                         dest, stream = _open_unique_file(folder, safe_name)
-                        remaining = total
-                        written = 0
                         try:
                             with stream:
-                                while remaining > 0:
-                                    chunk = self.rfile.read(min(_CHUNK_SIZE, remaining))
-                                    if not chunk:
-                                        raise ConnectionResetError("Incomplete upload")
-                                    stream.write(chunk)
-                                    remaining -= len(chunk)
-                                    written += len(chunk)
+                                self._stream_file(self.rfile, stream, "upload", dest.name, total)
                         except Exception as exc:
                             dest.unlink(missing_ok=True)
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
@@ -704,13 +921,14 @@ class LocalDropServer:
                             id=uuid4().hex[:12],
                             name=dest.name,
                             path=str(dest),
-                            size_bytes=written,
+                            size_bytes=total,
                             received_at=datetime.now().strftime("%H:%M:%S"),
                             is_studio_compatible=dest.suffix.lower() in STUDIO_EXTENSIONS,
                         )
                         payload = asdict(entry)
                         with server_ref._lock:
                             server_ref.received_files.insert(0, entry)
+                            server_ref._notify_state_changed()
                         server_ref._emit("received_file", payload)
                         self._send_json(HTTPStatus.OK, payload)
                         return
@@ -742,9 +960,7 @@ class LocalDropServer:
             self._httpd = httpd
             self.token = token
             self.port = int(httpd.server_address[1])
-            self.lan_ip = "127.0.0.1" if bind_host == "127.0.0.1" else detect_lan_ip()
-            self.url = f"http://{self.lan_ip}:{self.port}/?t={token}"
-            self.qr_data_url = qr_svg_data_url(self.url)
+            self._set_address(detect_lan_ip() if bind_host == "0.0.0.0" else bind_host)
             self.connected_clients.clear()
             thread = threading.Thread(
                 target=httpd.serve_forever,
@@ -761,6 +977,10 @@ class LocalDropServer:
             httpd = self._httpd
             thread = self._thread
             self._httpd = None
+            if self._transfers:
+                self._transfers.clear()
+                self._emit("transfer_progress", {"active": False})
+            self._cond.notify_all()
             self._thread = None
             self.token = ""
             self.url = ""

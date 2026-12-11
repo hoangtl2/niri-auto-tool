@@ -480,6 +480,8 @@ function logs() {
 $("#filter").oninput = logs;
 window.receive = (event, data) => {
   if (event === "studio") pdfStudio.receive(...data);
+  if (event === "drop_transfer") localDrop.receiveTransfer(data);
+  if (event === "drop_notice") return window.receive("notice", I18N.t(data));
   if (event === "drop") localDrop.receive(data);
   if (event === "form") form(data);
   if (event === "state" && model) render(data);

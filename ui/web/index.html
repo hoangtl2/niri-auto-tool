@@ -321,6 +321,10 @@
             <button id="dropToggle" class="primary">Bắt đầu</button>
           </div>
         </div>
+        <div id="dropTransfer" hidden>
+          <div class="drop-transfer-info"><strong id="dropTransferName"></strong><small id="dropTransferStats" class="mono"></small></div>
+          <div class="track"><div id="dropTransferBar"></div></div>
+        </div>
         <div id="dropUrlBar" class="drop-url-bar" hidden>
           <i data-icon="link"></i>
           <code id="dropUrl" class="mono"></code>
@@ -336,10 +340,14 @@
               <div class="qr-box" id="dropEmptyQr"><span data-i18n="dropQrEmptyBadge">QR</span></div>
               <div class="qr-box" id="dropQrFrame"><img id="dropQr" alt="Local Drop QR" hidden></div>
             </div>
+            <label id="dropIpLabel" hidden><span data-i18n="dropIpLabel">Giao diện mạng</span>
+              <select id="dropIpSelect"></select>
+            </label>
             <p id="dropQrHint" class="drop-hint"></p>
             <label class="drop-dir-label" for="dropDir" data-i18n="dropSaveDir">Thư mục nhận tệp</label>
             <div class="actions">
               <input id="dropDir" readonly>
+              <button id="dropOpenDir" data-i18n="openFolder">Mở thư mục</button>
               <button id="dropPickDir" data-i18n="chooseFolder">Chọn thư mục</button>
             </div>
           </section>
@@ -349,6 +357,7 @@
               <i data-icon="send"></i>
               <span data-i18n="dropShareHeading">Gửi tệp sang điện thoại</span>
               <button id="dropPickFiles" class="drop-head-btn" data-i18n="dropPickFiles">＋ Chọn tệp</button>
+              <button id="dropClearShared" class="drop-head-btn" data-i18n="dropClearShared">Bỏ tất cả</button>
             </h3>
             <div id="dropSharedList" class="drop-list"></div>
           </section>
@@ -368,7 +377,7 @@
             <h3><i data-icon="chat"></i><span data-i18n="dropNotesHeading">Ghi chú / Liên kết 2 chiều</span></h3>
             <div class="drop-note-composer">
               <textarea id="dropTextInput" rows="2" data-i18n-ph="dropTextPh" placeholder="Nhập liên kết hoặc chữ muốn bắn sang điện thoại…"></textarea>
-              <div class="actions"><button id="dropSendText" data-i18n="dropSendNote">Gửi ghi chú</button></div>
+              <div class="actions"><button id="dropPasteSend" data-i18n="dropPasteSend">Dán &amp; gửi</button><button id="dropSendText" data-i18n="dropSendNote">Gửi ghi chú</button></div>
             </div>
             <div id="dropNotesList" class="drop-list"></div>
           </section>
@@ -394,6 +403,7 @@
 <pre id="kdl">binds {
     Mod+Shift+F8 { spawn "niri-auto-tool" "--toggle-chat"; }
     Mod+Shift+F9 { spawn "niri-auto-tool" "--toggle-click"; }
+    Mod+Shift+D { spawn "niri-auto-tool" "--toggle-drop"; }
     Mod+Shift+F10 { spawn "niri-auto-tool" "--stop-all"; }
 }</pre></section>
       <section class="glass-panel"><h3>Waybar<button data-copy="waybar" data-i18n="copy">Sao chép</button></h3>

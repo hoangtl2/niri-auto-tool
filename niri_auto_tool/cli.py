@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from core.ipc import COMMANDS, request
 
@@ -11,9 +12,14 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="niri-auto-tool")
     group = parser.add_mutually_exclusive_group()
     for command in COMMANDS:
+        if command == "share-drop":
+            group.add_argument("--share-drop", nargs="+", metavar="PATH")
+            continue
         group.add_argument("--" + command, dest="command", action="store_const", const=command)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    if args.share_drop:
+        args.command = "share-drop"
     if args.json and args.command != "status":
         parser.error("--json requires --status")
     if not args.command:
@@ -21,7 +27,11 @@ def main(argv=None) -> int:
 
         return NiriAutoToolApp().run([parser.prog])
     try:
-        reply = request(args.command)
+        if args.share_drop:
+            paths = [str(Path(path).expanduser().resolve()) for path in args.share_drop]
+            reply = request("share-drop", args=paths)
+        else:
+            reply = request(args.command)
     except (OSError, ValueError) as exc:
         print(f"Cannot reach Niri Auto Tool GUI: {exc}", file=sys.stderr)
         return 1
