@@ -119,7 +119,7 @@ class IPCServer(socketserver.ThreadingUnixStreamServer):
             pass
 
     def start(self):
-        self.thread = threading.Thread(target=self.serve_forever, args=(0.05,), daemon=True)
+        self.thread = threading.Thread(target=self.serve_forever, args=(0.5,), daemon=True)
         self.thread.start()
 
     def stop(self):

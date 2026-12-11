@@ -712,6 +712,16 @@ textarea { resize: vertical; width: 100%; min-height: 68px; line-height: 1.55; d
   transition: border-color 0.15s, background-color 0.15s, box-shadow 0.18s;
 }
 
+#pageGrid .sheet {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+#pageGrid .sheet:not(.drag-avatar) {
+  content-visibility: auto;
+  contain-intrinsic-size: 210px 260px;
+}
+body.dragging-page #pageGrid .sheet:not(.drag-avatar) { content-visibility: visible; }
+
 .sheet:hover { border-color: var(--border-strong); }
 
 .sheet.placeholder {
@@ -742,12 +752,15 @@ body.dragging-page, body.dragging-page * { cursor: grabbing !important; user-sel
 }
 
 .paper img {
-  width: 86%;
-  height: 86%;
+  max-width: 86%;
+  max-height: 86%;
+  width: auto;
+  height: auto;
+  border-radius: 3px;
   position: absolute;
   object-fit: contain;
   transition: transform 0.32s var(--ease-out);
-  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.34));
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.34);
 }
 
 .paper b, .paper span {
@@ -824,7 +837,7 @@ body.dragging-page, body.dragging-page * { cursor: grabbing !important; user-sel
 }
 
 .sheet:has(.paper input:checked) .paper img {
-  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.36)) brightness(1.03);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.36);
 }
 
 .sheet.drag-avatar, .sheet.drag-avatar:has(.paper input:checked) {

@@ -17,6 +17,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
+from websockets.exceptions import WebSocketException
 from dataclasses import dataclass, replace
 from copy import deepcopy
 from time import monotonic
@@ -279,21 +281,25 @@ async def read_vesktop_recent_messages_async(
     """Read recent message IDs and text (including bot embeds) from the active Vesktop channel."""
     target = discover_vesktop_target(host=host, port=port, timeout=2.0)
     async with _CdpSession(target.ws_url) as cdp:
-        eval_res = await cdp.call(
-            "Runtime.evaluate",
-            {"expression": _READ_RECENT_MESSAGES_JS, "returnByValue": True},
-        )
-        val = eval_res.get("result", {}).get("value") or {}
-        channel = str(val.get("channel") or target.title)
-        out: list[tuple[int, str]] = []
-        for entry in val.get("messages") or []:
-            if not isinstance(entry, dict):
-                continue
-            raw_id = str(entry.get("id", ""))
-            text = str(entry.get("text", "")).strip()
-            if raw_id.isdigit() and text:
-                out.append((int(raw_id), text))
-        return channel, out
+        return await _read_recent_on_session(cdp, target.title)
+
+
+async def _read_recent_on_session(cdp, target_title):
+    eval_res = await cdp.call(
+        "Runtime.evaluate",
+        {"expression": _READ_RECENT_MESSAGES_JS, "returnByValue": True},
+    )
+    val = eval_res.get("result", {}).get("value") or {}
+    channel = str(val.get("channel") or target_title)
+    out: list[tuple[int, str]] = []
+    for entry in val.get("messages") or []:
+        if not isinstance(entry, dict):
+            continue
+        raw_id = str(entry.get("id", ""))
+        text = str(entry.get("text", "")).strip()
+        if raw_id.isdigit() and text:
+            out.append((int(raw_id), text))
+    return channel, out
 
 
 def read_vesktop_recent_messages(
@@ -301,6 +307,8 @@ def read_vesktop_recent_messages(
     port: int = 9222,
 ) -> tuple[str, list[tuple[int, str]]]:
     """Synchronous wrapper around read_vesktop_recent_messages_async."""
+    if client := _active_client(host, port):
+        return client.read_recent()
     return asyncio.run(read_vesktop_recent_messages_async(host=host, port=port))
 
 
@@ -319,50 +327,122 @@ async def send_vesktop_message_async(
 
     target = discover_vesktop_target(host=host, port=port)
     async with _CdpSession(target.ws_url) as cdp:
-        eval_res = await cdp.call(
-            "Runtime.evaluate",
-            {"expression": _FOCUS_TEXTBOX_JS, "returnByValue": True},
-        )
-        val = eval_res.get("result", {}).get("value") or {}
-        if not val.get("ok"):
-            raise CdpError(val.get("reason", "Không thể truy cập ô chat trong Vesktop."))
+        return await _send_on_session(cdp, target.title, text)
 
-        # Primary method: native Chromium Input.insertText (handles Vietnamese Unicode cleanly)
-        await cdp.call("Input.insertText", {"text": text})
-        await asyncio.sleep(0.06)
 
-        # Verify Slate.js received the text; if not, trigger paste fallback
-        fallback_expr = f"({_CHECK_AND_PASTE_FALLBACK_JS})({json.dumps(text, ensure_ascii=False)})"
-        await cdp.call("Runtime.evaluate", {"expression": fallback_expr, "returnByValue": True})
-        await asyncio.sleep(0.06)
+async def _send_on_session(cdp, target_title, text):
+    eval_res = await cdp.call(
+        "Runtime.evaluate",
+        {"expression": _FOCUS_TEXTBOX_JS, "returnByValue": True},
+    )
+    val = eval_res.get("result", {}).get("value") or {}
+    if not val.get("ok"):
+        raise CdpError(val.get("reason", "Không thể truy cập ô chat trong Vesktop."))
 
-        # Press Enter (keyDown + keyUp) to submit the message
-        await cdp.call(
-            "Input.dispatchKeyEvent",
-            {
-                "type": "rawKeyDown",
-                "key": "Enter",
-                "code": "Enter",
-                "windowsVirtualKeyCode": 13,
-                "nativeVirtualKeyCode": 13,
-            },
-        )
-        await cdp.call(
-            "Input.dispatchKeyEvent",
-            {
-                "type": "keyUp",
-                "key": "Enter",
-                "code": "Enter",
-                "windowsVirtualKeyCode": 13,
-                "nativeVirtualKeyCode": 13,
-            },
-        )
-        return str(val.get("channel") or target.title)
+    # Primary method: native Chromium Input.insertText (handles Vietnamese Unicode cleanly)
+    await cdp.call("Input.insertText", {"text": text})
+    await asyncio.sleep(0.06)
+
+    # Verify Slate.js received the text; if not, trigger paste fallback
+    fallback_expr = f"({_CHECK_AND_PASTE_FALLBACK_JS})({json.dumps(text, ensure_ascii=False)})"
+    await cdp.call("Runtime.evaluate", {"expression": fallback_expr, "returnByValue": True})
+    await asyncio.sleep(0.06)
+
+    # Press Enter (keyDown + keyUp) to submit the message
+    await cdp.call(
+        "Input.dispatchKeyEvent",
+        {
+            "type": "rawKeyDown",
+            "key": "Enter",
+            "code": "Enter",
+            "windowsVirtualKeyCode": 13,
+            "nativeVirtualKeyCode": 13,
+        },
+    )
+    await cdp.call(
+        "Input.dispatchKeyEvent",
+        {
+            "type": "keyUp",
+            "key": "Enter",
+            "code": "Enter",
+            "windowsVirtualKeyCode": 13,
+            "nativeVirtualKeyCode": 13,
+        },
+    )
+    return str(val.get("channel") or target_title)
 
 
 def send_vesktop_message(message: str, host: str = "127.0.0.1", port: int = 9222) -> str:
     """Synchronous wrapper around send_vesktop_message_async."""
+    if client := _active_client(host, port):
+        return client.send(message)
     return asyncio.run(send_vesktop_message_async(message=message, host=host, port=port))
+
+
+class PersistentCdpClient:
+    def __init__(self, host, port):
+        self.host = host
+        self.port = port
+        self.runner = asyncio.Runner()
+        self.target = self.session = None
+
+    async def _disconnect(self):
+        session, self.session = self.session, None
+        self.target = None
+        if session is not None:
+            try:
+                await session.__aexit__(None, None, None)
+            except (OSError, WebSocketException):
+                pass
+
+    async def _invoke(self, operation, *args):
+        for attempt in range(2):
+            try:
+                if self.session is None:
+                    self.target = discover_vesktop_target(host=self.host, port=self.port)
+                    self.session = _CdpSession(self.target.ws_url)
+                    await self.session.__aenter__()
+                return await operation(self.session, self.target.title, *args)
+            except (OSError, WebSocketException, CdpError):
+                await self._disconnect()
+                if attempt:
+                    raise
+
+    def send(self, message):
+        text = message.strip()
+        if not text:
+            raise CdpError("Nội dung tin nhắn đang trống.")
+        return self.runner.run(self._invoke(_send_on_session, text))
+
+    def read_recent(self):
+        return self.runner.run(self._invoke(_read_recent_on_session))
+
+    def close(self):
+        try:
+            if self.session is not None:
+                self.runner.run(self._disconnect())
+        finally:
+            self.runner.close()
+
+
+_cdp_local = threading.local()
+
+
+def _active_client(host, port):
+    client = getattr(_cdp_local, "client", None)
+    if client and (client.host, client.port) == (host, port):
+        return client
+
+
+@contextmanager
+def _persistent_cdp_context(host, port):
+    previous = getattr(_cdp_local, "client", None)
+    client = _cdp_local.client = PersistentCdpClient(host, port)
+    try:
+        yield
+    finally:
+        _cdp_local.client = previous
+        client.close()
 
 
 def compute_next_delay(interval_sec: float, jitter_sec: float) -> float:
@@ -444,6 +524,10 @@ class AutoChatWorker:
         self._stop_event.set()
 
     def _run_loop(self, cfg: ChatConfig, messages=None) -> None:
+        with _persistent_cdp_context(cfg.cdp_host, cfg.cdp_port):
+            self._run_schedule(cfg, messages)
+
+    def _run_schedule(self, cfg, messages):
         duration = Duration(cfg.max_duration_min)
         start = monotonic()
         rules = [replace(cfg.rules[0], messages=messages)] if messages is not None else cfg.rules
@@ -495,8 +579,11 @@ class AutoChatWorker:
             check_guard()
             last_guard_check = monotonic()
 
+        last_publish = start
+
         def publish():
-            now = monotonic()
+            nonlocal last_publish
+            now = last_publish = monotonic()
             self._event("rules", {"total": self.count, "rules": [
                 item.snapshot(now, earliest) for item in schedules
             ]})
@@ -517,7 +604,8 @@ class AutoChatWorker:
                         if (hit := check_guard()) is not None:
                             trigger_guard(hit)
                             break
-                    publish()
+                    if monotonic() - last_publish >= .5:
+                        publish()
                     continue
                 rule = item.rule
                 text = (random.choice(item.lines) if rule.random_order

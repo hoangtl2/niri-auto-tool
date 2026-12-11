@@ -7,7 +7,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
+
+from core import autoclick, vesktop_cdp as cdp
 
 from core.autoclick import build_click_command, compute_click_delay_sec
 from core.config import AppConfig, ChatConfig, ClickConfig, load_config, save_config
@@ -53,6 +55,21 @@ class TestConfig(unittest.TestCase):
 
 
 class TestAutoClick(unittest.TestCase):
+    def test_persistent_dotool(self):
+        with patch.object(autoclick.subprocess, "Popen") as spawn:
+            proc = spawn.return_value
+            proc.poll.return_value = None
+            with autoclick._ClickSession("dotool"):
+                spawn.assert_not_called()
+                for button in ("left", "right"):
+                    autoclick.emit_single_click("dotool", button)
+            spawn.assert_called_once()
+            self.assertEqual(proc.stdin.method_calls, [
+                call.write("click left\n"), call.flush(),
+                call.write("click right\n"), call.flush(), call.close(),
+            ])
+            proc.wait.assert_called_once_with(timeout=1.5)
+
     def test_build_click_command_ydotool(self) -> None:
         self.assertEqual(build_click_command("ydotool", "left"), (["ydotool", "click", "0xC0"], None))
         self.assertEqual(build_click_command("ydotool", "right"), (["ydotool", "click", "0xC1"], None))
@@ -68,6 +85,32 @@ class TestAutoClick(unittest.TestCase):
 
 
 class TestVesktopCdp(unittest.TestCase):
+    def test_session_reuse_and_reconnect(self):
+        first, second = MagicMock(), MagicMock()
+        first.call = AsyncMock(side_effect=[{}, {}, ConnectionResetError("reset")])
+        first.__aexit__ = AsyncMock(side_effect=OSError("closed"))
+        second.call = AsyncMock(return_value={"result": {"value": {"ok": True}}})
+        with (
+            patch.object(cdp, "discover_vesktop_target", return_value=CdpTarget("1", "chat", "", "ws://local")) as discover,
+            patch.object(cdp, "_CdpSession", side_effect=[first, second]) as connect,
+            cdp._persistent_cdp_context("localhost", 1234),
+        ):
+            client = cdp._active_client("localhost", 1234)
+            loop = client.runner.get_loop()
+            self.assertEqual(cdp.read_vesktop_recent_messages("localhost", 1234), ("chat", []))
+            client.read_recent()
+            discover.assert_called_once()
+            connect.assert_called_once()
+            self.assertEqual(client.send("hello"), "chat")
+            first.__aexit__.assert_awaited_once()
+            client.read_recent()
+            self.assertEqual(cdp.send_vesktop_message("again", "localhost", 1234), "chat")
+            self.assertEqual(connect.call_count, 2)
+            self.assertEqual(discover.call_count, 2)
+        second.__aexit__.assert_awaited_once()
+        self.assertTrue(loop.is_closed())
+        self.assertIsNone(cdp._active_client("localhost", 1234))
+
     def test_compute_next_delay_bounds(self) -> None:
         for _ in range(30):
             d = compute_next_delay(15.0, 2.0)

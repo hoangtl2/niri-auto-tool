@@ -246,11 +246,21 @@ function createStudio(send, navigate) {
     drag = state;
 
     function cleanupListeners() {
+      window.removeEventListener("resize", resize);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("blur", onBlur);
+    }
+
+    let scroller, scrollerRect, gridRect, lastScrollTop;
+    function resize() {
+      scrollerRect = scroller === document.scrollingElement
+        ? {top: 0, bottom: window.innerHeight}
+        : scroller.getBoundingClientRect();
+      gridRect = grid.getBoundingClientRect();
+      state.slots = measureSlots();
     }
 
     function activate() {
@@ -259,9 +269,13 @@ function createStudio(send, navigate) {
         el.classList.remove("just-landed");
         el._flip?.finish();
       }
+      document.body.classList.add("dragging-page");
+      scroller = scrollContainer();
+      lastScrollTop = scroller.scrollTop;
+      resize();
+      window.addEventListener("resize", resize);
       const rect = card.getBoundingClientRect();
       state.startRect = rect;
-      state.slots = measureSlots();
 
       const avatar = card.cloneNode(true);
       avatar.classList.remove("placeholder", "just-landed");
@@ -282,7 +296,6 @@ function createStudio(send, navigate) {
       state.avatar = avatar;
 
       card.classList.add("placeholder");
-      document.body.classList.add("dragging-page");
       try { card.setPointerCapture(pointerId); } catch {}
       state.lastNow = performance.now();
       state.lastClientX = state.clientX;
@@ -324,7 +337,6 @@ function createStudio(send, navigate) {
     }
 
     function findHitSlot() {
-      const gridRect = grid.getBoundingClientRect();
       const gx = state.clientX - gridRect.left;
       const gy = state.clientY - gridRect.top;
       for (let i = 0; i < state.slots.length; i++) {
@@ -341,22 +353,18 @@ function createStudio(send, navigate) {
     function tick(now) {
       if (drag !== state || !state.active) return;
 
-      const scroller = scrollContainer();
-      if (scroller) {
-        const sr = scroller === document.scrollingElement
-          ? {top: 0, bottom: window.innerHeight}
-          : scroller.getBoundingClientRect();
-        const edge = 64;
-        if (state.clientY < sr.top + edge) {
-          const ratio = Math.min(1, (sr.top + edge - state.clientY) / edge);
-          scroller.scrollTop -= Math.ceil(18 * ratio);
-        } else if (state.clientY > sr.bottom - edge) {
-          const ratio = Math.min(1, (state.clientY - (sr.bottom - edge)) / edge);
-          scroller.scrollTop += Math.ceil(18 * ratio);
-        }
+      const scrollTop = scroller.scrollTop;
+      if (lastScrollTop !== scrollTop || !gridRect) {
+        gridRect = grid.getBoundingClientRect();
+        lastScrollTop = scrollTop;
       }
-
-      updateAvatarTransform(now);
+      const edge = 64;
+      let scrollDelta = 0;
+      if (state.clientY < scrollerRect.top + edge) {
+        scrollDelta = -Math.ceil(18 * Math.min(1, (scrollerRect.top + edge - state.clientY) / edge));
+      } else if (state.clientY > scrollerRect.bottom - edge) {
+        scrollDelta = Math.ceil(18 * Math.min(1, (state.clientY - scrollerRect.bottom + edge) / edge));
+      }
 
       const curIndex = pages.indexOf(state.page);
       const hit = findHitSlot();
@@ -364,6 +372,7 @@ function createStudio(send, navigate) {
         const s = state.slots[hit];
         const staggerOrigin = s ? {x: s.left + s.width / 2, y: s.top + s.height / 2} : null;
         state.slots = movePage(curIndex, hit, null, staggerOrigin, card);
+        gridRect = null;
         const avBadge = state.avatar?.querySelector("b");
         if (avBadge) {
           avBadge.textContent = "#" + (hit + 1);
@@ -382,6 +391,8 @@ function createStudio(send, navigate) {
         }
       }
 
+      if (scrollDelta) scroller.scrollTop = scrollTop + scrollDelta;
+      updateAvatarTransform(now);
       state.rafId = requestAnimationFrame(tick);
     }
 

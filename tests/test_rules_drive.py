@@ -1,10 +1,15 @@
 """Rules, scheduler timing and Drive preview tests with no network activity."""
 
+import base64
+import io
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
+
+from PIL import Image
 
 from core import gdrive_pdf as drive
 from core import vesktop_cdp as chat
@@ -235,28 +240,73 @@ class DriveTests(unittest.TestCase):
         self.page = self.browser.new_page.return_value
         self.page.url = "https://drive.google.com/preview"
         self.page.title.return_value = "Bài học - Google Drive"
-        self.page.evaluate.return_value = "YWJj"
+        with io.BytesIO() as buffer, Image.new("RGB", (20, 30), "white") as sample:
+            sample.save(buffer, "JPEG")
+            self.page.evaluate.return_value = base64.b64encode(buffer.getvalue()).decode()
         pages = MagicMock()
         pages.first.wait_for = AsyncMock()
         pages.nth.return_value.scroll_into_view_if_needed = AsyncMock()
         pages.count = AsyncMock(return_value=2)
         self.page.locator = Mock(return_value=pages)
-        image = MagicMock()
-        self.rgb = image.open.return_value.__enter__.return_value.convert.return_value
-        self.rgb.save.side_effect = lambda stream, **kw: stream.write(b"%PDF")
-        self.enterContext(patch.object(drive, "dependencies", return_value=(factory, image)))
+        self.factory = factory
+        self.enterContext(patch.object(drive, "dependencies", return_value=(factory, Image)))
 
     def test_download(self):
         (self.folder / "Bài học.pdf").write_bytes(b"keep")
-        self.worker._run("mock", self.cfg, "")
-        self.browser.close.assert_awaited_once()
+        converted = []
+        convert = Image.Image.convert
+
+        def track_conversion(source, mode):
+            if converted:
+                with self.assertRaises(ValueError):
+                    converted[-1].getpixel((0, 0))
+            rgb = convert(source, mode)
+            converted.append(rgb)
+            return rgb
+
+        merge = drive._run
+
+        def verify_merge(*args):
+            self.browser.close.assert_awaited_once()
+            self.factory.return_value.__aexit__.assert_awaited_once()
+            with self.assertRaises(ValueError):
+                converted[-1].getpixel((0, 0))
+            merge(*args)
+
+        with patch.object(Image.Image, "convert", track_conversion), patch.object(drive, "_run", verify_merge):
+            self.worker._run("mock", self.cfg, "")
+        self.assertEqual(len(converted), 2)
         self.assertEqual(self.page.evaluate.await_args.args[1], [drive.PAGE, 1])
         self.assertEqual([v["current_page"] for k, v in self.events if k == "progress"], [0, 1, 2])
         event, result = self.events[-1]
-        self.assertEqual(event, "complete")
+        self.assertEqual(event, "complete", result)
         self.assertEqual(result["name"], "Bài học (1).pdf")
         self.assertEqual((self.folder / "Bài học.pdf").read_bytes(), b"keep")
-        self.assertEqual(self.rgb.save.call_args.kwargs["resolution"], 150.)
+
+    def test_chunked_merge(self):
+        self.page.locator.return_value.count.return_value = 5
+        with patch.object(drive, "MERGE_CHUNK_SIZE", 2), patch.object(drive, "_run", wraps=drive._run) as merge:
+            self.worker._run("mock", self.cfg, "")
+        event, result = self.events[-1]
+        self.assertEqual(event, "complete", result)
+        self.assertEqual(len(list(self.folder.iterdir())), 1)
+        self.assertEqual(merge.call_count, 4)
+        for call in merge.call_args_list:
+            self.assertEqual(len(call.args), 4)
+        info = subprocess.check_output(["pdfinfo", result["path"]], text=True)
+        self.assertRegex(info, r"Pages:\s+5\b")
+
+    def test_cancel_during_merge(self):
+        merge = drive._run
+
+        def cancel(*args):
+            merge(*args)
+            self.worker.stop()
+
+        with patch.object(drive, "_run", cancel):
+            self.worker._run("mock", self.cfg, "")
+        self.assertEqual(self.events[-1][0], "cancelled")
+        self.assertFalse(list(self.folder.iterdir()))
 
     def test_cancel_after_first_page(self):
         self.worker.emit = lambda k, v: self.worker.stop() if k == "progress" and v["current_page"] else self.events.append((k, v))

@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
+from core import pdf_studio
 from core.pdf_studio import (
     PdfStudioWorker, export_pages_to_images, export_pages_to_pdf, inspect_and_load_files,
 )
@@ -50,6 +51,35 @@ class StudioTests(unittest.TestCase):
                 if p.source_path == str(self.jpg):
                     self.assertEqual(thumb.size, (100, 40))
 
+    def test_disk_thumbnails_and_studio_lifecycle(self):
+        win = Mock(web=None, closing=False)
+        studio = Studio(win)
+        self.addCleanup(studio.cleanup)
+        studio.load([str(self.pdf), str(self.png)])
+        studio.worker.thread.join(10)
+        # Completion is normally delivered on the GTK thread.
+        from gi.repository import GLib
+        while studio.operation and GLib.MainContext.default().iteration(False):
+            pass
+        self.assertEqual(len(studio.sources), 3)
+        for page in studio.sources.values():
+            name = f"{page.id}.jpg"
+            path = studio.resolve_thumb_path(name)
+            self.assertEqual(path, Path(page.thumb_path))
+            self.assertEqual(page.thumb_data_url, f"niri-thumb://{name}")
+            with Image.open(path) as img:
+                self.assertEqual(img.format, "JPEG")
+            self.assertIsNone(studio.resolve_thumb_path("../" + name))
+        self.assertIsNone(studio.resolve_thumb_path("0" * 32 + ".jpg"))
+        for entry in studio.restore_payload():
+            self.assertNotIn("thumb_path", entry)
+            self.assertNotIn("source_path", entry)
+        studio.handle({"action": "pdf_release", "ids": [page.id]})
+        self.assertFalse(path.exists())
+        self.assertIsNone(studio.resolve_thumb_path(name))
+        studio.cleanup()
+        self.assertFalse(path.parent.exists())
+
     def test_order_duplicates_and_text(self):
         first, second, image, _ = self.pages
         order = [dict(id=p.id, rotation=r) for p, r in
@@ -63,6 +93,20 @@ class StudioTests(unittest.TestCase):
         text = subprocess.check_output(["pdftotext", path, "-"], text=True)
         self.assertEqual(text.split(), ["Second", "First", "Second"])
         self.assertEqual(second.rotation, 0)
+
+    def test_batch_extraction_and_independent_rotations(self):
+        first, second = self.pages[:2]
+        order = [replace(first, rotation=90), second, replace(first, rotation=180), first]
+        with patch.object(pdf_studio, "_run", wraps=pdf_studio._run) as run:
+            result = export_pages_to_pdf(order, str(self.root / "batch.pdf"))
+        calls = [c.args for c in run.call_args_list if c.args[0] == "pdfseparate"]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1:5], ("-f", "1", "-l", "2"))
+        path = result["path"]
+        for i, angle in enumerate((90, 0, 180, 0), 1):
+            self.assertRegex(self.info(path, "-f", str(i), "-l", str(i)), rf"rot:\s+{angle}\b")
+        text = subprocess.check_output(["pdftotext", path, "-"], text=True)
+        self.assertEqual(text.split(), ["First", "Second", "First", "First"])
 
     def test_a4_compression_and_collision(self):
         result = export_pages_to_pdf(self.pages[2:], str(self.pdf), "a4", "ebook")

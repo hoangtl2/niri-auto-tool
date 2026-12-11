@@ -4,9 +4,12 @@ import base64
 import io
 import os
 import re
+import shutil
 import subprocess
 import threading
+from contextlib import ExitStack
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -23,7 +26,8 @@ class PageItem:
     source_page: int
     rotation: int
     label: str
-    thumb_data_url: str
+    thumb_data_url: str = ""
+    thumb_path: str = ""
 
 
 def _run(*args, cwd=None):
@@ -68,33 +72,51 @@ def _notify(emit, current, total):
         emit("progress", dict(current=current, total=total))
 
 
-def inspect_and_load_files(paths: list[str], *, emit=None) -> list[PageItem]:
+def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | None = None) -> list[PageItem]:
     if not paths:
         raise ValueError("Chọn ít nhất một tệp.")
     items = []
-    for index, raw in enumerate(paths, 1):
-        path = _source(raw)
-        if emit:
-            emit("stage", f"Đang đọc {path.name}…")
-        if path.suffix.lower() == ".pdf":
-            with TemporaryDirectory() as tmp:
-                _run("pdftoppm", "-jpeg", "-jpegopt", "quality=76", "-scale-to", "180",
-                     path, Path(tmp) / "preview")
-                thumbs = sorted(Path(tmp).glob("preview-*.jpg"),
-                                key=lambda p: int(p.stem.split("-")[-1]))
-                if not thumbs:
-                    raise ValueError(f"Không tìm thấy trang trong {path.name}")
-                for number, thumb in enumerate(thumbs, 1):
-                    items.append(PageItem(uuid4().hex, "pdf", str(path), number, 0,
-                                          f"{path.name} · tr. {number}", _thumb(thumb.read_bytes())))
-        else:
-            with _image(path) as img:
-                img.thumbnail((180, 180))
-                data = io.BytesIO()
-                img.save(data, "JPEG", quality=76)
-                items.append(PageItem(uuid4().hex, "image", str(path), 1, 0,
-                                      path.name, _thumb(data.getvalue())))
-        _notify(emit, index, len(paths))
+    with ExitStack() as rollback:
+        def disk_target(item):
+            target = thumb_dir / f"{item.id}.jpg"
+            rollback.callback(target.unlink, missing_ok=True)
+            item.thumb_path = str(target)
+            item.thumb_data_url = f"niri-thumb://{target.name}"
+            return target
+
+        for index, raw in enumerate(paths, 1):
+            path = _source(raw)
+            if emit:
+                emit("stage", f"Đang đọc {path.name}…")
+            if path.suffix.lower() == ".pdf":
+                with TemporaryDirectory() as tmp:
+                    _run("pdftoppm", "-jpeg", "-jpegopt", "quality=76", "-scale-to", "180",
+                         path, Path(tmp) / "preview")
+                    thumbs = sorted(Path(tmp).glob("preview-*.jpg"),
+                                    key=lambda p: int(p.stem.split("-")[-1]))
+                    if not thumbs:
+                        raise ValueError(f"Không tìm thấy trang trong {path.name}")
+                    for number, thumb in enumerate(thumbs, 1):
+                        item = PageItem(uuid4().hex, "pdf", str(path), number, 0,
+                                        f"{path.name} · tr. {number}")
+                        if thumb_dir is None:
+                            item.thumb_data_url = _thumb(thumb.read_bytes())
+                        else:
+                            shutil.copyfile(thumb, disk_target(item))
+                        items.append(item)
+            else:
+                with _image(path) as img:
+                    img.thumbnail((180, 180))
+                    item = PageItem(uuid4().hex, "image", str(path), 1, 0, path.name)
+                    if thumb_dir is None:
+                        data = io.BytesIO()
+                        img.save(data, "JPEG", quality=76)
+                        item.thumb_data_url = _thumb(data.getvalue())
+                    else:
+                        img.save(disk_target(item), "JPEG", quality=76)
+                    items.append(item)
+            _notify(emit, index, len(paths))
+        rollback.pop_all()
     return items
 
 
@@ -132,16 +154,26 @@ def _rotate_extracted(path, degrees):
         file.write(entry.ljust(len(match[0])))
 
 
-def _single(item, folder, index, fit):
-    if item.kind == "pdf":
-        n = str(item.source_page)
-        _run("pdfseparate", "-f", n, "-l", n, Path(item.source_path).absolute(),
-             f"part-{index}-%d.pdf", cwd=folder)
-        path = folder / f"part-{index}-{n}.pdf"
-        if item.rotation:
-            _rotate_extracted(path, item.rotation)
-        return path
+def _extract_pages(pages, folder):
+    needed = {}
+    for item in pages:
+        if item.kind == "pdf":
+            needed.setdefault(item.source_path, set()).add(item.source_page)
 
+    extracted = {}
+    for index, (source, numbers) in enumerate(needed.items()):
+        prefix = f"source-{index}-"
+        # Consecutive page numbers have a constant difference from their index.
+        for _, group in groupby(enumerate(sorted(numbers)), key=lambda pair: pair[1] - pair[0]):
+            run = [number for _, number in group]
+            _run("pdfseparate", "-f", str(run[0]), "-l", str(run[-1]),
+                 Path(source).absolute(), prefix + "%d.pdf", cwd=folder)
+            for number in run:
+                extracted[source, number] = folder / f"{prefix}{number}.pdf"
+    return extracted
+
+
+def _image_pdf(item, folder, index, fit):
     from PIL import Image, ImageOps
 
     path = folder / f"image-{index}.pdf"
@@ -175,10 +207,20 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=target.parent) as tmp:
         folder = Path(tmp)
+        extracted = _extract_pages(pages, folder)
         parts = []
         total = len(pages) + 1 + int(compress != "none")
         for i, page in enumerate(pages, 1):
-            parts.append(_single(page, folder, i, page_fit))
+            if page.kind == "pdf":
+                part = extracted[page.source_path, page.source_page]
+                if page.rotation:
+                    rotated = folder / f"rotated-{i}.pdf"
+                    shutil.copyfile(part, rotated)
+                    _rotate_extracted(rotated, page.rotation)
+                    part = rotated
+            else:
+                part = _image_pdf(page, folder, i, page_fit)
+            parts.append(part)
             _notify(emit, i, total)
         if emit:
             emit("stage", "Đang ghép PDF…")
@@ -249,7 +291,7 @@ class PdfStudioWorker:
     def is_running(self):
         return self.thread is not None and self.thread.is_alive()
 
-    def start(self, operation, *args):
+    def start(self, operation, *args, **kwargs):
         if self.is_running:
             raise ValueError("PDF Studio đang xử lý.")
         work = self.operations[operation]
@@ -258,7 +300,7 @@ class PdfStudioWorker:
             try:
                 if operation != "load":
                     self.emit("stage", "Đang xuất trang…")
-                result = work(*args, emit=self.emit)
+                result = work(*args, emit=self.emit, **kwargs)
             except Exception as exc:
                 self.emit("error", str(exc))
             else:

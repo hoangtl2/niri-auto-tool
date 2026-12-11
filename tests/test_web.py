@@ -122,6 +122,92 @@ class LowMemoryWindowTests(unittest.TestCase):
                 obj.disconnect(hid)
             web.terminate_web_process()
 
+    def test_publish_deduplicates_delivered_state(self):
+        from core.autoclick import ClickBackendInfo
+        from ui.window import MainWindow
+
+        win = MainWindow.__new__(MainWindow)
+        win.workers = {k: Mock(is_running=False, count=0) for k in ("chat", "click")}
+        win.testing = win.connecting = win.closing = win.hibernated = False
+        win.backend = ClickBackendInfo(None, False, "")
+        win.ipc = win._last_state = None
+        win.runs, win.download = {}, {}
+        win.channel = ""
+        win.drop = Mock(is_running=False)
+        win.drop.server.received_files = win.drop.server.shared_files = []
+        win.web = Mock()
+        win.ready = False
+        win.publish()
+        win.ready = True
+        win.publish()
+        win.publish()
+        win.web.evaluate_javascript.assert_called_once()
+        win.channel = "new"
+        win.publish()
+        self.assertEqual(win.web.evaluate_javascript.call_count, 2)
+
+    def test_refresh_by_view(self):
+        from ui.window import MainWindow
+
+        win = MainWindow.__new__(MainWindow)
+        win.connecting = win.testing = False
+        win.workers = {"chat": Mock(is_running=False)}
+        win.connect_cdp = Mock()
+        win.publish = Mock()
+        with patch("ui.window.detect_click_backend") as detect:
+            win.active_view = "studio"
+            win.refresh()
+            win.connect_cdp.assert_not_called()
+            detect.assert_not_called()
+            win.active_view = "click"
+            win.refresh()
+            detect.assert_called_once()
+            win.connect_cdp.assert_not_called()
+            win.workers["chat"].is_running = True
+            win.refresh()
+            win.connect_cdp.assert_called_once_with("poll")
+            win.workers["chat"].is_running = False
+            win.active_view = "chat"
+            win.refresh()
+            self.assertEqual(win.connect_cdp.call_count, 2)
+            self.assertEqual(detect.call_count, 2)
+
+    def test_unfocused_hibernation_and_refocus(self):
+        from ui.window import IDLE_HIBERNATE_SECONDS, MainWindow
+
+        win = MainWindow.__new__(MainWindow)
+        win.cfg = AppConfig()
+        win.cfg.background = False
+        win.closing = win.hibernated = False
+        win.poll = 42
+        win.is_active = Mock(return_value=False)
+        win.hibernate_ui = Mock()
+        win.wake_ui = Mock()
+        with patch("ui.window.GLib.timeout_add_seconds", return_value=17) as schedule, patch(
+            "ui.window.GLib.source_remove"
+        ) as remove:
+            win._on_active_changed()
+            schedule.assert_not_called()
+            win.cfg.background = True
+            win._on_active_changed()
+            win._on_active_changed()
+            schedule.assert_called_once_with(IDLE_HIBERNATE_SECONDS, win._hibernate_if_idle)
+            win.is_active.return_value = True
+            win._on_active_changed()
+            remove.assert_called_once_with(17)
+            win.hibernate_ui.assert_not_called()
+            self.assertEqual(win._idle_hibernate, 0)
+            win.is_active.return_value = False
+            win._on_active_changed()
+            self.assertFalse(win._hibernate_if_idle())
+            win.hibernate_ui.assert_called_once()
+            win.hibernated = True
+            win.poll = 0
+            win.is_active.return_value = True
+            win._on_active_changed()
+            win.wake_ui.assert_called_once()
+            schedule.assert_called_with(6, win.refresh)
+
     def test_dynamic_tick_and_hibernation_lifecycle(self):
         from ui import window as win_mod
         from ui.window import MainWindow
@@ -159,7 +245,7 @@ class LowMemoryWindowTests(unittest.TestCase):
             win._ensure_tick()
             self.assertEqual(win.timer, 101)
             win._ensure_tick()
-            add_tick.assert_called_once()
+            add_tick.assert_called_once_with(250, win.tick)
 
             # Once workers are idle, tick publishes final state and stops itself
             self.assertFalse(win.tick())

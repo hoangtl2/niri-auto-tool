@@ -36,10 +36,11 @@ from .telemetry import preview, progress, clock
 
 UI = Path(__file__).resolve().parent
 INDEX = (UI / "web/index.html").as_uri()
+IDLE_HIBERNATE_SECONDS = 180
 THEME_BG = ("#0c1118", "#0a100e", "#151311", "#0a0a0c", "#eef2ea")
 
 
-def build_low_memory_webview(message_handler, policy_handler, recover_handler):
+def build_low_memory_webview(message_handler, policy_handler, recover_handler, thumb_resolver=None):
     """Create an ephemeral WebKitGTK 6.0 WebView tuned for minimal RAM footprint."""
     pressure = WebKit.MemoryPressureSettings.new()
     pressure.set_memory_limit(140)
@@ -49,6 +50,22 @@ def build_low_memory_webview(message_handler, policy_handler, recover_handler):
     pressure.set_poll_interval(5.0)
 
     context = WebKit.WebContext(memory_pressure_settings=pressure)
+    def serve_thumb(request):
+        uri = request.get_uri()
+        name = uri.removeprefix("niri-thumb://").removesuffix("/")
+        path = thumb_resolver(name) if thumb_resolver else None
+        try:
+            if path is None:
+                raise FileNotFoundError
+            data = path.read_bytes()
+        except OSError:
+            request.finish_error(GLib.Error.new_literal(Gio.io_error_quark(), "Thumbnail unavailable",
+                                                       Gio.IOErrorEnum.NOT_FOUND))
+            return
+        stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(data))
+        request.finish(stream, len(data), "image/jpeg")
+
+    context.register_uri_scheme("niri-thumb", serve_thumb)
     context.set_cache_model(WebKit.CacheModel.DOCUMENT_VIEWER)
     context.set_spell_checking_enabled(False)
 
@@ -92,11 +109,14 @@ class MainWindow(Adw.ApplicationWindow):
         self.set_default_size(1220, 800)
         self.cfg = load_config()
         self.ready = self.closing = self.testing = self.connecting = self.hibernated = False
+        self.active_view = "chat"
+        self._last_state = None
         self.logs = deque(maxlen=500)
         self.channel = ""
         self.probe = 0
         self.pending = 0
         self.timer = 0
+        self._idle_hibernate = 0
         self.poll = 0
         self.runs = {}
         self.download = {"running": False}
@@ -125,12 +145,13 @@ class MainWindow(Adw.ApplicationWindow):
         self.studio = Studio(self)
         self.drop = LocalDropController(self)
         self._mount_webview()
+        self.connect("notify::is-active", self._on_active_changed)
         self.connect("close-request", self.close_request)
         self.poll = GLib.timeout_add_seconds(6, self.refresh)
 
     def _mount_webview(self):
         self.web, self._web_context, self._network_session, self._user_content_manager, self._web_signals = (
-            build_low_memory_webview(self.message, self.policy, self.recover)
+            build_low_memory_webview(self.message, self.policy, self.recover, self.studio.resolve_thumb_path)
         )
         self.appearance()
         self.set_content(self.web)
@@ -139,11 +160,36 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _ensure_tick(self):
         if not self.timer and not self.hibernated and not self.closing:
-            self.timer = GLib.timeout_add(150, self.tick)
+            self.timer = GLib.timeout_add(250, self.tick)
+
+    def _cancel_idle_hibernate(self):
+        if getattr(self, "_idle_hibernate", 0):
+            GLib.source_remove(self._idle_hibernate)
+            self._idle_hibernate = 0
+
+    def _on_active_changed(self, *_args):
+        if self.closing:
+            return
+        if self.is_active():
+            self._cancel_idle_hibernate()
+            if self.hibernated:
+                self.wake_ui()
+            if not self.poll:
+                self.poll = GLib.timeout_add_seconds(6, self.refresh)
+        elif self.cfg.background and not self.hibernated and not getattr(self, "_idle_hibernate", 0):
+            self._idle_hibernate = GLib.timeout_add_seconds(IDLE_HIBERNATE_SECONDS, self._hibernate_if_idle)
+
+    def _hibernate_if_idle(self):
+        self._idle_hibernate = 0
+        if not (self.closing or self.hibernated or self.is_active()) and self.cfg.background:
+            self.hibernate_ui()
+        return False
 
     def hibernate_ui(self):
+        self._cancel_idle_hibernate()
         if self.hibernated or self.closing:
             return
+        self._last_state = None
         self.hibernated = True
         self.ready = False
         for attr in ("timer", "poll"):
@@ -168,10 +214,12 @@ class MainWindow(Adw.ApplicationWindow):
         gc.collect()
 
     def wake_ui(self):
+        self._cancel_idle_hibernate()
         if self.closing:
             return
         if not self.hibernated and self.web is not None:
             return
+        self._last_state = None
         self.hibernated = False
         self._mount_webview()
         if not self.poll:
@@ -233,6 +281,8 @@ class MainWindow(Adw.ApplicationWindow):
             data = json.loads(raw)
             action = data["action"]
             if action == "ready":
+                self.active_view = "chat"
+                self._last_state = None
                 self.ready = True
                 self.studio.send("directory", str(self.studio.directory))
                 payload = self.studio.restore_payload()
@@ -246,6 +296,9 @@ class MainWindow(Adw.ApplicationWindow):
                 self.refresh()
                 if self.busy():
                     self._ensure_tick()
+            elif action == "view":
+                self.active_view = data["view"]
+                self.refresh()
             elif action.startswith("pdf_"):
                 self.studio.handle(data)
                 return
@@ -258,6 +311,8 @@ class MainWindow(Adw.ApplicationWindow):
                 self.change_rule(data["op"], data.get("id"))
             elif action == "edit":
                 edit(self.cfg, data["section"], data["key"], data["value"], data.get("id"))
+                if data["key"] == "background" and not self.cfg.background:
+                    self._cancel_idle_hibernate()
                 if data["key"] == "messages":
                     self.emit("preview", [data.get("id"), preview(data["value"])])
                 if data["key"] in ("glass", "theme"):
@@ -423,7 +478,11 @@ class MainWindow(Adw.ApplicationWindow):
             self.refresh()
 
     def refresh(self):
-        self.backend = detect_click_backend()
+        if self.active_view == "click":
+            self.backend = detect_click_backend()
+            self.publish()
+        if self.active_view != "chat" and not (self.workers["chat"].is_running or self.connecting or self.testing):
+            return True
         if self.connecting in (False, "poll") and not self.testing:
             self.connect_cdp("poll")
         return True
@@ -598,7 +657,11 @@ class MainWindow(Adw.ApplicationWindow):
             "received": len(self.drop.server.received_files),
             "shared": len(self.drop.server.shared_files),
         }
-        self.emit("state", state)
+        if self.ready and not self.closing and not self.hibernated and self.web is not None:
+            payload = script("state", state)
+            if payload != self._last_state:
+                self.web.evaluate_javascript(payload, -1, None, None, None, None, None)
+                self._last_state = payload
 
     def _dispatch(self, command: str) -> dict:
         result = Future()
@@ -630,9 +693,11 @@ class MainWindow(Adw.ApplicationWindow):
             raise
 
     def shutdown(self):
+        self._cancel_idle_hibernate()
         if self.closing:
             return
         self.closing = True
+        self.studio.cleanup()
         self.drive.stop()
         self.drop.stop()
         for source in (self.timer, self.poll, self.pending):

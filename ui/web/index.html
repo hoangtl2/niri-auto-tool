@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data: niri-thumb:; base-uri 'none'; form-action 'none'">
 <title>Niri Auto Tool</title>
 <link rel="stylesheet" href="style.css">
 <script defer src="i18n.js"></script>
@@ -250,7 +250,7 @@
 
       <template id="pageTemplate">
         <div role="listitem" class="sheet glass-panel">
-          <div class="paper"><img draggable="false" alt=""><b class="mono"></b><span class="mono"></span>
+          <div class="paper"><img loading="lazy" decoding="async" draggable="false" alt=""><b class="mono"></b><span class="mono"></span>
             <input type="checkbox" data-i18n-title="selectPageTitle" data-i18n-aria="selectPageTitle" title="Chọn trang để xuất" aria-label="Chọn trang để xuất"></div>
           <div class="source"></div>
           <div class="sheetTools">
