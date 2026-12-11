@@ -124,7 +124,15 @@ const dock = $(".glass-dock");
 const dockIndicator = $(".dock-indicator");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
+function updateDockScrollFade() {
+  const overflow = dock.scrollWidth - dock.clientWidth;
+  const left = dock.scrollLeft;
+  dock.toggleAttribute("data-fade-left", overflow > 0 && left > 0.5);
+  dock.toggleAttribute("data-fade-right", overflow > 0 && overflow - left > 0.5);
+}
+
 function updateDockIndicator(immediate = false) {
+  if (!immediate) scheduleDockUpdate();
   const active = dock.querySelector("button.active");
   if (!active) {
     dock.classList.remove("has-indicator");
@@ -154,19 +162,30 @@ function updateDockIndicator(immediate = false) {
 }
 
 let dockUpdatePending = false;
-function scheduleDockIndicatorUpdate() {
+let dockIndicatorDirty = false;
+function scheduleDockUpdate() {
   if (dockUpdatePending) return;
   dockUpdatePending = true;
   requestAnimationFrame(() => {
     dockUpdatePending = false;
-    updateDockIndicator(true);
+    if (dockIndicatorDirty) {
+      dockIndicatorDirty = false;
+      updateDockIndicator(true);
+    }
+    updateDockScrollFade();
   });
+}
+
+function scheduleDockIndicatorUpdate() {
+  dockIndicatorDirty = true;
+  scheduleDockUpdate();
 }
 
 window.addEventListener("resize", scheduleDockIndicatorUpdate);
 if (typeof ResizeObserver !== "undefined") {
   new ResizeObserver(scheduleDockIndicatorUpdate).observe(dock);
 }
+dock.addEventListener("scroll", scheduleDockUpdate, {passive: true});
 dock.addEventListener("wheel", e => {
   if (e.ctrlKey || e.metaKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
   const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? dock.clientWidth : 1;

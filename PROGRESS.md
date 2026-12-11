@@ -1,4 +1,4 @@
-MODE: CODEX_LEAD
+MODE: SELF_CODER
 NEW_TOOLS_CREATED: 2/4
 
 # Niri Auto Tool — v2 Evolution Progress
@@ -45,7 +45,7 @@ NEW_TOOLS_CREATED: 2/4
 
 ## Round 7 — Deep Performance & Liquid Glass Polish
 - [x] DONE 7.1 Deep RAM & resource optimization (prune orphan studio thumbs, bound drop rate-limit map, debounce log filter)
-- [ ] 7.2 Liquid Glass & motion polish (specular sheen, tactile press states, dock scroll fade, theme/motion audit)
+- [x] DONE 7.2 Liquid Glass & motion polish (specular sheen, tactile press states, dock scroll fade, theme/motion audit)
 
 ## Round 8 — New Tool #3: Clipboard Vault & Quick Snippets (NEW_TOOLS_CREATED -> 3/4)
 - [ ] 8.1 Persistent encrypted-perm vault, dedupe/pin/search, snippet templates & Wayland watcher

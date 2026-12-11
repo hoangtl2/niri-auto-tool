@@ -243,6 +243,113 @@ assert.equal(writes, 5);
         self.assertIn('actions("cmdOcrClipboard", () => screenOcr.open("ocrClipboard"))', app)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_dock_scroll_fades_follow_overflow(self):
+        web = Path(__file__).resolve().parents[1] / "ui" / "web"
+        app = (web / "app.js").read_text()
+        dock_code = app[app.index('const dock = $(".glass-dock")'):app.index("function navigate(")]
+        code = """
+const assert = require("node:assert/strict");
+const frames = [], attributes = new Set(), dockEvents = {}, windowEvents = {};
+let active = null;
+const classes = new Set();
+const dockElement = {
+  scrollWidth: 240, clientWidth: 100, scrollLeft: 0,
+  classList: {
+    add(name) { classes.add(name); },
+    contains(name) { return classes.has(name); },
+    remove(name) { classes.delete(name); },
+  },
+  querySelector: () => active,
+  scrollTo({left}) { this.scrollLeft = left; },
+  toggleAttribute(name, enabled) {
+    if (enabled) attributes.add(name);
+    else attributes.delete(name);
+  },
+  addEventListener(name, callback, options) { dockEvents[name] = {callback, options}; },
+};
+const indicator = {style: {}, classList: {toggle() {}}};
+const $ = selector => selector === ".glass-dock" ? dockElement : indicator;
+const window = {
+  matchMedia: () => ({matches: false}),
+  addEventListener(name, callback) { windowEvents[name] = callback; },
+};
+const document = {body: {classList: {contains: () => false}}};
+const getComputedStyle = () => ({paddingInlineStart: "4px"});
+const requestAnimationFrame = callback => frames.push(callback);
+""" + dock_code + """
+function checkFades(...expected) {
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.deepEqual(attributes, new Set(expected));
+}
+
+const scroll = dockEvents.scroll;
+assert.deepEqual(scroll.options, {passive: true});
+windowEvents.resize();
+scroll.callback();
+checkFades("data-fade-right");
+
+dockElement.scrollLeft = 70;
+scroll.callback();
+scroll.callback();
+checkFades("data-fade-left", "data-fade-right");
+
+dockElement.scrollLeft = 139.75;
+scroll.callback();
+checkFades("data-fade-left");
+
+// Switching to an offscreen tab updates the fade even before a scroll event.
+active = {offsetLeft: 4, offsetWidth: 40};
+dock.classList.add("has-indicator");
+updateDockIndicator();
+assert.equal(dock.scrollLeft, 0);
+checkFades("data-fade-right");
+
+active = null;
+dockElement.clientWidth = 240;
+windowEvents.resize();
+checkFades();
+"""
+        subprocess.run(["node", "-"], input=code, text=True, check=True)
+
+    def test_dock_mask_and_motion_guards(self):
+        web = Path(__file__).resolve().parents[1] / "ui" / "web"
+        css = (web / "style.css").read_text()
+
+        def rule(selectors, source=css):
+            pattern = r"\s*,\s*".join(re.escape(selector) for selector in selectors)
+            match = re.search(rf"(?:^|[{{}}])\s*{pattern}\s*{{([^{{}}]*)}}", source)
+            self.assertIsNotNone(match, selectors)
+            return match[1]
+
+        mask = rule((".glass-dock[data-fade-left]", ".glass-dock[data-fade-right]"))
+        self.assertIn("-webkit-mask-image: var(--dock-mask);", mask)
+        self.assertIn("\n  mask-image: var(--dock-mask);", mask)
+        self.assertIn("animation: dialogIn", rule(("dialog[open]",)))
+        progress = rule(("#mediaProgress > div", ".track > div"))
+        self.assertIn("transition: width 0.18s cubic-bezier(.22,1,.36,1);", progress)
+        self.assertIn("transition:", rule((".dropzone",)))
+        self.assertIn("transform 0.12s ease", rule(("button", "select")))
+
+        reduced_motion = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]
+        reduced = rule(("*", "*::before", "*::after", "*::backdrop"), reduced_motion)
+        self.assertIn("animation: none !important;", reduced)
+        self.assertIn("transition: none !important;", reduced)
+        blurred = rule(("body.window-blurred", "body.window-blurred *",
+                        "body.window-blurred *::before", "body.window-blurred *::after"))
+        self.assertIn("transition-duration: 0s !important;", blurred)
+        self.assertIn("animation: none !important;", rule(("body.window-blurred dialog",)))
+        hover_motion = re.search(
+            r"@media \(hover: hover\) and \(prefers-reduced-motion: no-preference\)\s*"
+            r"{\s*body:not\(\.window-blurred\) :is\(([^)]+)\):hover[^{}]*"
+            r"{\s*transform: translateY\(-1px\);\s*}\s*}", css,
+        )
+        self.assertIsNotNone(hover_motion)
+        self.assertCountEqual(hover_motion[1].split(", "), (
+            ".media-dropzone", ".dropzone", "#ocrHistory button", "button.primary",
+        ))
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_ocr_defers_render_preserves_edits_and_sends_actions(self):
         web = Path(__file__).resolve().parents[1] / "ui" / "web"
         code = (web / "ocr.js").read_text() + """
