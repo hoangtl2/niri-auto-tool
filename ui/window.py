@@ -109,6 +109,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.cfg = load_config()
         self.ready = self.closing = self.testing = self.connecting = self.hibernated = False
         self.active_view = "chat"
+        self._show_drop_on_ready = False
         self._last_state = None
         self.logs = deque(maxlen=500)
         self.channel = ""
@@ -297,7 +298,8 @@ class MainWindow(Adw.ApplicationWindow):
                     self.studio.send("start", self.studio.operation)
                 self.form()
                 self.emit("history", list(self.logs))
-                self.drop.push_state()
+                self.drop.push_state(show=self._show_drop_on_ready)
+                self._show_drop_on_ready = False
                 self.refresh()
                 if self.busy():
                     self._ensure_tick()
@@ -630,7 +632,7 @@ class MainWindow(Adw.ApplicationWindow):
         return True
 
     def publish(self):
-        state = status(self.workers["chat"], self.workers["click"])
+        state = status(self.workers["chat"], self.workers["click"], self.drop)
         self.was_busy = self.busy()
         state.update(channel=self.channel, backend=asdict(self.backend), ipc=bool(self.ipc),
                      testing=self.testing, connecting=False if self.connecting == "poll" else self.connecting, busy=self.was_busy)
@@ -657,18 +659,13 @@ class MainWindow(Adw.ApplicationWindow):
             chat.update(remaining=left, upcoming=upcoming["name"],
                         progress=progress(upcoming["delay"] - left, upcoming["delay"]))
         state["gdrive"] = self.download
-        state["drop"] = {
-            "running": self.drop.is_running,
-            "received": len(self.drop.server.received_files),
-            "shared": len(self.drop.server.shared_files),
-        }
         if self.ready and not self.closing and not self.hibernated and self.web is not None:
             payload = script("state", state)
             if payload != self._last_state:
                 self.web.evaluate_javascript(payload, -1, None, None, None, None, None)
                 self._last_state = payload
 
-    def _dispatch(self, command: str) -> dict:
+    def _dispatch(self, command: str, args=None) -> dict:
         result = Future()
 
         def execute():
@@ -681,11 +678,22 @@ class MainWindow(Adw.ApplicationWindow):
                     self.toggle("chat")
                 elif command == "toggle-click":
                     self.toggle("click")
+                elif command == "toggle-drop":
+                    self.drop.handle({"action": "drop_toggle"})
+                elif command == "share-drop":
+                    if not isinstance(args, list) or not args or not all(
+                        isinstance(path, str) and Path(path).is_absolute() for path in args
+                    ):
+                        raise ValueError("share-drop requires absolute file paths")
+                    self.drop.share_paths(args, switch_tab=True)
+                    self._show_drop_on_ready = not self.ready
+                    self.wake_ui()
+                    self.present()
                 elif command == "stop-all":
                     self.workers["chat"].stop()
                     self.workers["click"].stop()
                     self.drive.stop()
-                result.set_result(status(self.workers["chat"], self.workers["click"]))
+                result.set_result(status(self.workers["chat"], self.workers["click"], self.drop))
             except Exception as exc:
                 result.set_exception(exc)
             return False

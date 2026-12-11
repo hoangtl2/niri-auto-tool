@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import base64
 import http.cookiejar
+import io
 import json
 import tempfile
+import threading
 import unittest
+import zipfile
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from core import local_drop as drop
 from core import qr
@@ -143,7 +146,7 @@ class LocalDropServerTests(unittest.TestCase):
 
     def test_auth_cookie_upload_download_and_notes(self):
         # Unauthenticated requests must fail with 403
-        for route in ("/", "/api/state", "/api/download/abc"):
+        for route in ("/", "/api/state", "/api/download/abc", "/api/events", "/api/download-all.zip"):
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 urllib.request.urlopen(self.base + route, timeout=2)
             self.assertEqual(ctx.exception.code, 403)
@@ -234,7 +237,196 @@ class LocalDropServerTests(unittest.TestCase):
         self.server.stop()
         self.assertFalse(self.server.is_running)
 
+    def _authenticated(self):
+        opener = self._opener()
+        opener.open(self.snap["url"], timeout=2).close()
+        return opener
+
+    def test_interface_choices(self):
+        output = """1: tailscale0 inet 100.64.0.1/32 scope global
+2: eth0 inet 10.0.0.2/24 scope global
+3: wlan0 inet 10.0.0.2/24 scope global
+4: usb0 inet 192.168.1.1/24 scope global
+5: misc0 inet 10.2.3.4/24 scope global
+6: bad inet malformed scope global"""
+        with patch.object(drop.subprocess, "check_output", return_value=output):
+            self.assertEqual([item["iface"] for item in drop.list_lan_ips()],
+                             ["wlan0", "usb0", "misc0", "tailscale0"])
+        with patch.object(drop.subprocess, "check_output", side_effect=FileNotFoundError), patch.object(
+            drop, "detect_lan_ip", return_value="10.0.0.9"
+        ):
+            self.assertEqual(drop.list_lan_ips(), [{"ip": "10.0.0.9", "iface": ""}])
+
+    def test_set_lan_ip(self):
+        snap = self.server.set_lan_ip("192.168.1.42")
+        self.assertEqual(snap["url"], self.snap["url"].replace("127.0.0.1", "192.168.1.42"))
+        self.assertNotEqual(snap["qr_data_url"], self.snap["qr_data_url"])
+        self.assertTrue(self.server.is_running)
+        for invalid in ["::1", "not-an-ip", "999.0.0.1"]:
+            with self.assertRaises(ValueError):
+                self.server.set_lan_ip(invalid)
+        self.assertEqual(self.server.url, snap["url"])
+
+    def test_event_stream(self):
+        opener = self._authenticated()
+        with opener.open(self.base + "/api/events", timeout=2) as stream:
+            self.assertEqual(stream.headers.get_content_type(), "text/event-stream")
+
+            def state():
+                self.assertEqual(stream.readline(), b"event: state\n")
+                line = stream.readline()
+                self.assertTrue(line.startswith(b"data: "))
+                self.assertEqual(stream.readline(), b"\n")
+                return json.loads(line[6:])
+
+            self.assertEqual(state()["notes"], [])
+            note = self.server.add_text("Read https://example.com/a.")
+            self.assertEqual(state()["notes"][0]["url"], "https://example.com/a")
+            file = self.root / "shared.txt"
+            file.write_text("hello")
+            self.server.share_files([str(file)])
+            self.assertEqual(state()["shared"][0]["name"], file.name)
+            self.assertTrue(self.server.remove_note(note["id"]))
+            self.assertEqual(state()["notes"], [])
+            self.server.clear_shared()
+            self.assertEqual(state()["shared"], [])
+            self.server.stop()
+            self.assertEqual(stream.read(), b"")
+
+    def test_transfer_progress_and_received_dismissal(self):
+        opener = self._authenticated()
+        source = self.root / "transfer.bin"
+        body = bytes(range(256)) * 1024
+        source.write_bytes(body)
+        shared, = self.server.share_files([str(source)])
+        idle = threading.Event()
+        events = []
+
+        def capture(event, payload):
+            if event == "transfer_progress":
+                events.append(payload)
+                if not payload["active"]:
+                    idle.set()
+
+        self.server._emit = capture
+        upload = urllib.request.Request(self.base + "/api/upload", data=body,
+                                        headers={"X-File-Name": source.name})
+        for request, direction in [(upload, "upload"),
+                                   (self.base + "/api/download/" + shared["id"], "download"),
+                                   (self.base + "/api/download-all.zip", "download")]:
+            events.clear()
+            idle.clear()
+            with opener.open(request, timeout=2) as response:
+                response.read()
+            self.assertTrue(idle.wait(2))
+            self.assertEqual(events[0]["direction"], direction)
+            self.assertEqual(events[0]["transferred"], 0)
+            self.assertEqual(events[-2]["transferred"], events[-2]["total"])
+            self.assertGreater(events[-2]["speed_bps"], 0)
+            self.assertEqual(events[-1], {"active": False})
+            self.assertIsNone(self.server.snapshot()["transfer"])
+        item, = self.server.received_files
+        self.assertTrue(self.server.remove_received(item.id))
+        self.assertFalse(self.server.remove_received(item.id))
+        self.assertEqual(self.server.snapshot()["received"], [])
+        self.assertEqual(Path(item.path).read_bytes(), body)
+
+    def test_download_all(self):
+        opener = self._authenticated()
+        url = self.base + "/api/download-all.zip"
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            opener.open(url, timeout=2)
+        with ctx.exception as response:
+            self.assertEqual(response.code, 404)
+            self.assertEqual(json.load(response), {"error": "No shared files"})
+        paths = []
+        for i in range(2):
+            folder = self.root / str(i)
+            folder.mkdir()
+            source = folder / "report.pdf"
+            source.write_bytes(bytes([i]) * 70000)
+            paths.append(str(source))
+        self.server.share_files(paths)
+        with opener.open(url, timeout=2) as response:
+            self.assertEqual(response.headers.get_content_type(), "application/zip")
+            body = response.read()
+            self.assertEqual(len(body), int(response.headers["Content-Length"]))
+        with zipfile.ZipFile(io.BytesIO(body)) as archive:
+            self.assertEqual(archive.namelist(), ["report.pdf", "report (1).pdf"])
+            self.assertTrue(all(entry.compress_type == zipfile.ZIP_STORED for entry in archive.infolist()))
+            self.assertEqual([archive.read(name) for name in archive.namelist()],
+                             [bytes([1]) * 70000, bytes([0]) * 70000])
+
     def test_sanitize_filename_edge_cases(self):
         self.assertEqual(drop.sanitize_drop_filename("..\\..\\evil:name?.jpg"), "evil_name_.jpg")
         self.assertEqual(drop.sanitize_drop_filename("..."), "file.bin")
         self.assertEqual(drop.sanitize_drop_filename(""), "file.bin")
+
+
+class NoteActionsTests(unittest.TestCase):
+    def test_drop_routing_and_directory_contents(self):
+        from ui.drop import LocalDropController
+        from ui.studio import Studio
+
+        win = Mock(web=None, active_view="drop")
+        ctrl = win.drop = LocalDropController(win)
+        ctrl.share_paths = Mock()
+        studio = Studio(win)
+        studio.load = Mock()
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        folder = root / "folder"
+        folder.mkdir()
+        for name in ["z", "a", ".hidden"]:
+            (folder / name).touch()
+        (folder / "nested").mkdir()
+        (folder / "nested/file").touch()
+        direct = root / "file"
+        direct.touch()
+        paths = [str(direct), str(folder)]
+        files = Mock()
+        files.get_files.return_value = [Mock(get_path=Mock(return_value=p)) for p in paths]
+        self.assertTrue(studio.drop(None, files, 0, 0))
+        ctrl.share_paths.assert_called_once_with([str(direct), str(folder / "a"), str(folder / "z")], switch_tab=False)
+        studio.load.assert_not_called()
+        win.active_view = "studio"
+        studio.drop(None, files, 0, 0)
+        studio.load.assert_called_once_with(paths)
+        ctrl.share_dropped_paths([None, "", "relative", str(root / "missing")])
+        win.emit.assert_called_with("drop_notice", "dropNoShareableFiles")
+        ctrl.share_paths.assert_called_once()
+
+    def test_open_save_directory(self):
+        from ui.drop import LocalDropController
+        ctrl = LocalDropController(Mock())
+        ctrl.server.save_dir = Path(self.enterContext(tempfile.TemporaryDirectory())) / "received"
+        with patch("ui.drop.open_saved") as opened:
+            ctrl.handle({"action": "drop_open_save_dir"})
+        opened.assert_called_once_with(ctrl.server.save_dir)
+        self.assertTrue(ctrl.server.save_dir.is_dir())
+
+    def test_open_url(self):
+        from ui.drop import LocalDropController
+        controller = LocalDropController(Mock())
+        with patch("ui.drop.subprocess.Popen") as spawn:
+            for url in ["javascript:alert(1)", "file:///etc/passwd", "-flag", "https:///a",
+                        "https://host:bad/a", "https://a/b\nc", "https://a/b c"]:
+                with self.subTest(url=url), self.assertRaises(ValueError):
+                    controller.handle({"action": "drop_open_url", "url": url})
+            spawn.assert_not_called()
+            controller.handle({"action": "drop_open_url", "url": "https://example.com/a"})
+            self.assertEqual(spawn.call_args.args[0], ["xdg-open", "https://example.com/a"])
+
+    def test_paste_send(self):
+        from ui.drop import LocalDropController
+        win = Mock(closing=False)
+        controller = LocalDropController(win)
+        clipboard = win.get_clipboard.return_value
+        controller.handle({"action": "drop_paste_send"})
+        callback = clipboard.read_text_async.call_args.args[1]
+        clipboard.read_text_finish.return_value = " "
+        callback(clipboard, None)
+        win.emit.assert_called_with("drop_notice", "dropClipboardEmpty")
+        clipboard.read_text_finish.return_value = "Visit (https://example.com/a)."
+        callback(clipboard, None)
+        note, = controller.server.notes
+        self.assertEqual((note.sender, note.url), ("laptop", "https://example.com/a"))

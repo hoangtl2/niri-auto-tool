@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from heapq import nsmallest
+import subprocess
+import threading
 from pathlib import Path
 
 import gi
@@ -10,7 +13,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, GLib, Gtk
 
 from core.gdrive_pdf import open_saved
-from core.local_drop import LocalDropServer
+from core.local_drop import LocalDropServer, valid_http_url
 from .notify import send_desktop_notification
 
 
@@ -47,6 +50,36 @@ class LocalDropController:
         self.push_state(show=switch_tab)
         self.window.publish()
 
+    def share_dropped_paths(self, paths: list[str]) -> None:
+        collected = {}
+        for raw in paths:
+            if not raw or not Path(raw).is_absolute():
+                continue
+            path = Path(raw)
+            try:
+                if path.is_dir():
+                    children = (child for child in path.iterdir()
+                                if not child.name.startswith(".") and not child.is_symlink()
+                                and child.is_file() and str(child) not in collected)
+                    candidates = nsmallest(200 - len(collected), children, key=lambda child: child.name)
+                else:
+                    candidates = [path] if path.is_file() else []
+                collected.update(dict.fromkeys(str(candidate) for candidate in candidates))
+            except OSError:
+                continue
+            if len(collected) == 200:
+                break
+        if not collected:
+            self.window.emit("drop_notice", "dropNoShareableFiles")
+            return
+        try:
+            self.share_paths(list(collected), switch_tab=False)
+        except (OSError, ValueError) as exc:
+            self.window.log(str(exc), True)
+        else:
+            self.window.log(self.window.tr(f"[Local Drop] Đã chia sẻ {len(collected)} tệp.",
+                                           f"[Local Drop] Shared {len(collected)} files."))
+
     def _pick(self, folder: bool) -> None:
         title = (
             self.window.tr("Chọn thư mục nhận tệp", "Select Download Folder")
@@ -81,6 +114,9 @@ class LocalDropController:
     def _on_server_event(self, event: str, payload: dict) -> None:
         if self.window.closing:
             return
+        if event == "transfer_progress":
+            self.window.emit("drop_transfer", payload)
+            return
         if event == "received_file":
             name = payload.get("name", "")
             self.window.log(f"[Local Drop] + {name}")
@@ -102,6 +138,19 @@ class LocalDropController:
         self.push_state()
         self.window.publish()
 
+    def _paste_and_send(self, clipboard, result):
+        if self.window.closing:
+            return
+        try:
+            text = clipboard.read_text_finish(result)
+        except GLib.Error:
+            self.window.emit("drop_notice", "dropClipboardError")
+            return
+        if not text or not text.strip():
+            self.window.emit("drop_notice", "dropClipboardEmpty")
+            return
+        self.handle({"action": "drop_send_text", "text": text})
+
     def handle(self, data: dict) -> None:
         action = data["action"]
         if action == "drop_start":
@@ -118,14 +167,39 @@ class LocalDropController:
             self.handle({"action": "drop_stop" if self.is_running else "drop_start"})
         elif action == "drop_pick_files":
             self._pick(False)
+        elif action == "drop_set_ip":
+            self.window.emit("drop", self.server.set_lan_ip(data["ip"]))
         elif action == "drop_pick_dir":
             self._pick(True)
         elif action == "drop_share_paths":
             self.share_paths(data["paths"], switch_tab=bool(data.get("show", True)))
+        elif action == "drop_open_save_dir":
+            self.server.save_dir.mkdir(parents=True, exist_ok=True)
+            open_saved(self.server.save_dir)
+            self.push_state()
+            self.window.publish()
+        elif action in ("drop_clear_shared", "drop_remove_received", "drop_remove_note"):
+            if action == "drop_clear_shared":
+                self.server.clear_shared()
+            elif action == "drop_remove_received":
+                self.server.remove_received(data["id"])
+            else:
+                self.server.remove_note(data["id"])
+            self.push_state()
+            self.window.publish()
         elif action == "drop_unshare":
             self.server.unshare_file(data["id"])
             self.push_state()
             self.window.publish()
+        elif action == "drop_open_url":
+            url = data.get("url")
+            if not valid_http_url(url):
+                raise ValueError(self.window.tr("Liên kết không hợp lệ.", "Invalid link."))
+            proc = subprocess.Popen(["xdg-open", url], start_new_session=True, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            threading.Thread(target=proc.wait, daemon=True).start()
+        elif action == "drop_paste_send":
+            self.window.get_clipboard().read_text_async(None, self._paste_and_send)
         elif action == "drop_send_text":
             note = self.server.add_text(data["text"], sender="laptop")
             self.window.log(f"[Local Drop] -> {note['text'][:80]}")

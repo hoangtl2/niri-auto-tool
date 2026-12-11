@@ -42,6 +42,15 @@ function createLocalDrop(send, navigate) {
     }));
   }
 
+  function dismiss(action, id, label) {
+    const button = document.createElement("button");
+    button.textContent = "×";
+    button.title = I18N.t(label);
+    button.setAttribute("aria-label", button.title);
+    button.onclick = () => send(action, {id});
+    return button;
+  }
+
   function renderReceived(items) {
     const box = byId("dropReceivedList");
     if (!items.length) {
@@ -76,6 +85,7 @@ function createLocalDrop(send, navigate) {
         studioBtn.onclick = () => send("drop_to_studio", {id: item.id});
         row.append(studioBtn);
       }
+      row.append(dismiss("drop_remove_received", item.id, "dropDismissReceived"));
       return row;
     }));
   }
@@ -107,9 +117,29 @@ function createLocalDrop(send, navigate) {
       const copyBtn = document.createElement("button");
       copyBtn.textContent = I18N.t("copy");
       copyBtn.onclick = () => send("copy", {text: note.text});
-      row.append(meta, copyBtn);
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      if (note.url) {
+        const open = document.createElement("button");
+        open.textContent = I18N.t("dropOpenLink");
+        open.onclick = () => send("drop_open_url", {url: note.url});
+        actions.append(open);
+      }
+      actions.append(copyBtn, dismiss("drop_remove_note", note.id, "dropDeleteNote"));
+      row.append(meta, actions);
       return row;
     }));
+  }
+
+  function receiveTransfer(transfer) {
+    if (lastSnap) lastSnap.transfer = transfer;
+    byId("dropTransfer").hidden = !transfer?.active;
+    if (!transfer?.active) return;
+    const direction = transfer.direction === "upload" ? "dropReceiving" : "dropSending";
+    byId("dropTransferName").textContent = I18N.t(direction, {name: transfer.name});
+    byId("dropTransferStats").textContent =
+      `${fmtSize(transfer.speed_bps)}/s · ${fmtSize(transfer.transferred)} / ${fmtSize(transfer.total)}`;
+    byId("dropTransferBar").style.width = (transfer.total ? 100 * transfer.transferred / transfer.total : 0) + "%";
   }
 
   function render() {
@@ -148,6 +178,13 @@ function createLocalDrop(send, navigate) {
       qr.hidden = true;
       emptyQr.hidden = false;
     }
+    const ips = s.lan_ips || [];
+    const selector = byId("dropIpSelect");
+    byId("dropIpLabel").hidden = !running || ips.length < 2;
+    if (!byId("dropIpLabel").hidden) {
+      selector.replaceChildren(...ips.map(({ip, iface}) => new Option(iface ? iface + " · " + ip : ip, ip)));
+      selector.value = s.lan_ip;
+    }
     byId("dropQrHint").textContent = running
       ? I18N.t("dropQrScanHint", {ip: s.lan_ip, port: s.port})
       : I18N.t("dropQrIdleHint");
@@ -155,6 +192,8 @@ function createLocalDrop(send, navigate) {
     byId("dropDir").value = s.save_dir || "";
     byId("dropClear").disabled = !s.received.length && !s.notes.length;
 
+    receiveTransfer(s.transfer);
+    byId("dropClearShared").disabled = !s.shared.length;
     renderShared(s.shared);
     renderReceived(s.received);
     renderNotes(s.notes);
@@ -165,9 +204,13 @@ function createLocalDrop(send, navigate) {
     const url = byId("dropUrl").textContent;
     if (url) send("copy", {text: url});
   };
+  byId("dropIpSelect").onchange = e => send("drop_set_ip", {ip: e.target.value});
+  byId("dropOpenDir").onclick = () => send("drop_open_save_dir");
+  byId("dropClearShared").onclick = () => send("drop_clear_shared");
   byId("dropPickDir").onclick = () => send("drop_pick_dir");
   byId("dropPickFiles").onclick = () => send("drop_pick_files");
   byId("dropClear").onclick = () => send("drop_clear_history");
+  byId("dropPasteSend").onclick = () => send("drop_paste_send");
   byId("dropSendText").onclick = () => {
     const area = byId("dropTextInput");
     const text = area.value.trim();
@@ -187,5 +230,5 @@ function createLocalDrop(send, navigate) {
   }
 
   render();
-  return {receive, refreshI18n};
+  return {receive, receiveTransfer, refreshI18n};
 }

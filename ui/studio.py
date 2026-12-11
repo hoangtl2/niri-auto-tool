@@ -120,7 +120,11 @@ class Studio:
         self.window.emit("studio", [event, data])
 
     def drop(self, _target, files, _x, _y):
-        self.load([f.get_path() for f in files.get_files()])
+        paths = [f.get_path() for f in files.get_files()]
+        if self.window.active_view == "drop":
+            self.window.drop.share_dropped_paths(paths)
+        else:
+            self.load(paths)
         return True
 
     def load(self, paths):

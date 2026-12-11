@@ -9,7 +9,7 @@ import struct
 import threading
 from pathlib import Path
 
-COMMANDS = ("toggle-chat", "toggle-click", "stop-all", "status")
+COMMANDS = ("toggle-chat", "toggle-click", "toggle-drop", "share-drop", "stop-all", "status")
 
 
 def socket_path() -> Path:
@@ -19,20 +19,27 @@ def socket_path() -> Path:
     return Path(f"/tmp/niri-auto-tool-{os.getuid()}.sock")
 
 
-def status(chat=None, click=None) -> dict:
+def status(chat=None, click=None, drop=None) -> dict:
     states = {
         key: {"running": worker.is_running, "count": worker.count}
         if worker else {"running": False, "count": 0}
         for key, worker in (("chat", chat), ("click", click))
     }
     active = [key.title() for key, state in states.items() if state["running"]]
+    drop_state = {"running": bool(drop and drop.is_running),
+                  "received": len(drop.server.received_files) if drop else 0,
+                  "shared": len(drop.server.shared_files) if drop else 0}
+    if drop_state["running"]:
+        active.append("Drop")
     return {
+        "drop": drop_state,
         "text": " + ".join(active) or "Idle",
         "tooltip": "\n".join(
             f"{key.title()}: {'running' if state['running'] else 'idle'} ({state['count']})"
             for key, state in states.items()
-        ),
-        "class": "active" if active else "idle",
+        ) + (f"\nDrop: running ({drop_state['received']} received, {drop_state['shared']} shared)"
+             if drop_state["running"] else ""),
+        "class": ["active", "drop"] if drop_state["running"] else ("active" if active else "idle"),
         **states,
     }
 
@@ -42,7 +49,7 @@ def _same_user(sock: socket.socket) -> bool:
     return struct.unpack("3i", creds)[1] == os.getuid()
 
 
-def request(command: str, path: Path | None = None) -> dict:
+def request(command: str, path: Path | None = None, args=None) -> dict:
     if command not in COMMANDS:
         raise ValueError("Unknown command")
     try:
@@ -51,7 +58,11 @@ def request(command: str, path: Path | None = None) -> dict:
             sock.connect(str(path or socket_path()))
             if not _same_user(sock):
                 raise PermissionError("Unexpected socket owner")
-            sock.sendall((command + "\n").encode())
+            line = command if args is None else json.dumps({"command": command, "args": args}, ensure_ascii=False)
+            raw = (line + "\n").encode()
+            if len(raw) > 32768:
+                raise ValueError("Command exceeds 32768 bytes")
+            sock.sendall(raw)
             with sock.makefile("rb") as stream:
                 return json.loads(stream.readline(8192))
     except (OSError, ValueError):
@@ -66,10 +77,21 @@ class _Handler(socketserver.StreamRequestHandler):
         if not _same_user(self.connection):
             return
         try:
-            command = self.rfile.readline(64).decode("ascii").strip()
+            line = self.rfile.readline(32769)
+            if len(line) > 32768 or not line.endswith(b"\n"):
+                raise ValueError("Invalid command line")
+            command = line.decode().strip()
+            args = None
+            if command.startswith("{"):
+                packet = json.loads(command)
+                command = packet.get("command")
+                args = packet.get("args")
+                if args is not None and (command != "share-drop" or not isinstance(args, list)
+                                         or not all(isinstance(arg, str) for arg in args)):
+                    raise ValueError("Invalid command arguments")
             if command not in COMMANDS:
                 raise ValueError("Unknown command")
-            reply = self.server.dispatch(command)
+            reply = self.server.dispatch(command) if args is None else self.server.dispatch(command, args)
         except Exception as exc:
             reply = {"error": str(exc) or "GUI unavailable"}
         try:

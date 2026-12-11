@@ -134,6 +134,32 @@ class LocalControl(unittest.TestCase):
         with self.assertRaises(OSError):
             request("toggle-chat")
 
+    def test_quick_drop_cli_roundtrip(self):
+        drop = SimpleNamespace(is_running=False, server=SimpleNamespace(received_files=[], shared_files=[]))
+        calls = []
+        def dispatch(command, args=None):
+            if command == "toggle-drop":
+                drop.is_running = not drop.is_running
+            elif command == "share-drop":
+                drop.is_running = True
+                drop.server.shared_files.extend(args)
+            calls.append((command, args))
+            return status(drop=drop)
+
+        server = IPCServer(dispatch)
+        server.start()
+        self.addCleanup(server.stop)
+        self.assertEqual(main(["--toggle-drop"]), 0)
+        self.assertEqual(calls[-1], ("toggle-drop", None))
+        paths = ["./Tài liệu.pdf", "a file.txt"]
+        self.assertEqual(main(["--share-drop", *paths]), 0)
+        self.assertEqual(calls[-1], ("share-drop", [str(Path(p).resolve()) for p in paths]))
+        state = self.read_status()
+        self.assertEqual(state["drop"], {"running": True, "received": 0, "shared": 2})
+        self.assertIn("Drop", state["text"])
+        self.assertIn("drop", state["class"])
+        self.assertIn("Drop", state["tooltip"])
+
     def test_preserve_unrelated_path(self):
         self.path.write_text("keep")
         with self.assertRaises(FileExistsError):
