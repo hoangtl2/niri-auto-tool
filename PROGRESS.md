@@ -1,5 +1,5 @@
 MODE: CODEX_LEAD
-NEW_TOOLS_CREATED: 0/4
+NEW_TOOLS_CREATED: 1/4
 
 # Niri Auto Tool — v2 Evolution Progress
 
@@ -34,7 +34,14 @@ NEW_TOOLS_CREATED: 0/4
 ## Round 5 — New Tool #1: Image / Media Studio (NEW_TOOLS_CREATED -> 1/4)
 - [x] DONE 5.1 Batch image compress/convert (PNG/JPG/WebP/AVIF), resize, strip EXIF
 - [x] DONE 5.2 Lightweight video/audio trim & compress via `ffmpeg`
-- [ ] 5.3 Liquid Glass UI + VI/EN i18n + 1-tap bridge to Local Drop & PDF Studio
+- [x] DONE 5.3 Liquid Glass UI + VI/EN i18n + 1-tap bridge to Local Drop & PDF Studio
 
-## Round 6+ — Continuous Evolution (Max 4 New Tools Total + Deep Perf/UX/Glass/Audit Every 3 Rounds)
-- [ ] Planned dynamically after Round 5
+## Round 6 — New Tool #2: Screen OCR & Quick Snip (NEW_TOOLS_CREATED -> 2/4)
+- [ ] 6.1 Wayland snip/fullscreen/clipboard OCR backend (grim + slurp + tesseract)
+- [ ] 6.2 Liquid Glass OCR UI + Re-OCR + history + tool bridges
+
+## Audit 2 (After Round 6)
+- [ ] A2 Full audit: RAM/perf check, 8-tab Dock & Liquid Glass polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 7+ — Continuous Evolution (Max 4 New Tools Total + Deep Perf/UX/Glass/Audit Every 3 Rounds)
+- [ ] Planned dynamically after Audit 2

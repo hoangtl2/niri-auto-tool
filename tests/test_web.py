@@ -99,6 +99,9 @@ class BridgeTests(unittest.TestCase):
             "clickIntervalMs", "clickJitterMs", "clickDelaySec", "clickMaxClicks",
             "autoStopMin", "stateWindowPaused",
         })
+        # Native Media Studio snapshots and notices send translation keys.
+        media = (web.parent / "media.py").read_text(encoding="utf-8")
+        parser.keys.update(re.findall(r'"(media[A-Z]\w+)"', media))
         self.assertTrue(parser.keys)
         dictionaries = {}
         for locale in ("vi", "en"):
@@ -118,6 +121,93 @@ class BridgeTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_drop_defers_hidden_updates(self):
         subprocess.run(["node", Path(__file__).with_name("drop_rendering.js")], check=True)
+
+    def test_media_dock_and_shortcut_wiring(self):
+        web = Path(__file__).resolve().parents[1] / "ui" / "web"
+        html = (web / "index.html").read_text()
+        app = (web / "app.js").read_text()
+        self.assertRegex(html, r'<button data-view="media"[^>]*aria-keyshortcuts="Control\+6"')
+        self.assertIn('<article id="media" class="view" hidden>', html)
+        self.assertIn('data-i18n="scMedia"', html)
+        self.assertLess(html.index('src="media.js"'), html.index('src="app.js"'))
+        self.assertIn('key === "6") navigate("media")', app)
+        self.assertIn('() => current === "media"', app)
+        self.assertIn('view === "media") mediaStudio.flush()', app)
+        self.assertIn('actions("cmdPickMedia", () => mediaStudio.open("mediaAdd"))', app)
+        self.assertIn('actions("cmdRunMedia", () => mediaStudio.open("mediaRun"))', app)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_media_defers_render_and_sends_actions(self):
+        web = Path(__file__).resolve().parents[1] / "ui" / "web"
+        code = (web / "media.js").read_text() + """
+const assert = require("node:assert/strict");
+const elements = new Map();
+function element() {
+  return {
+    value: "", dataset: {}, style: {}, classList: {toggle() {}}, setAttribute() {},
+    reportValidity: () => true, querySelectorAll: () => [], options: [],
+    append(...children) { this.children = (this.children || []).concat(children); },
+    replaceChildren(...children) {
+      this.children = this.options = children;
+      this.value = children[0]?.value || "";
+    },
+    click() { if (!this.disabled) this.onclick(); },
+  };
+}
+const preset = element();
+preset.dataset.mediaSetting = "media_preset";
+const clips = element();
+clips.dataset.mediaMode = "media";
+global.document = {
+  getElementById(id) {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  },
+  createElement: element,
+  querySelectorAll: selector => selector.includes("setting") ? [preset] : [clips],
+};
+global.I18N = {getLang: () => "en", t: (key, vars) => key + (vars?.n ?? "")};
+const get = document.getElementById;
+get("mediaProgress").firstElementChild = element();
+let visible = false;
+const sent = [];
+const media = createMediaStudio((...args) => sent.push(args), view => {
+  assert.equal(view, "media");
+  visible = true;
+  media.flush();
+}, () => visible);
+const snap = {
+  queue: [{id: "clip", name: "<clip>.mp4", kind: "video"}],
+  settings: {output_dir: "/out", media_preset: "mp4"},
+  status: "mediaWorking", progress: [1, 4], operation: null, error: "",
+  result: {items: [{name: "out.mp4", before_bytes: 100, after_bytes: 75, saved_pct: 25}],
+           saved_pct: 25, errors: []},
+};
+media.receive({...snap, progress: [1, 2]});
+media.receive(snap);
+assert.equal(elements.has("mediaStatus"), false);
+media.open("mediaAdd");
+assert.deepEqual(sent.pop(), ["media_pick_files"]);
+assert.equal(get("mediaDir").value, "/out");
+assert.equal(get("mediaProgress").firstElementChild.style.width, "25%");
+assert.equal(get("mediaSavings").textContent, "mediaSaved25");
+assert.equal(get("mediaSource").options[0].textContent, "<clip>.mp4");
+assert.equal(get("mediaRun").disabled, true);
+clips.click();
+get("mediaStart").value = "1";
+get("mediaEnd").value = "2";
+get("mediaMute").checked = true;
+get("mediaRun").click();
+assert.deepEqual(sent.pop(), ["media_run", {mode: "media", id: "clip", start: "1", end: "2", mute: true}]);
+media.receive({...snap, operation: "media"});
+get("mediaCancel").click();
+assert.deepEqual(sent.pop(), ["media_cancel"]);
+get("mediaToDrop").click();
+assert.deepEqual(sent.pop(), ["media_send_to_drop"]);
+get("mediaToStudio").click();
+assert.deepEqual(sent.pop(), ["media_send_to_studio"]);
+"""
+        subprocess.run(["node", "-"], input=code, text=True, check=True)
 
     def test_serialization_and_settings(self):
         cfg = AppConfig()
@@ -195,6 +285,46 @@ class BridgeTests(unittest.TestCase):
 
 
 class LowMemoryWindowTests(unittest.TestCase):
+    def test_media_initial_snapshot_routing_and_cleanup(self):
+        from ui.window import MainWindow
+
+        win = MainWindow.__new__(MainWindow)
+        win.closing = False
+        win.studio = Mock(operation=None, sources={})
+        win.studio.restore_payload.return_value = []
+        win.media = Mock()
+        win.drop = Mock()
+        win.drive = Mock()
+        win._show_drop_on_ready = False
+        win.workers = {}
+        win.testing = False
+        win.logs = []
+        win.emit = win.refresh = win.form = win.publish = win.save = Mock()
+        win.is_active = Mock(return_value=True)
+        win._cancel_idle_hibernate = Mock()
+        win.timer = win.poll = win.pending = 0
+        win.ipc = win.web = None
+        win._web_signals = ()
+        win.handle({"action": "init"})
+        win.media.push_state.assert_called_once_with()
+        data = {"action": "media_cancel"}
+        win.handle(data)
+        win.media.handle.assert_called_once_with(data)
+        win.shutdown()
+        win.shutdown()
+        win.media.cleanup.assert_called_once_with()
+
+    def test_native_drop_routes_to_media_view(self):
+        from ui.studio import Studio
+
+        win = Mock(web=None, active_view="media")
+        studio = Studio(win)
+        studio.load = Mock()
+        files = Mock(get_files=Mock(return_value=[Mock(get_path=Mock(return_value="/tmp/image.png"))]))
+        self.assertTrue(studio.drop(None, files, 0, 0))
+        win.media.add_paths.assert_called_once_with(["/tmp/image.png"])
+        studio.load.assert_not_called()
+
     def test_list_niri_windows_dispatches_on_idle_and_respects_shutdown(self):
         from ui.window import MainWindow
 
@@ -397,6 +527,7 @@ class LowMemoryWindowTests(unittest.TestCase):
         win.was_busy = True
         win.workers = {"chat": Mock(is_running=False), "click": Mock(is_running=False)}
         win.studio = Mock(operation=None)
+        win.media = Mock(operation=None)
         win.drive = Mock(is_running=False)
         win.drop = Mock(is_running=False)
         sig_obj = Mock()

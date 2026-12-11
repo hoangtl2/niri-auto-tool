@@ -64,7 +64,7 @@ class LocalDropController:
         self.push_state(show=switch_tab)
         self.window.publish()
 
-    def share_dropped_paths(self, paths: list[str]) -> None:
+    def share_dropped_paths(self, paths: list[str], *, switch_tab: bool = True) -> None:
         collected = {}
         for raw in paths:
             if not raw or not Path(raw).is_absolute():
@@ -87,7 +87,7 @@ class LocalDropController:
             self.window.emit("drop_notice", "dropNoShareableFiles")
             return
         try:
-            self.share_paths(list(collected), switch_tab=False)
+            self.share_paths(list(collected), switch_tab=switch_tab)
         except (OSError, ValueError) as exc:
             self.window.log(str(exc), True)
         else:

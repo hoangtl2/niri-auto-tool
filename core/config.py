@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 from uuid import uuid4
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .autoclick import normalize_key_name
+from .media_studio import IMAGE_FORMATS, MEDIA_PRESETS
 
 CONFIG_DIR = Path.home() / ".config" / "niri-auto-tool"
 CONFIG_FILE = CONFIG_DIR / "config.json"
@@ -99,6 +102,66 @@ class StudioConfig:
     output_dir: str = field(default_factory=lambda: str(Path.home() / "Downloads"))
 
 
+MEDIA_LIMITS = {
+    "image_quality": (1, 100),
+    "max_width": (0, 16384),
+    "max_height": (0, 16384),
+    "media_crf": (0, 51),
+}
+MEDIA_CHOICES = {
+    "image_format": IMAGE_FORMATS,
+    "media_preset": MEDIA_PRESETS,
+    "media_max_height": (0, 480, 720, 1080),
+}
+
+
+@dataclass
+class MediaConfig:
+    output_dir: str = field(default_factory=lambda: str(Path.home() / "Downloads" / "MediaStudio"))
+    image_format: str = "webp"
+    image_quality: int = 85
+    max_width: int = 0
+    max_height: int = 0
+    strip_exif: bool = True
+    media_preset: str = "mp4"
+    media_crf: int = 26
+    media_max_height: int = 0
+    audio_bitrate: str = "128k"
+
+    def update(self, key, value):
+        if key in MEDIA_LIMITS:
+            lo, hi = MEDIA_LIMITS[key]
+            value = _media_integer(value)
+            if not lo <= value <= hi:
+                raise ValueError(f"{key}: {lo}–{hi}")
+        elif key in MEDIA_CHOICES:
+            if key == "media_max_height":
+                value = _media_integer(value)
+            if not isinstance(value, (str, int)) or value not in MEDIA_CHOICES[key]:
+                raise ValueError(key)
+        elif key == "output_dir":
+            if not isinstance(value, str) or not value.strip() or "\0" in value:
+                raise ValueError(key)
+        elif key == "audio_bitrate":
+            if not isinstance(value, str) or not re.fullmatch(r"0*[1-9][0-9]{0,5}[kKmM]", value):
+                raise ValueError(key)
+        elif key != "strip_exif" or type(value) is not bool:
+            raise ValueError(key)
+        setattr(self, key, value)
+
+
+def _media_integer(value):
+    if type(value) not in (int, float, str):
+        raise ValueError("Expected an integer")
+    try:
+        number = int(value)
+    except (ValueError, OverflowError) as exc:
+        raise ValueError("Expected an integer") from exc
+    if isinstance(value, float) and (not math.isfinite(value) or number != value):
+        raise ValueError("Expected an integer")
+    return number
+
+
 @dataclass
 class DropConfig:
     save_dir: str = field(default_factory=lambda: str(Path.home() / "Downloads" / "LocalDrop"))
@@ -152,12 +215,14 @@ class AppConfig:
     gdrive: GDriveConfig = field(default_factory=GDriveConfig)
     studio: StudioConfig = field(default_factory=StudioConfig)
     drop: DropConfig = field(default_factory=DropConfig)
+    media: MediaConfig = field(default_factory=MediaConfig)
 
     def __init__(self, chat=None, click=None, *, presets=None, active_preset="Default",
-                 gdrive=None, studio=None, drop=None):
+                 gdrive=None, studio=None, drop=None, media=None):
         self.gdrive = gdrive or GDriveConfig()
         self.studio = studio if studio is not None else StudioConfig()
         self.drop = drop if drop is not None else DropConfig()
+        self.media = media if media is not None else MediaConfig()
         self.presets = presets or {"Default": Preset(chat or ChatConfig(), click or ClickConfig())}
         self.active_preset = active_preset if active_preset in self.presets else next(iter(self.presets))
 
@@ -257,6 +322,13 @@ def load_config(path: Path = CONFIG_FILE) -> AppConfig:
                 cfg.drop.save_dir = save_dir
             cfg.drop.require_pin = drop.get("require_pin") is True
             cfg.drop.approve_clients = drop.get("approve_clients") is True
+        media = raw.get("media")
+        if isinstance(media, dict):
+            for key, value in media.items():
+                try:
+                    cfg.media.update(key, value)
+                except ValueError:
+                    continue
         if "presets" not in raw:
             return cfg
         cfg.background = raw.get("background") is True

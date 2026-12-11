@@ -5,6 +5,7 @@ const send = (action, data = {}) =>
   window.webkit.messageHandlers.niriBridge.postMessage(JSON.stringify({action, ...data}));
 const icons = {
   studio: "M5 2h9l5 5v15H5ZM14 2v6h5M8 13h8M8 17h5",
+  media: "M3 4h18v16H3ZM3 16l5-5 4 4 3-3 6 6M17 8h.01",
   drive: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   chat: "M4 4h16v13H9l-5 4Z M8 9h8 M8 13h5",
   mouse: "M5 9a7 7 0 0 1 14 0v6a7 7 0 0 1-14 0Z M12 3v6",
@@ -171,6 +172,7 @@ function navigate(view) {
   updateDockIndicator();
   if (lastState && model) render(lastState);
   if (view === "drop") localDrop.flush();
+  if (view === "media") mediaStudio.flush();
   if (view === "drive") flushDriveDetails();
   if (view === "studio") flushStudioLanguage();
   if (view === "log") {
@@ -334,6 +336,7 @@ function applyLanguage() {
     I18N.apply(document);
     driveRecentDirty = studioLanguageDirty = true;
     localDrop.refreshI18n();
+    mediaStudio.refreshI18n();
   }
   syncDefaultRuleCopy();
   highlights();
@@ -727,6 +730,10 @@ function buildCommands() {
       navigate("studio");
       send("pdf_pick_files");
     }),
+    actions("cmdPickMedia", () => mediaStudio.open("mediaAdd")),
+    actions("cmdRunMedia", () => mediaStudio.open("mediaRun")),
+    actions("mediaToDrop", () => mediaStudio.open("mediaToDrop")),
+    actions("mediaToStudio", () => mediaStudio.open("mediaToStudio")),
   );
   if (model) {
     commands.push(
@@ -939,6 +946,8 @@ window.receive = (event, data) => {
   if (event === "drop_transfer") localDrop.receiveTransfer(data);
   if (event === "drop_notice") return window.receive("notice", I18N.t(data));
   if (event === "drop") localDrop.receive(data);
+  if (event === "media") mediaStudio.receive(data);
+  if (event === "media_notice") return window.receive("notice", I18N.t(data));
   if (event === "form") form(data);
   if (event === "state" && model) render(data);
   if (event === "niri_windows" && model) renderNiriWindows(data);
@@ -991,16 +1000,19 @@ document.addEventListener("keydown", e => {
   else if (key === "3") navigate("drive");
   else if (key === "4") navigate("studio");
   else if (key === "5") navigate("drop");
+  else if (key === "6") navigate("media");
   else if (key === "enter" && current === "studio") $("#makePdf").click();
   else if (key === "l") navigate(current === "log" ? previous : "log");
   else if (key === "enter" && current === "drive") $("#download").click();
   else if (key === "enter" && current === "drop") $("#dropToggle").click();
+  else if (key === "enter" && current === "media") $(`#media${$("#mediaCancel").disabled ? "Run" : "Cancel"}`).click();
   else if (key === "enter" && ["chat", "click"].includes(current)) send("toggle", {key: current});
   else return;
   e.preventDefault();
 });
 const pdfStudio = createStudio(send, navigate);
 const localDrop = createLocalDrop(send, navigate, () => current === "drop");
+const mediaStudio = createMediaStudio(send, navigate, () => current === "media");
 I18N.apply(document);
 requestAnimationFrame(() => updateDockIndicator(true));
 send("ready");

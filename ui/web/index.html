@@ -9,6 +9,7 @@
 <script defer src="i18n.js"></script>
 <script defer src="studio.js"></script>
 <script defer src="drop.js"></script>
+<script defer src="media.js"></script>
 <script defer src="palette.js"></script>
 <script defer src="app.js"></script>
 </head>
@@ -29,6 +30,7 @@
       <button data-view="drive" data-i18n="navDrive">Tải Drive</button>
       <button data-view="studio" data-i18n="navStudio">PDF Studio</button>
       <button data-view="drop" data-i18n="navDrop">Local Drop</button>
+      <button data-view="media" data-i18n="navMedia" aria-keyshortcuts="Control+6"><i data-icon="media" aria-hidden="true"></i></button>
       <span class="dock-sep" aria-hidden="true"></span>
       <button data-view="log" data-i18n="navLog">Nhật ký</button>
       <button data-view="help" data-i18n="navHelp">Niri</button>
@@ -480,6 +482,110 @@
       </div>
     </article>
 
+    <article id="media" class="view" hidden>
+      <section class="hero glass-panel">
+        <div class="hero-main">
+          <div class="title-row">
+            <h2 data-i18n="mediaTitle"></h2>
+            <span id="mediaStatus" class="pill" role="status" data-i18n="stateIdle"></span>
+          </div>
+          <div class="hero-actions">
+            <button id="mediaRun" class="primary" type="button" data-i18n="mediaRun" disabled></button>
+            <button id="mediaCancel" type="button" data-i18n="cancel" disabled></button>
+          </div>
+        </div>
+        <p id="mediaError" class="muted" role="alert" hidden></p>
+        <div id="mediaProgress" class="track" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+             aria-valuenow="0" data-i18n-aria="mediaProgress"><div></div></div>
+      </section>
+
+      <div class="media-grid">
+        <section class="glass-panel">
+          <h3><span data-i18n="mediaQueue"></span><button id="mediaClear" type="button" data-i18n="clear" disabled></button></h3>
+          <button id="mediaAdd" class="media-dropzone" type="button">
+            <strong><i data-icon="plus" aria-hidden="true"></i><span data-i18n="mediaAdd"></span></strong>
+            <small data-i18n="mediaDropHint"></small>
+          </button>
+          <div id="mediaQueue" class="drop-list"></div>
+          <label for="mediaDir" class="drop-dir-label" data-i18n="outputDir"></label>
+          <div class="actions media-folder">
+            <input id="mediaDir" readonly>
+            <button id="mediaPickDir" type="button" data-i18n="chooseFolder"></button>
+            <button id="mediaOpenDir" type="button" data-i18n="openFolder"></button>
+          </div>
+        </section>
+
+        <section class="glass-panel">
+          <h3 data-i18n="mediaSettings"></h3>
+          <div class="choices" role="group" data-i18n-aria="mediaMode">
+            <button type="button" data-media-mode="images" class="active" aria-pressed="true" data-i18n="mediaImages"></button>
+            <button type="button" data-media-mode="media" aria-pressed="false" data-i18n="mediaClips"></button>
+          </div>
+          <div id="mediaImages">
+            <div class="fields">
+              <label><span data-i18n="mediaFormat"></span>
+                <select data-media-setting="image_format">
+                  <option value="webp">WebP</option><option value="jpg">JPEG</option>
+                  <option value="png">PNG</option><option value="avif">AVIF</option>
+                </select>
+              </label>
+              <label><span data-i18n="mediaQuality"></span>
+                <input data-media-setting="image_quality" type="number" min="1" max="100" required>
+              </label>
+              <label><span data-i18n="mediaMaxWidth"></span>
+                <input data-media-setting="max_width" type="number" min="0" max="16384" required>
+              </label>
+              <label><span data-i18n="mediaMaxHeight"></span>
+                <input data-media-setting="max_height" type="number" min="0" max="16384" required>
+              </label>
+            </div>
+            <small class="muted" data-i18n="mediaResizeHint"></small>
+            <label class="switch-row"><input data-media-setting="strip_exif" type="checkbox" role="switch">
+              <span data-i18n="mediaStripExif"></span></label>
+          </div>
+          <div id="mediaClips" hidden>
+            <label class="media-source"><span data-i18n="mediaSource"></span><select id="mediaSource"></select></label>
+            <div class="fields">
+              <label><span data-i18n="mediaPreset"></span>
+                <select data-media-setting="media_preset">
+                  <option value="mp4">MP4</option><option value="webm">WebM</option>
+                  <option value="mp3">MP3</option><option value="m4a">M4A</option><option value="opus">Opus</option>
+                </select>
+              </label>
+              <label><span data-i18n="mediaCrf"></span>
+                <input data-media-setting="media_crf" type="number" min="0" max="51" required>
+              </label>
+              <label><span data-i18n="mediaMaxHeight"></span>
+                <select data-media-setting="media_max_height">
+                  <option value="0" data-i18n="mediaOriginal"></option><option value="1080">1080</option>
+                  <option value="720">720</option><option value="480">480</option>
+                </select>
+              </label>
+              <label><span data-i18n="mediaBitrate"></span>
+                <input data-media-setting="audio_bitrate" type="text" pattern="0*[1-9][0-9]{0,5}[kKmM]" required>
+              </label>
+              <label><span data-i18n="mediaTrimStart"></span><input id="mediaStart" type="text" placeholder="0:00"></label>
+              <label><span data-i18n="mediaTrimEnd"></span><input id="mediaEnd" type="text" placeholder="0:00"></label>
+            </div>
+            <small class="muted" data-i18n="mediaTrimHint"></small>
+            <label class="switch-row"><input id="mediaMute" type="checkbox" role="switch">
+              <span data-i18n="mediaMute"></span></label>
+          </div>
+        </section>
+      </div>
+
+      <section class="glass-panel media-outputs">
+        <h3><span data-i18n="mediaOutputs"></span><span id="mediaSavings" class="pill" hidden></span></h3>
+        <p id="mediaEmptyOutputs" class="muted" data-i18n="mediaEmptyOutputs"></p>
+        <div id="mediaOutputs" class="drop-list"></div>
+        <ul id="mediaFailures" class="muted" hidden></ul>
+        <div class="actions">
+          <button id="mediaToDrop" type="button" data-i18n="mediaToDrop"></button>
+          <button id="mediaToStudio" type="button" data-i18n="mediaToStudio"></button>
+        </div>
+      </section>
+    </article>
+
     <article id="log" hidden><section class="glass-panel"><h3><i data-icon="log"></i><span data-i18n="logTitle">Nhật ký hoạt động</span><button id="clear" data-i18n="clear">Xóa</button></h3>
       <input type="search" id="filter" data-i18n-ph="filterPh" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
 
@@ -490,6 +596,7 @@
         <p data-i18n="scPreview">Nhấp đúp / Phím cách　 Xem nhanh trang PDF Studio</p>
         <p data-i18n="scStudioUndo">Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y　 Hoàn tác / Làm lại trong PDF Studio</p>
         <p data-i18n="scDrop">Ctrl+5　 Local Drop</p>
+        <p data-i18n="scMedia"></p>
         <p data-i18n="scEnter">Ctrl+Enter　 Bắt đầu / Dừng</p>
         <p data-i18n="scLog">Ctrl+L　 Nhật ký</p>
         <p data-i18n="scPalette"></p>

@@ -30,6 +30,7 @@ from core.vesktop_cdp import (
 )
 from .studio import Studio
 from .drop import LocalDropController
+from .media import MediaStudioController
 from .bridge import edit, form_state, script
 from .notify import send_desktop_notification
 from .telemetry import preview, progress, clock
@@ -149,6 +150,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._web_signals = ()
         self.studio = Studio(self)
         self.drop = LocalDropController(self)
+        self.media = MediaStudioController(self)
         self._mount_webview()
         self.connect("notify::is-active", self._on_active_changed)
         self.connect("close-request", self.close_request)
@@ -294,7 +296,7 @@ class MainWindow(Adw.ApplicationWindow):
         try:
             data = raw if isinstance(raw, dict) else json.loads(raw)
             action = data["action"]
-            if action == "ready":
+            if action in ("ready", "init"):
                 self.studio.close_preview()
                 self.active_view = "chat"
                 self._last_state = None
@@ -313,6 +315,7 @@ class MainWindow(Adw.ApplicationWindow):
                 self.form()
                 self.emit("history", list(self.logs))
                 self.drop.push_state(show=self._show_drop_on_ready)
+                self.media.push_state()
                 self._show_drop_on_ready = False
                 self.refresh()
                 if self.busy():
@@ -326,12 +329,17 @@ class MainWindow(Adw.ApplicationWindow):
             elif action.startswith("drop_"):
                 self.drop.handle(data)
                 return
+            elif action.startswith("media_"):
+                self.media.handle(data)
+                return
             elif action in ("drive", "cancel", "identify", "open", "paste"):
                 self.drive_action(data)
             elif action == "rule":
                 self.change_rule(data["op"], data.get("id"))
             elif action == "edit":
                 edit(self.cfg, data["section"], data["key"], data["value"], data.get("id"))
+                if data["section"] == "media":
+                    self.media.push_state()
                 if data["key"] == "background" and not self.cfg.background:
                     self._cancel_idle_hibernate()
                 if data["key"] == "messages":
@@ -804,6 +812,7 @@ class MainWindow(Adw.ApplicationWindow):
             return
         self.closing = True
         self.studio.cleanup()
+        self.media.cleanup()
         self.drive.stop()
         self.drop.stop()
         for source in (self.timer, self.poll, self.pending):
@@ -830,7 +839,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def close_request(self, _window):
         if self.cfg.background and (
-            self.studio.operation or self.drive.is_running or self.drop.is_running or self.busy()
+            self.studio.operation or self.media.operation or self.drive.is_running
+            or self.drop.is_running or self.busy()
         ):
             save_config(self.cfg)
             self.set_visible(False)

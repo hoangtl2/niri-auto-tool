@@ -1,0 +1,186 @@
+"use strict";
+
+function createMediaStudio(send, navigate, isVisible) {
+  const byId = id => document.getElementById(id);
+  const settings = [...document.querySelectorAll("[data-media-setting]")];
+  const modes = [...document.querySelectorAll("[data-media-mode]")];
+  const source = byId("mediaSource");
+  let snapshot;
+  let dirty = false;
+  let mode = "images";
+  let renderedQueue, renderedResult, renderedSettings;
+  const actions = {
+    mediaAdd: "media_pick_files", mediaClear: "media_clear",
+    mediaPickDir: "media_pick_dir", mediaOpenDir: "media_open_dir", mediaCancel: "media_cancel",
+    mediaToDrop: "media_send_to_drop", mediaToStudio: "media_send_to_studio",
+  };
+
+  function number(value, options = {}) {
+    return new Intl.NumberFormat(I18N.getLang(), {maximumFractionDigits: 2, ...options}).format(value);
+  }
+
+  function savings(percent) {
+    const n = number(Math.abs(percent), {maximumFractionDigits: 1});
+    return percent < 0 ? I18N.t("mediaLarger", {n}) : I18N.t("mediaSaved", {n});
+  }
+
+  function size(bytes) {
+    const unit = bytes >= 1000000 ? "megabyte" : bytes >= 1000 ? "kilobyte" : "byte";
+    const value = bytes / (unit === "megabyte" ? 1000000 : unit === "kilobyte" ? 1000 : 1);
+    return number(value, {style: "unit", unit});
+  }
+
+  function row(item, details) {
+    const el = document.createElement("div");
+    el.className = "actions drop-row";
+    const meta = document.createElement("div");
+    meta.className = "drop-meta";
+    const name = document.createElement("strong");
+    name.textContent = item.name;
+    name.title = item.path || item.output;
+    const sub = document.createElement("small");
+    sub.textContent = details.filter(Boolean).join(" · ");
+    meta.append(name, sub);
+    el.append(meta);
+    return el;
+  }
+
+  function renderQueue(items) {
+    const selected = source.value;
+    source.replaceChildren(...items.filter(item => item.kind !== "image").map(item => {
+      const option = document.createElement("option");
+      option.value = item.id;
+      option.textContent = item.name;
+      option.title = item.path;
+      return option;
+    }));
+    if (items.some(item => item.id === selected)) source.value = selected;
+    source.disabled = !source.options.length;
+    byId("mediaQueue").replaceChildren(...items.map(item => {
+      const el = row(item, [
+        item.width && item.height && `${item.width} × ${item.height}`,
+        item.duration_s != null && I18N.t("mediaSeconds", {n: number(item.duration_s)}),
+        item.size_bytes != null && size(item.size_bytes),
+        item.probing && I18N.t("mediaProbing"),
+        item.probe_error && I18N.t("mediaProbeFailed"),
+      ]);
+      if (item.probe_error) el.title = item.probe_error;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = I18N.t("mediaRemove");
+      remove.setAttribute("aria-label", I18N.t("mediaRemoveNamed", {name: item.name}));
+      remove.onclick = () => send("media_remove", {id: item.id});
+      el.append(remove);
+      return el;
+    }));
+  }
+
+  function renderOutputs(result) {
+    const items = result?.items || [];
+    byId("mediaEmptyOutputs").hidden = !!items.length;
+    byId("mediaSavings").hidden = !items.length;
+    if (items.length) byId("mediaSavings").textContent = savings(result.saved_pct);
+    byId("mediaOutputs").replaceChildren(...items.map(item => row(item, [
+      `${size(item.before_bytes)} → ${size(item.after_bytes)}`, savings(item.saved_pct),
+    ])));
+    const errors = result?.errors || [];
+    const list = byId("mediaFailures");
+    list.hidden = !errors.length;
+    list.replaceChildren(...errors.map(item => {
+      const error = document.createElement("li");
+      error.textContent = `${item.source.split("/").pop()} · ${item.error}`;
+      return error;
+    }));
+  }
+
+  function renderControls() {
+    const busy = !!snapshot?.operation;
+    const canRun = mode === "images" ? snapshot?.queue.some(item => item.kind === "image") : !!source.value;
+    byId("mediaRun").disabled = busy || !canRun;
+    byId("mediaCancel").disabled = !busy || snapshot.status === "mediaCancelling";
+    byId("mediaClear").disabled = !snapshot?.queue.length;
+    byId("mediaImages").hidden = mode !== "images";
+    byId("mediaClips").hidden = mode !== "media";
+    for (const button of modes) {
+      const selected = button.dataset.mediaMode === mode;
+      button.classList.toggle("active", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    }
+    const preset = settings.find(input => input.dataset.mediaSetting === "media_preset").value;
+    const video = ["mp4", "webm"].includes(preset);
+    for (const input of settings) {
+      if (["media_crf", "media_max_height"].includes(input.dataset.mediaSetting)) input.disabled = !video;
+    }
+    byId("mediaMute").disabled = !video;
+  }
+
+  function flush() {
+    if (!dirty || !isVisible()) return;
+    dirty = false;
+    const {queue, settings: config, status, progress, result, error} = snapshot;
+    const nextQueue = JSON.stringify(queue);
+    const nextResult = JSON.stringify(result);
+    if (nextQueue !== renderedQueue) renderQueue(queue);
+    if (nextResult !== renderedResult) renderOutputs(result);
+    renderedQueue = nextQueue;
+    renderedResult = nextResult;
+    for (const input of settings) {
+      const key = input.dataset.mediaSetting;
+      if (config[key] === renderedSettings?.[key]) continue;
+      if (input.type === "checkbox") input.checked = config[key];
+      else input.value = config[key];
+    }
+    renderedSettings = config;
+    byId("mediaDir").value = config.output_dir;
+    const [done, total] = progress;
+    const pct = total ? Math.round(100 * done / total) : 0;
+    const label = I18N.t(status);
+    const statusText = status === "mediaWorking" && total ? `${label} · ${pct}%` : label;
+    if (byId("mediaStatus").textContent !== statusText) byId("mediaStatus").textContent = statusText;
+    byId("mediaProgress").setAttribute("aria-valuenow", pct);
+    byId("mediaProgress").firstElementChild.style.width = `${pct}%`;
+    byId("mediaError").hidden = !error;
+    byId("mediaError").textContent = error;
+    renderControls();
+  }
+
+  for (const [id, action] of Object.entries(actions)) byId(id).onclick = () => send(action);
+  for (const button of modes) button.onclick = () => {
+    mode = button.dataset.mediaMode;
+    renderControls();
+  };
+  source.onchange = renderControls;
+  for (const input of settings) input.onchange = () => {
+    if (!input.reportValidity()) return;
+    const value = input.type === "checkbox" ? input.checked : input.value;
+    send("edit", {section: "media", key: input.dataset.mediaSetting, value});
+    renderControls();
+  };
+  byId("mediaRun").onclick = () => {
+    if (settings.includes(document.activeElement)) document.activeElement.blur();
+    const panel = byId(mode === "images" ? "mediaImages" : "mediaClips");
+    if ([...panel.querySelectorAll("[data-media-setting]")].some(input => !input.reportValidity())) return;
+    send("media_run", mode === "images" ? {mode} : {
+      mode, id: source.value, start: byId("mediaStart").value, end: byId("mediaEnd").value,
+      mute: !byId("mediaMute").disabled && byId("mediaMute").checked,
+    });
+  };
+
+  return {
+    receive(data) {
+      snapshot = data;
+      dirty = true;
+      flush();
+    },
+    flush,
+    refreshI18n() {
+      renderedQueue = renderedResult = undefined;
+      dirty = !!snapshot;
+      flush();
+    },
+    open(button) {
+      navigate("media");
+      byId(button).click();
+    },
+  };
+}

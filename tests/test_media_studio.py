@@ -8,11 +8,12 @@ import unittest
 from concurrent.futures import CancelledError
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from PIL import Image, PngImagePlugin, UnidentifiedImageError
 
 from core import media_studio
+from core.config import AppConfig, MediaConfig, load_config, save_config
 from core.media_studio import (
     ImageOptions,
     MediaStudioWorker,
@@ -23,6 +24,184 @@ from core.media_studio import (
     process_image,
     transcode_media,
 )
+from ui.bridge import edit, form_state
+
+
+class MediaConfigTests(unittest.TestCase):
+    def test_round_trip_and_legacy_fallback(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "config.json"
+        path.write_text(json.dumps({"click": {"interval_ms": 200}}))
+        cfg = load_config(path)
+        self.assertEqual(cfg.media, MediaConfig())
+        self.assertEqual(cfg.media.output_dir, str(Path.home() / "Downloads/MediaStudio"))
+        self.assertEqual(cfg.click.interval_ms, 200)
+        values = dict(output_dir="~/Media", image_format="jpg", image_quality=92, max_width=1280,
+                      max_height=720, strip_exif=False, media_preset="opus", media_crf=0,
+                      media_max_height=1080, audio_bitrate="96K")
+        for key, value in values.items():
+            edit(cfg, "media", key, value)
+        save_config(cfg, path)
+        loaded = load_config(path)
+        self.assertEqual(form_state(loaded)["media"], values)
+        self.assertEqual(loaded.click.interval_ms, 200)
+
+        raw = json.loads(path.read_text())
+        raw["media"].update(image_quality=101, media_preset=[], extra="ignored")
+        path.write_text(json.dumps(raw))
+        loaded = load_config(path)
+        self.assertEqual(loaded.media.image_quality, 85)
+        self.assertEqual(loaded.media.media_preset, "mp4")
+        self.assertEqual(loaded.media.output_dir, "~/Media")
+        self.assertEqual(loaded.click.interval_ms, 200)
+
+    def test_bridge_validates_all_media_settings(self):
+        cfg = AppConfig()
+        for key, value in (
+            ("output_dir", " "), ("output_dir", "bad\0path"), ("image_format", "gif"),
+            ("image_quality", 0), ("image_quality", 101), ("image_quality", 85.5),
+            ("max_width", -1), ("max_height", 16385), ("strip_exif", "false"),
+            ("media_preset", "avi"), ("media_crf", True), ("media_crf", 52),
+            ("media_crf", float("nan")), ("media_max_height", 360),
+            ("audio_bitrate", "0k"), ("audio_bitrate", "128 kbps"), ("theme", 1),
+        ):
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                edit(cfg, "media", key, value)
+        self.assertEqual(cfg.media, MediaConfig())
+        edit(cfg, "media", "image_quality", "100")
+        edit(cfg, "media", "media_max_height", "720")
+        self.assertEqual((cfg.media.image_quality, cfg.media.media_max_height), (100, 720))
+
+
+class MediaControllerTests(unittest.TestCase):
+    def setUp(self):
+        from ui.media import MediaStudioController
+
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.window = Mock(cfg=AppConfig(media=MediaConfig(output_dir=str(self.root / "out"))))
+        self.window.tr.side_effect = lambda vi, en: en
+        worker_class = self.enterContext(patch("ui.media.MediaStudioWorker"))
+        self.ctrl = MediaStudioController(self.window)
+        self.worker = worker_class.return_value
+        self.worker.is_running = False
+        self.addCleanup(self.ctrl.cleanup)
+        self.probe_next = self.enterContext(patch.object(self.ctrl, "_probe_next"))
+
+    def file(self, name):
+        path = self.root / name
+        path.touch()
+        return str(path)
+
+    def test_queue_and_worker_actions(self):
+        image, clip, ignored = (self.file(name) for name in ("one.PNG", "clip.mp4", "ignored.txt"))
+        self.ctrl.add_paths([image, clip, ignored, image, None])
+        image_id, clip_id = self.ctrl.queue
+        self.assertEqual([item["path"] for item in self.ctrl.queue.values()], [image, clip])
+        self.probe_next.assert_called_once()
+        self.ctrl.handle({"action": "media_run", "mode": "images"})
+        self.worker.start.assert_called_once_with("images", [image], self.root / "out", ImageOptions())
+        self.ctrl.on_worker_event("progress", (1, 2))
+        self.assertEqual(self.window.emit.call_args.args[1]["progress"], (1, 2))
+        self.ctrl.handle({"action": "media_cancel"})
+        self.worker.cancel.assert_called_once()
+        self.ctrl.on_worker_event("cancelled", None)
+
+        self.ctrl.handle({"action": "media_run", "mode": "media", "id": clip_id, "start": "3", "end": "1"})
+        self.assertEqual(self.worker.start.call_count, 1)
+        self.assertEqual(self.ctrl.status, "mediaFailed")
+        self.ctrl.handle({"action": "media_run", "mode": "media", "id": clip_id, "start": "1", "end": "3",
+                          "mute": True})
+        self.worker.start.assert_called_with("media", clip, self.root / "out",
+                                             MediaTranscodeOptions(start_time="1", end_time="3", mute=True))
+        result = {"output": clip, "saved_pct": 15}
+        self.ctrl.on_worker_event("complete", result)
+        snap = self.window.emit.call_args.args[1]
+        self.assertEqual(snap["result"]["items"], [result])
+        self.assertIsNone(snap["operation"])
+        self.ctrl.handle({"action": "media_remove", "id": image_id})
+        self.assertEqual(list(self.ctrl.queue), [clip_id])
+        self.ctrl.handle({"action": "media_clear"})
+        self.assertFalse(self.ctrl.queue)
+
+    def test_probe_runs_off_main_thread_and_ignores_removed_item(self):
+        clip = self.file("clip.mp4")
+        self.ctrl.add_paths([clip])
+        caller = threading.current_thread()
+        info = {"duration_s": 7}
+        threads = []
+        thread_class = threading.Thread
+
+        def thread(*args, **kwargs):
+            result = thread_class(*args, **kwargs)
+            threads.append(result)
+            return result
+
+        def probe(path):
+            self.assertNotEqual(threading.current_thread(), caller)
+            return info
+
+        with (
+            patch("ui.media.probe_media_info", side_effect=probe) as ffprobe,
+            patch("ui.media.GLib.idle_add") as idle,
+            patch("ui.media.threading.Thread", side_effect=thread),
+        ):
+            type(self.ctrl)._probe_next(self.ctrl)
+            self.assertTrue(threads[0].daemon)
+            threads[0].join(timeout=3)
+            self.assertFalse(threads[0].is_alive())
+            ffprobe.assert_called_once_with(clip)
+            deliver, item_id, value = idle.call_args.args
+            self.ctrl.handle({"action": "media_remove", "id": item_id})
+            deliver(item_id, value)
+            self.assertEqual(value, info)
+            self.assertFalse(self.ctrl.queue)
+
+    def test_output_bridges_prefer_existing_compatible_outputs(self):
+        clip, photo = self.file("clip.mp4"), self.file("photo.PNG")
+        output, image = self.file("converted.opus"), self.file("converted.webp")
+        to_drop = {"action": "media_send_to_drop"}
+        to_studio = {"action": "media_send_to_studio"}
+        self.ctrl.handle(to_drop)
+        self.ctrl.handle(to_studio)
+        self.assertEqual(self.window.emit.call_args_list, [
+            call("media_notice", "mediaNothingToShare"), call("media_notice", "mediaNoStudioImages"),
+        ])
+        self.ctrl.add_paths([clip, photo])
+        self.ctrl.on_worker_event("complete", {"items": [{"output": p} for p in (output, image)], "errors": []})
+        self.ctrl.handle(to_drop)
+        self.window.drop.share_dropped_paths.assert_called_once_with([output, image])
+        self.ctrl.handle(to_studio)
+        self.window.studio.load.assert_called_once_with([image])
+        Path(image).unlink()
+        self.ctrl.handle(to_studio)
+        self.window.studio.load.assert_called_with([photo])
+        Path(output).unlink()
+        self.ctrl.handle(to_drop)
+        self.window.drop.share_dropped_paths.assert_called_with([clip, photo])
+
+    def test_picker_and_open_directory(self):
+        with patch("ui.media.Gtk.FileDialog") as dialog, patch("ui.media.save_config") as save, patch(
+            "ui.media.open_saved"
+        ) as opendir:
+            self.ctrl.handle({"action": "media_pick_files"})
+            dialog.return_value.set_filters.assert_called_once()
+            args = dialog.return_value.open_multiple.call_args.args
+            self.assertEqual(args, (self.window, self.ctrl._dialogs, self.ctrl.picked, False))
+            clip = self.file("clip.wav")
+            dialog.return_value.open_multiple_finish.return_value = [Mock(get_path=Mock(return_value=clip))]
+            self.ctrl.picked(dialog.return_value, None, False)
+            self.assertEqual(next(iter(self.ctrl.queue.values()))["path"], clip)
+
+            target = self.root / "custom"
+            self.ctrl.handle({"action": "media_pick_dir"})
+            dialog.return_value.select_folder.assert_called_once_with(
+                self.window, self.ctrl._dialogs, self.ctrl.picked, True
+            )
+            dialog.return_value.select_folder_finish.return_value.get_path.return_value = str(target)
+            self.ctrl.picked(dialog.return_value, None, True)
+            save.assert_called_once_with(self.window.cfg)
+            self.ctrl.handle({"action": "media_open_dir"})
+            opendir.assert_called_once_with(target)
+            self.assertTrue(target.is_dir())
 
 
 class MediaStudioTests(unittest.TestCase):

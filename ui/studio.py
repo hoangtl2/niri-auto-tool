@@ -129,7 +129,9 @@ class Studio:
     def drop(self, _target, files, _x, _y):
         paths = [f.get_path() for f in files.get_files()]
         if self.window.active_view == "drop":
-            self.window.drop.share_dropped_paths(paths)
+            self.window.drop.share_dropped_paths(paths, switch_tab=False)
+        elif self.window.active_view == "media":
+            self.window.media.add_paths(paths)
         else:
             self.load(paths)
         return True
