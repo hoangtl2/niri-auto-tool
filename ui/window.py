@@ -170,7 +170,9 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_active_changed(self, *_args):
         if self.closing:
             return
-        if self.is_active():
+        active = bool(self.is_active())
+        self.emit("active", active)
+        if active:
             self._cancel_idle_hibernate()
             if self.hibernated:
                 self.wake_ui()
@@ -256,7 +258,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.web.set_background_color(color)
 
     def emit(self, name, payload):
-        if self.ready and not self.closing and not self.hibernated and self.web is not None:
+        if (getattr(self, "ready", False) and not getattr(self, "closing", False)
+                and not getattr(self, "hibernated", False) and getattr(self, "web", None) is not None):
             self.web.evaluate_javascript(script(name, payload), -1, None, None, None, None, None)
 
     def log(self, text, error=False):
@@ -286,6 +289,7 @@ class MainWindow(Adw.ApplicationWindow):
                 self.active_view = "chat"
                 self._last_state = None
                 self.ready = True
+                self.emit("active", bool(self.is_active()))
                 self.studio.send("directory", str(self.studio.directory))
                 payload = self.studio.restore_payload()
                 # A fresh WebView has no undo stack referencing hidden sources.

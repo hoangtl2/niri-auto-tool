@@ -7,7 +7,7 @@ NEW_TOOLS_CREATED: 0/4
 - [x] DONE 1.1 Persist PDF Studio & Local Drop directories in config
 - [x] DONE 1.2 Multi-threaded PDF Studio image export
 - [x] DONE 1.3 Optimize ydotool click batching to reduce subprocess spawning
-- [ ] 1.4 Tab-scoped UI rendering & pause background animations on window blur
+- [x] DONE 1.4 Tab-scoped UI rendering & pause background animations on window blur
 - [ ] 1.5 Upgrade Dock v2 (smooth sliding glass pill, overflow-safe track, Ctrl+K Command Palette)
 
 ## Round 2 — Auto Chat & Auto Click v2

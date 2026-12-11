@@ -66,6 +66,10 @@ class BridgeTests(unittest.TestCase):
     def test_studio_selection_and_history(self):
         subprocess.run(["node", Path(__file__).with_name("studio_history.js")], check=True)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_drop_defers_hidden_updates(self):
+        subprocess.run(["node", Path(__file__).with_name("drop_rendering.js")], check=True)
+
     def test_serialization_and_settings(self):
         cfg = AppConfig()
         text = 'Chào "bạn"\n</script> {count} 🪷'
@@ -213,6 +217,28 @@ class LowMemoryWindowTests(unittest.TestCase):
             win._on_active_changed()
             win.wake_ui.assert_called_once()
             schedule.assert_called_with(6, win.refresh)
+
+    def test_focus_changes_notify_ready_webview(self):
+        from ui.window import MainWindow
+
+        win = MainWindow.__new__(MainWindow)
+        win.cfg = AppConfig()
+        win.cfg.background = False
+        win.closing = win.hibernated = False
+        win.poll = 42
+        win.is_active = Mock(return_value=False)
+        win.web = Mock()
+        win._on_active_changed()
+        win.web.evaluate_javascript.assert_not_called()
+
+        win.ready = True
+        win._on_active_changed()
+        win.is_active.return_value = True
+        win._on_active_changed()
+        self.assertEqual(win.web.evaluate_javascript.call_args_list, [
+            call(script("active", False), -1, None, None, None, None, None),
+            call(script("active", True), -1, None, None, None, None, None),
+        ])
 
     def test_dynamic_tick_and_hibernation_lifecycle(self):
         from ui import window as win_mod

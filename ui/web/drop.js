@@ -1,8 +1,9 @@
 "use strict";
 
-function createLocalDrop(send, navigate) {
+function createLocalDrop(send, navigate, isVisible = () => true) {
   const byId = id => document.getElementById(id);
   let lastSnap = null;
+  let dirty = false;
 
   function fmtSize(bytes) {
     if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB";
@@ -131,8 +132,7 @@ function createLocalDrop(send, navigate) {
     }));
   }
 
-  function receiveTransfer(transfer) {
-    if (lastSnap) lastSnap.transfer = transfer;
+  function renderTransfer(transfer) {
     byId("dropTransfer").hidden = !transfer?.active;
     if (!transfer?.active) return;
     const direction = transfer.direction === "upload" ? "dropReceiving" : "dropSending";
@@ -140,6 +140,12 @@ function createLocalDrop(send, navigate) {
     byId("dropTransferStats").textContent =
       `${fmtSize(transfer.speed_bps)}/s · ${fmtSize(transfer.transferred)} / ${fmtSize(transfer.total)}`;
     byId("dropTransferBar").style.width = (transfer.total ? 100 * transfer.transferred / transfer.total : 0) + "%";
+  }
+
+  function updateHeaderPill(s) {
+    const pill = byId("dropPill");
+    pill.hidden = !s?.running;
+    pill.textContent = I18N.t("dropHeaderPill", {n: s?.received.length ?? 0});
   }
 
   function render() {
@@ -151,10 +157,6 @@ function createLocalDrop(send, navigate) {
     const status = byId("dropStatus");
     status.textContent = I18N.t(running ? "dropRunning" : "stateIdle");
     status.className = "pill " + (running ? "ok" : "");
-
-    const pill = byId("dropPill");
-    pill.hidden = !running;
-    pill.textContent = I18N.t("dropHeaderPill", {n: s.received.length});
 
     byId("dropRecvCount").textContent = String(s.received.length);
     byId("dropShareCount").textContent = String(s.shared.length);
@@ -192,7 +194,7 @@ function createLocalDrop(send, navigate) {
     byId("dropDir").value = s.save_dir || "";
     byId("dropClear").disabled = !s.received.length && !s.notes.length;
 
-    receiveTransfer(s.transfer);
+    renderTransfer(s.transfer);
     byId("dropClearShared").disabled = !s.shared.length;
     renderShared(s.shared);
     renderReceived(s.received);
@@ -221,14 +223,30 @@ function createLocalDrop(send, navigate) {
 
   function receive(snap) {
     lastSnap = snap;
+    dirty = false; // This snapshot supersedes any pending render during navigation.
     if (snap && snap.show) navigate("drop");
-    render();
+    refresh();
   }
 
-  function refreshI18n() {
-    render();
+  function receiveTransfer(transfer) {
+    if (lastSnap) lastSnap.transfer = transfer;
+    if (isVisible()) renderTransfer(transfer);
+    else dirty = true;
   }
 
-  render();
-  return {receive, receiveTransfer, refreshI18n};
+  function flush() {
+    if (dirty && isVisible()) {
+      dirty = false;
+      render();
+    }
+  }
+
+  function refresh() {
+    updateHeaderPill(lastSnap);
+    dirty = true;
+    flush();
+  }
+
+  refresh();
+  return {receive, receiveTransfer, refreshI18n: refresh, flush};
 }

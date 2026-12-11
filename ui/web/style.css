@@ -996,6 +996,14 @@ output:not([hidden]) { animation: toastIn 0.2s cubic-bezier(.22,1,.36,1); }
 @keyframes toastIn { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
 [hidden] { display: none !important; }
 
+body.window-blurred,
+body.window-blurred *,
+body.window-blurred *::before,
+body.window-blurred *::after {
+  animation-play-state: paused !important;
+  transition-duration: 0s !important;
+}
+
 /* Responsive Niri Breakpoints */
 @media (max-width: 1040px) {
   .glass-header { justify-content: space-between; }

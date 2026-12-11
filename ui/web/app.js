@@ -22,8 +22,9 @@ const icons = {
   plus: "M12 5v14M5 12h14",
   close: "M18 6 6 18M6 6l12 12",
 };
-let current = "chat", previous = "chat", model, operation, toast, lastState = null, fileIdRaw = null;
+let current = "chat", previous = "chat", model, operation, toast, lastState = null, fileIdRaw;
 let historyItems = [];
+let driveRecentDirty = false, studioLanguageDirty = false;
 const fields = {
   click: [
     ["interval_ms", "clickIntervalMs", 10, 60000],
@@ -80,11 +81,17 @@ function navigate(view) {
   if (current !== "log") previous = current;
   current = view;
   send("view", {view});
-  if (view === "log") logs();
   for (const tab of all("article")) tab.hidden = tab.id !== view;
   for (const b of all("[data-view]")) b.classList.toggle("active", b.dataset.view === view);
+  if (lastState && model) render(lastState);
+  if (view === "drop") localDrop.flush();
+  if (view === "drive") flushDriveDetails();
+  if (view === "studio") flushStudioLanguage();
+  if (view === "log") {
+    logs();
+    $('[data-view="log"]').classList.remove("unread");
+  }
   $("main").scrollTop = 0;
-  if (view === "log") $('[data-view="log"]').classList.remove("unread");
 }
 for (const b of all("[data-view]")) b.onclick = () => navigate(b.dataset.view);
 for (const id of ["restart", "check", "clear", "setup", "quit", "close"]) {
@@ -102,9 +109,12 @@ function edit(section, key, value) {
   if (section === "app") model[key] = modelValue;
   else model[section][key] = modelValue;
   send("edit", {section, key, value});
+  if (section === "app" && key === "lang") {
+    applyLanguage();
+    return;
+  }
   highlights();
   if (lastState && $("#presetMenu").open) renderStats(lastState);
-  if (section === "app" && key === "lang") applyLanguage();
   if (section === "chat" && (key === "stop_guard_enabled" || key === "stop_keywords")) {
     if (lastState && lastState.chat) delete lastState.chat.guard_stop;
     renderGuard(lastState);
@@ -168,17 +178,25 @@ function backendText(backend) {
 }
 function applyLanguage() {
   if (!model) return;
-  I18N.setLang(model.lang || "vi");
-  I18N.apply(document);
+  const lang = model.lang || "vi";
+  if (I18N.getLang() !== lang) {
+    I18N.setLang(lang);
+    I18N.apply(document);
+    driveRecentDirty = studioLanguageDirty = true;
+    localDrop.refreshI18n();
+  }
   syncDefaultRuleCopy();
   highlights();
-  recent(model.gdrive.recent_downloads);
-  logs();
-  if (fileIdRaw !== null) renderFileId();
-  pdfStudio.refreshI18n();
-  localDrop.refreshI18n();
-  renderGuard(lastState);
+  if (current === "drive") flushDriveDetails();
+  if (current === "studio") flushStudioLanguage();
+  if (current === "log") logs();
   if (lastState) render(lastState);
+  else if (current === "chat") renderGuard(null);
+}
+function flushStudioLanguage() {
+  if (!studioLanguageDirty) return;
+  studioLanguageDirty = false;
+  pdfStudio.refreshI18n();
 }
 $("#theme").onchange = e => edit("app", "theme", e.target.selectedIndex);
 for (const b of all("[data-theme-pick]")) b.onclick = () => edit("app", "theme", Number(b.dataset.themePick));
@@ -282,15 +300,22 @@ function renderGuard(s) {
   }
 }
 
+function countActiveRules(s) {
+  const rules = model.chat.rules;
+  if (!s.chat.running) {
+    return rules.filter(rule => rule.enabled && rule.messages.some(m => m.trim())).length;
+  }
+  const pending = new Set((s.chat.rules || []).filter(rule => !rule.done).map(rule => rule.id));
+  return rules.filter(rule => pending.has(rule.id)).length;
+}
+
 function renderRules(s) {
   const chat = s.chat;
   $("#chat .primary").disabled = s.testing || s.connecting === "restart";
   const live = new Map((chat.rules || []).map(r => [r.id, r]));
-  let active = 0;
   for (const rule of model.chat.rules) {
     const card = cards.get(rule.id), item = live.get(rule.id);
     const ready = rule.enabled && rule.messages.some(m => m.trim());
-    if (chat.running ? item && !item.done : ready) active++;
     const badge = card.querySelector(".pill");
     badge.textContent = !rule.enabled ? I18N.t("ruleDisabled") : !ready ? I18N.t("ruleEmpty") :
       item ? I18N.t("ruleCounter", {
@@ -308,9 +333,8 @@ function renderRules(s) {
   }
   $("#addRule").disabled = chat.running;
   $("#chat .hero input[data-field='chat.max_duration_min']").disabled = chat.running;
-  $("#activeRules").textContent = I18N.t("activeRulesCount", {n: active});
+  $("#activeRules").textContent = I18N.t("activeRulesCount", {n: countActiveRules(s)});
   $("#chat .hero .caption").title = chat.upcoming || "";
-  renderGuard(s);
 }
 let downloading = false;
 $("#url").oninput = () => send("identify", {raw: $("#url").value});
@@ -322,12 +346,18 @@ function renderFileId() {
   $("#fileId").hidden = !$("#url").value;
   $("#fileId").textContent = fileIdRaw ? "ID · " + fileIdRaw : I18N.t("invalidLink");
 }
-function renderDrive(d) {
-  downloading = d.running;
+function driveStateLabel(d) {
+  if (d.running) return I18N.t("stateDownloading");
+  const key = {complete: "stateComplete", error: "stateError", cancelled: "stateCancelled"}[d.result];
+  return I18N.t(key || "stateReady");
+}
+function renderDrivePill(d) {
   $("#drivePill").hidden = !d.running;
   $("#drivePill").textContent = "Drive · " + (d.current_page || 0) + "/" + (d.total_pages || 0);
-  $("#drive .hero .pill").textContent = d.running ? I18N.t("stateDownloading") :
-    ({complete: I18N.t("stateComplete"), error: I18N.t("stateError"), cancelled: I18N.t("stateCancelled")})[d.result] || I18N.t("stateReady");
+}
+function renderDrive(d) {
+  downloading = d.running;
+  $("#drive .hero .pill").textContent = driveStateLabel(d);
   $("#drive .hero .pill").className = "pill " + (d.running || d.result === "complete" ? "ok" : d.result === "error" ? "error" : "");
   $("#drive .metrics b").textContent = (d.current_page || 0) + " / " + (d.total_pages || 0);
   $("#stage").textContent = d.stage || I18N.t("driveIdleStage");
@@ -335,7 +365,7 @@ function renderDrive(d) {
   $("#drive .track div").style.width = (d.total_pages ? 100 * d.current_page / d.total_pages : 0) + "%";
   $("#download").textContent = I18N.t(downloading ? "cancel" : "downloadPdf");
   $("#download").classList.toggle("stop", downloading);
-  for (const el of all("#url,#paste,.options input,.options button")) el.disabled = downloading;
+  for (const el of all("#url,#paste,#drive .options input,#drive .options button")) el.disabled = downloading;
 }
 function recent(items) {
   $("#recent").replaceChildren();
@@ -366,9 +396,16 @@ function recent(items) {
     $("#recent").append(row);
   });
 }
+function flushDriveDetails() {
+  if (fileIdRaw !== undefined) renderFileId();
+  if (driveRecentDirty && model) {
+    driveRecentDirty = false;
+    recent(model.gdrive.recent_downloads);
+  }
+}
 function form(data) {
   model = data;
-  I18N.setLang(data.lang || "vi");
+  driveRecentDirty = true;
   buildRules(data.chat.rules);
   $("#theme").selectedIndex = data.theme;
   $("#background").checked = data.background;
@@ -416,40 +453,49 @@ $("form").onsubmit = e => {
   send("preset", {op: operation, name});
   dialog.close();
 };
+function renderHero(key, v) {
+  const hero = $("#" + key + " .hero");
+  const find = q => hero.querySelector(q);
+  const waiting = v.running && v.remaining > 0;
+  find(".metrics b").textContent = v.count;
+  find(".timer").textContent = !v.running ? "00:00" : waiting ? v.remaining.toFixed(1) + " s" : v.timer;
+  find(".caption").textContent = waiting ? (key === "chat" ? v.upcoming || I18N.t("nextMsgLabel") : I18N.t("startInLabel")) : I18N.t("timeLabel");
+  find(".pill").textContent = v.error ? I18N.t("stateError") : !v.running ? I18N.t("stateIdle") : waiting ? I18N.t("stateCountdown") : I18N.t("stateRunning");
+  find(".pill").className = "pill " + (v.error ? "error" : v.running ? "ok" : "");
+  find(".track div").style.width = (v.running ? v.progress * 100 : 0) + "%";
+  find("button.primary").textContent = I18N.t(v.running ? "stop" : "start");
+  find("button.primary").classList.toggle("stop", v.running);
+}
 function render(s) {
   lastState = s;
-  const backend = s.backend;
-  $("#cdp").textContent = I18N.t(s.channel ? "cdpOnline" : "cdpOffline");
-  $("#backend").textContent = backend.available ? backend.backend : I18N.t("clickOffline");
-  $("#channel").textContent = $("#channel").title = s.channel || I18N.t("notConnected");
-  $("#channel").classList.toggle("ok", !!s.channel);
-  $("#cdp").classList.toggle("ok", !!s.channel);
-  $("#backend").classList.toggle("ok", backend.available);
-  $("#detail").textContent = backendText(backend);
-  $("#setup").hidden = backend.available;
+  renderDrivePill(s.gdrive);
   const locked = s.busy || !!s.connecting;
   for (const b of all("#profiles button,#add,#rename,#delete")) b.disabled = locked;
   $("#delete").disabled = locked || model.names.length === 1;
-  $("#restart").disabled = s.chat.running || !!s.connecting || s.testing;
-  $("#restart").textContent = I18N.t(s.connecting === "restart" ? "restartingCdp" : "restartCdp");
-  $("#check").disabled = !!s.connecting || s.testing;
-  $("#check").textContent = I18N.t(s.connecting === "check" ? "checkingCdp" : "checkCdp");
-  for (const k of ["chat", "click"]) {
-    const v = s[k], hero = $("#" + k + " .hero");
-    const find = q => hero.querySelector(q);
-    const waiting = v.running && v.remaining > 0;
-    find(".metrics b").textContent = v.count;
-    find(".timer").textContent = !v.running ? "00:00" : waiting ? v.remaining.toFixed(1) + " s" : v.timer;
-    find(".caption").textContent = waiting ? (k === "chat" ? v.upcoming || I18N.t("nextMsgLabel") : I18N.t("startInLabel")) : I18N.t("timeLabel");
-    find(".pill").textContent = v.error ? I18N.t("stateError") : !v.running ? I18N.t("stateIdle") : waiting ? I18N.t("stateCountdown") : I18N.t("stateRunning");
-    find(".pill").className = "pill " + (v.error ? "error" : v.running ? "ok" : "");
-    find(".track div").style.width = (v.running ? v.progress * 100 : 0) + "%";
-    find("button.primary").textContent = I18N.t(v.running ? "stop" : "start");
-    find("button.primary").classList.toggle("stop", v.running);
-  }
-  renderRules(s);
-  renderDrive(s.gdrive);
   if ($("#presetMenu").open) renderStats(s);
+
+  if (current === "chat") {
+    $("#cdp").textContent = I18N.t(s.channel ? "cdpOnline" : "cdpOffline");
+    $("#channel").textContent = $("#channel").title = s.channel || I18N.t("notConnected");
+    $("#channel").classList.toggle("ok", !!s.channel);
+    $("#cdp").classList.toggle("ok", !!s.channel);
+    $("#restart").disabled = s.chat.running || !!s.connecting || s.testing;
+    $("#restart").textContent = I18N.t(s.connecting === "restart" ? "restartingCdp" : "restartCdp");
+    $("#check").disabled = !!s.connecting || s.testing;
+    $("#check").textContent = I18N.t(s.connecting === "check" ? "checkingCdp" : "checkCdp");
+    renderHero("chat", s.chat);
+    renderRules(s);
+    renderGuard(s);
+  } else if (current === "click") {
+    const backend = s.backend;
+    $("#backend").textContent = backend.available ? backend.backend : I18N.t("clickOffline");
+    $("#backend").classList.toggle("ok", backend.available);
+    $("#detail").textContent = backendText(backend);
+    $("#setup").hidden = backend.available;
+    renderHero("click", s.click);
+  } else if (current === "drive") {
+    renderDrive(s.gdrive);
+  }
 }
 $("#presetMenu").addEventListener("toggle", () => {
   if ($("#presetMenu").open && lastState) renderStats(lastState);
@@ -458,9 +504,11 @@ function renderStats(s) {
   const stats = [
     [I18N.t("statProfile"), model.active],
     [I18N.t("statVesktop"), s.channel || I18N.t("notConnected")],
-    [I18N.t("statAutoChat"), I18N.t("statChatVal", {rules: $("#activeRules").textContent, n: s.chat.count})],
+    [I18N.t("statAutoChat"), I18N.t("statChatVal", {
+      rules: I18N.t("activeRulesCount", {n: countActiveRules(s)}), n: s.chat.count,
+    })],
     [I18N.t("statAutoClick"), I18N.t("statClickVal", {ms: model.click.interval_ms, n: s.click.count})],
-    [I18N.t("statDrive"), $("#drive .hero .pill").textContent],
+    [I18N.t("statDrive"), driveStateLabel(s.gdrive)],
     [I18N.t("statDrop"), s.drop && s.drop.running ? I18N.t("dropHeaderPill", {n: s.drop.received || 0}) : I18N.t("stateIdle")],
     [I18N.t("statIpc"), I18N.t(s.ipc ? "ipcActive" : "ipcOffline")],
   ];
@@ -478,7 +526,14 @@ function logs() {
     .filter(line => line.toLowerCase().includes(filter)).join("\n") || I18N.t("noLogs");
 }
 $("#filter").oninput = logs;
+function setWindowActive(active) {
+  document.body.classList.toggle("window-blurred", !active);
+}
+window.addEventListener("blur", () => setWindowActive(false));
+window.addEventListener("focus", () => setWindowActive(true));
+document.addEventListener("visibilitychange", () => setWindowActive(!document.hidden && document.hasFocus()));
 window.receive = (event, data) => {
+  if (event === "active") setWindowActive(data);
   if (event === "studio") pdfStudio.receive(...data);
   if (event === "drop_transfer") localDrop.receiveTransfer(data);
   if (event === "drop_notice") return window.receive("notice", I18N.t(data));
@@ -486,9 +541,16 @@ window.receive = (event, data) => {
   if (event === "form") form(data);
   if (event === "state" && model) render(data);
   if (event === "preview" && cards.has(data[0])) cards.get(data[0]).querySelector(".preview span").textContent = data[1];
-  if (event === "recent") recent(data);
+  if (event === "recent") {
+    if (model) model.gdrive.recent_downloads = data;
+    if (current === "drive") recent(data);
+    else driveRecentDirty = true;
+  }
   if (event === "paste") { $("#url").value = data; $("#url").oninput(); }
-  if (event === "fileId") { fileIdRaw = data; renderFileId(); }
+  if (event === "fileId") {
+    fileIdRaw = data;
+    if (current === "drive") renderFileId();
+  }
   if (event === "history") { historyItems = data; logs(); }
   if (event === "log") { historyItems.push(data); historyItems = historyItems.slice(-500); logs(); }
   if ((event === "unread" || (event === "log" && data[2])) && current !== "log")
@@ -521,6 +583,6 @@ document.addEventListener("keydown", e => {
   e.preventDefault();
 });
 const pdfStudio = createStudio(send, navigate);
-const localDrop = createLocalDrop(send, navigate);
+const localDrop = createLocalDrop(send, navigate, () => current === "drop");
 I18N.apply(document);
 send("ready");
