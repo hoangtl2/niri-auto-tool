@@ -129,6 +129,55 @@ class QrCodeTests(unittest.TestCase):
             self.assertIn("<path ", svg)
 
 
+class PinFailureTests(unittest.TestCase):
+    def test_pin_failure_buckets_are_bounded_and_evict_least_recent(self):
+        server = drop.LocalDropServer(save_dir=Path("."), require_pin=True, approve_clients=True)
+        httpd = Mock(server_address=("127.0.0.1", 8080))
+        self.addCleanup(server.stop)
+        with (patch.object(drop, "_QuietThreadingHTTPServer", return_value=httpd) as start,
+              patch.object(drop, "list_lan_ips", return_value=[])):
+            server.start(bind_host="127.0.0.1")
+
+        handler = object.__new__(start.call_args.args[1])
+        handler.path = "/api/pin"
+        handler.command = "POST"
+        body = b'{"pin":"wrong"}'
+        handler.headers = {"Content-Length": str(len(body)), "X-Drop-Token": server.token}
+        handler._send_json = Mock()
+
+        def attempt(ip):
+            handler.client_address = (ip, 12345)
+            handler.rfile = io.BytesIO(body)
+            handler.do_POST()
+            self.assertEqual(handler._send_json.call_args.args[0], 403)
+            self.assertLessEqual(len(server._pin_failures), drop._PIN_FAILURE_BUCKETS_MAX)
+
+        ips = [f"10.0.{i // 256}.{i % 256}" for i in range(320)]
+        limit = drop._PIN_FAILURE_BUCKETS_MAX
+        with patch.object(drop.time, "monotonic", return_value=100.0) as clock:
+            for ip in ips[:limit]:
+                attempt(ip)
+            attempt(ips[0])
+            attempt(ips[limit])
+            self.assertIn(ips[0], server._pin_failures)
+            self.assertNotIn(ips[1], server._pin_failures)
+            for ip in ips[limit + 1:]:
+                attempt(ip)
+            lru_order = ips[1:limit] + [ips[0]] + ips[limit:]
+            self.assertEqual(list(server._pin_failures), lru_order[-limit:])
+            self.assertEqual(len(server.pending_clients), drop._CLIENT_TRACKING_MAX)
+            self.assertEqual(len(server.connected_clients), drop._CLIENT_TRACKING_MAX)
+
+            server.deny_client(f"ip:{ips[0]}")
+            attempt(ips[-1])
+            self.assertIn(f"ip:{ips[-1]}", server.pending_clients)
+            self.assertEqual(server._access_reason(f"ip:{ips[0]}", ""), "approval_denied")
+
+            clock.return_value += drop._PIN_WINDOW_SECONDS
+            attempt(ips[-1])
+            self.assertEqual(list(server._pin_failures), [ips[-1]])
+
+
 class LocalDropServerTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))

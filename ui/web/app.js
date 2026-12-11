@@ -27,6 +27,8 @@ const icons = {
 };
 let current = "chat", previous = "chat", model, operation, toast, lastState = null, fileIdRaw;
 let historyItems = [];
+let logVersion = 0, renderedLogVersion = -1, renderedLogFilter, renderedLogLang;
+let logFilterTimer = null;
 let driveRecentDirty = false, studioLanguageDirty = false;
 const fields = {
   click: [
@@ -194,7 +196,7 @@ function navigate(view) {
   $("main").scrollTop = 0;
 }
 for (const b of all("[data-view]")) b.onclick = () => navigate(b.dataset.view);
-for (const id of ["restart", "check", "clear", "setup", "quit", "close"]) {
+for (const id of ["restart", "check", "setup", "quit", "close"]) {
   $("#" + id).onclick = () => send(id);
 }
 $("#backendCheck").onclick = () => send("backend");
@@ -943,12 +945,33 @@ function renderStats(s) {
   }));
 }
 function logs() {
-  if (current !== "log") return;
+  if (current !== "log" || logFilterTimer !== null) return;
   const filter = $("#filter").value.toLowerCase();
+  const lang = I18N.getLang();
+  if (renderedLogVersion === logVersion && renderedLogFilter === filter && renderedLogLang === lang) return;
   $("#lines").textContent = historyItems.slice().reverse().map(([time, text]) => time + "  " + text)
     .filter(line => line.toLowerCase().includes(filter)).join("\n") || I18N.t("noLogs");
+  renderedLogVersion = logVersion;
+  renderedLogFilter = filter;
+  renderedLogLang = lang;
 }
-$("#filter").oninput = logs;
+$("#filter").oninput = () => {
+  clearTimeout(logFilterTimer);
+  logFilterTimer = setTimeout(() => {
+    logFilterTimer = null;
+    logs();
+  }, 120);
+};
+function clearLog() {
+  clearTimeout(logFilterTimer);
+  logFilterTimer = null;
+  historyItems = [];
+  logVersion++;
+  renderedLogVersion = -1;
+  logs();
+  send("clear");
+}
+$("#clear").onclick = clearLog;
 function setWindowActive(active) {
   if (!document.body.classList.toggle("window-blurred", !active)) return;
   pdfStudio.stopMotion();
@@ -987,8 +1010,20 @@ window.receive = (event, data) => {
     fileIdRaw = data;
     if (current === "drive") renderFileId();
   }
-  if (event === "history") { historyItems = data; logs(); }
-  if (event === "log") { historyItems.push(data); historyItems = historyItems.slice(-500); logs(); }
+  if (event === "history") {
+    if (data.length !== historyItems.length || data.some(([time, text], i) =>
+      time !== historyItems[i][0] || text !== historyItems[i][1])) {
+      historyItems = data.slice();
+      logVersion++;
+    }
+    logs();
+  }
+  if (event === "log") {
+    historyItems.push(data);
+    if (historyItems.length > 500) historyItems.splice(0, historyItems.length - 500);
+    logVersion++;
+    logs();
+  }
   if ((event === "unread" || (event === "log" && data[2])) && current !== "log")
     $('[data-view="log"]').classList.add("unread");
   if (event === "notice") {

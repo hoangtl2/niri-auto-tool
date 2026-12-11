@@ -166,6 +166,33 @@ class StudioTests(unittest.TestCase):
         studio.cleanup()
         self.assertFalse(path.parent.exists())
 
+    def test_pdf_release_prunes_orphaned_thumbnails_and_preview(self):
+        studio = Studio(Mock(web=None, closing=False))
+        self.addCleanup(studio.cleanup)
+        studio.add_blank()
+        studio.add_blank()
+        first, last = studio.sources.values()
+        thumb_dir = Path(studio._thumbs.name)
+        preview = thumb_dir / "preview.jpg"
+        orphan = thumb_dir / "orphan.jpg"
+        preview.touch()
+        orphan.touch()
+
+        studio.handle({"action": "pdf_release", "ids": [first.id]})
+        self.assertFalse(Path(first.thumb_path).exists())
+        self.assertFalse(orphan.exists())
+        self.assertEqual(studio.resolve_thumb_path("preview.jpg"), preview)
+        self.assertTrue(Path(last.thumb_path).is_file())
+
+        orphan.touch()
+        with patch.object(studio, "close_preview", wraps=studio.close_preview) as close:
+            studio.handle({"action": "pdf_release", "ids": [last.id]})
+            close.assert_called_once_with()
+        self.assertFalse(orphan.exists())
+        self.assertIsNone(studio.resolve_thumb_path("preview.jpg"))
+        self.assertFalse(thumb_dir.exists())
+        self.assertIsNone(studio._thumbs)
+
     def test_preview_render_overwrites_without_rotation(self):
         path = self.root / "preview.jpg"
         for page in [self.pages[0], self.pages[2]]:

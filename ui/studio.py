@@ -94,13 +94,38 @@ class Studio:
                     return
                 GLib.idle_add(deliver, "preview", {"url": f"niri-thumb://preview.jpg?v={seq}"})
 
-        threading.Thread(target=render, name="studio-preview", daemon=True).start()
+        def render_and_prune():
+            render()
+            if seq != self._preview_seq and not self.sources:
+                GLib.idle_add(self._prune_thumbs)
+
+        threading.Thread(target=render_and_prune, name="studio-preview", daemon=True).start()
 
     def close_preview(self):
         with self._preview_lock:
             self._preview_seq += 1
             if self._thumbs:
                 (Path(self._thumbs.name) / "preview.jpg").unlink(missing_ok=True)
+
+    def _prune_thumbs(self):
+        if self._thumbs is None:
+            return
+        if not self.sources:
+            self.close_preview()
+        # A load writes thumbnails before its sources are registered.
+        if self.operation == "load":
+            return
+        keep = {item.thumb_path for item in self.sources.values()}
+        for path in Path(self._thumbs.name).glob("*.jpg"):
+            if (path.name != "preview.jpg" and str(path) not in keep
+                    and (path.is_symlink() or path.is_file())):
+                path.unlink(missing_ok=True)
+        if not self.sources and self._render_lock.acquire(blocking=False):
+            try:
+                self._thumbs.cleanup()
+                self._thumbs = None
+            finally:
+                self._render_lock.release()
 
     def cleanup(self):
         self.close_preview()
@@ -280,11 +305,13 @@ class Studio:
             elif action == "pdf_release":
                 released = set(data["ids"])
                 for key in released:
-                    path = self.resolve_thumb_path(f"{key}.jpg")
-                    if path:
-                        path.unlink(missing_ok=True)
+                    if self.operation == "load":
+                        path = self.resolve_thumb_path(f"{key}.jpg")
+                        if path:
+                            path.unlink(missing_ok=True)
                     self.sources.pop(key, None)
                 self.layout = [e for e in self.layout if e["id"] not in released]
+                self._prune_thumbs()
                 if not self.sources:
                     self.layout.clear()
                     gc.collect()
@@ -334,6 +361,7 @@ class Studio:
         if event == "complete" and operation == "load":
             self.sources.update((item.id, item) for item in value)
             self.layout.extend(dict(id=item.id, rotation=item.rotation, selected=False) for item in value)
+            self._prune_thumbs()
             self.send("append", [self.page_payload(item) for item in value])
             return
         if event == "complete":
@@ -347,5 +375,7 @@ class Studio:
             )
             self.window.log(f"[PDF Studio] {text}")
         elif event == "error":
+            if operation == "load":
+                self._prune_thumbs()
             self.window.log(f"[PDF Studio] {value}", True)
         self.send(event, value)

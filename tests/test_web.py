@@ -75,6 +75,88 @@ class RestartTests(unittest.TestCase):
 
 class BridgeTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_log_filter_debounces_and_skips_unchanged_renders(self):
+        web = Path(__file__).resolve().parents[1] / "ui" / "web"
+        app = (web / "app.js").read_text()
+        state = app[app.index("let historyItems"):app.index("let driveRecentDirty")]
+        logs = app[app.index("function logs()"):app.index("function setWindowActive")]
+        receive_logs = app[app.index('  if (event === "history")'):app.index('  if ((event === "unread"')]
+        code = """
+const assert = require("node:assert/strict");
+let current = "log", lang = "en", writes = 0, filters = 0, displayed;
+const I18N = {getLang: () => lang, t: key => lang + ":" + key};
+const elements = {"#filter": {value: ""}, "#clear": {}, "#lines": {
+  set textContent(value) { displayed = value; writes++; },
+}};
+const $ = id => elements[id];
+const sent = [];
+const send = action => sent.push(action);
+const timers = new Map();
+let nextTimer = 0;
+const setTimeout = (callback, delay) => {
+  assert.equal(delay, 120);
+  timers.set(++nextTimer, callback);
+  return nextTimer;
+};
+const clearTimeout = id => timers.delete(id);
+const flushTimer = () => {
+  assert.equal(timers.size, 1);
+  const [id, callback] = timers.entries().next().value;
+  timers.delete(id);
+  callback();
+};
+const originalFilter = Array.prototype.filter;
+Array.prototype.filter = function (...args) {
+  filters++;
+  return originalFilter.apply(this, args);
+};
+""" + state + logs + "\nfunction receive(event, data) {\n" + receive_logs + """}
+const original = ["12:00", "Alpha", false];
+receive("history", [original]);
+assert.equal(displayed, "12:00  Alpha");
+for (const value of ["a", "al", "alpha"]) {
+  $("#filter").value = value;
+  $("#filter").oninput();
+}
+receive("log", ["12:01", "Beta", false]);
+assert.equal(writes, 1);
+assert.equal(filters, 1);
+flushTimer();
+assert.equal(displayed, "12:00  Alpha");
+assert.equal(writes, 2);
+assert.equal(filters, 2);
+
+current = "chat";
+logs();
+current = "log";
+logs();
+receive("history", [original.slice(), ["12:01", "Beta", false]]);
+$("#filter").value = "ALPHA";
+$("#filter").oninput();
+flushTimer();
+assert.equal(writes, 2);
+assert.equal(filters, 2);
+
+receive("history", [original, ["12:01", "Alphabet", false]]);
+assert.equal(displayed, "12:01  Alphabet\\n12:00  Alpha");
+assert.equal(writes, 3);
+$("#filter").value = "unmatched";
+$("#filter").oninput();
+$("#clear").onclick();
+assert.equal(timers.size, 0);
+assert.equal(historyItems.length, 0);
+assert.equal(displayed, "en:noLogs");
+assert.deepEqual(sent, ["clear"]);
+receive("history", []);
+assert.equal(writes, 4);
+lang = "vi";
+logs();
+assert.equal(displayed, "vi:noLogs");
+assert.equal(writes, 5);
+"""
+        subprocess.run(["node", "-"], input=code, text=True, check=True)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_palette_search(self):
         subprocess.run(["node", Path(__file__).with_name("palette_check.js")], check=True)
 

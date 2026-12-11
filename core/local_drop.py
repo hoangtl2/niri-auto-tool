@@ -38,6 +38,8 @@ _MAX_NOTES = 30
 _MAX_TEXT_CHARS = 65536
 _PIN_FAILURE_LIMIT = 5
 _PIN_WINDOW_SECONDS = 60
+_PIN_FAILURE_BUCKETS_MAX = 256
+_CLIENT_TRACKING_MAX = 256
 _COOKIE_ATTRIBUTES = "; HttpOnly; SameSite=Strict; Path=/"
 _VIRTUAL_IFACE_PREFIXES = ("lo", "docker", "virbr", "br-", "veth", "tailscale", "wg", "tun", "zt")
 
@@ -1132,9 +1134,12 @@ class LocalDropServer:
                     with server_ref._lock:
                         live = server_ref._httpd is httpd
                         if live:
-                            newly_seen = self.ip not in server_ref.connected_clients
-                            server_ref.connected_clients.add(self.ip)
+                            newly_seen = (len(server_ref.connected_clients) < _CLIENT_TRACKING_MAX
+                                          and self.ip not in server_ref.connected_clients)
+                            if newly_seen:
+                                server_ref.connected_clients.add(self.ip)
                             if (server_ref.approve_clients and self.client_id
+                                    and len(server_ref.pending_clients) < _CLIENT_TRACKING_MAX
                                     and self.client_id not in server_ref.pending_clients
                                     and self.client_id not in server_ref.approved_clients
                                     and self.client_id not in server_ref.denied_clients):
@@ -1231,6 +1236,8 @@ class LocalDropServer:
                                 status, payload = HTTPStatus.OK, {"ok": True}
                                 headers = (self._cookie_header("ld_pin_ok", server_ref.pin_token),)
                             else:
+                                if self.ip not in failures and len(failures) >= _PIN_FAILURE_BUCKETS_MAX:
+                                    failures.popitem(last=False)
                                 attempts.append(now)
                                 failures[self.ip] = attempts
                                 failures.move_to_end(self.ip)
