@@ -20,18 +20,18 @@
 
 | Phím tắt | Công cụ | Tính năng nổi bật |
 | :---: | :--- | :--- |
-| `Ctrl+1` | **Auto Chat** | Đa kịch bản chạy ngầm qua Vesktop CDP bền vững (`{count}`, `{time}`, `{date}`, `{rand:a\|b\|c}`). **Tự dừng an toàn** theo từ khóa (tự lọc ký tự ẩn `\u200b`) kèm thông báo khẩn cấp. |
-| `Ctrl+2` | **Auto Click** | Click trái/phải/giữa qua `ydotool` / `dotool` (pipe bền vững, không spawn tiến trình lặp), chỉnh chu kỳ `ms`, độ lệch ngẫu nhiên, đếm ngược và giới hạn tự dừng. |
-| `Ctrl+3` | **Tải Drive** | Dán link/ID tải PDF view-only (`2x` / `1x`), stream từng trang ra đĩa siêu nhẹ RAM, tự giải phóng Chromium trước khi ghép, đẩy 1 chạm sang PDF Studio hoặc Local Drop. |
-| `Ctrl+4` | **PDF Studio** | Kéo thả mượt vật lý FLIP, chọn nhanh (`Shift+Click`, Chẵn/Lẻ/Đảo chọn, dải `1-5, 8`), **Undo/Redo 30 bước**, **Quick Preview Lightbox** (`Space`/nhấp đúp), xoay giữ nguyên chữ, nén Ghostscript, tách mỗi `N` trang, đóng dấu số trang `1 / N` & watermark chéo, xuất PDF ↔ ảnh. |
+| `Ctrl+1` | **Auto Chat** | Đa kịch bản chạy ngầm qua Vesktop CDP, khóa kênh, **Tạm dừng / Tiếp tục** giữ bộ đếm. **Regex Stop Guard** hỗ trợ `re:...` và `/pattern/i`. Biến mẫu gồm `{count}`, `{time}`, `{date}`, `{rand:a\|b\|c}`, `{rand_num:min-max}`. |
+| `Ctrl+2` | **Auto Click** | Gom lệnh click theo lô với `ydotool`, hỗ trợ `dotool`, khóa theo cửa sổ đang focus trên Niri. Chế độ Click đơn / Double-click / Hold / Auto Key, có chu kỳ, độ lệch ngẫu nhiên và giới hạn tự dừng. |
+| `Ctrl+3` | **Tải Drive** | Hàng đợi nhiều link/ID PDF view-only, chọn dải trang, tự thử lại từng trang. Ghi từng trang ra đĩa ở mức `1x` / `2x`, chuyển tệp sang PDF Studio hoặc Local Drop. |
+| `Ctrl+4` | **PDF Studio** | Kéo thả FLIP, chọn theo dải, Undo/Redo 30 bước, xem nhanh và chèn trang trắng. Xuất ảnh song song, lọc **Clean Scan / Grayscale**, đặt và gỡ mật khẩu bằng `gs`, ghép **N-up (2-in-1 / 4-in-1)**, nhớ thư mục lưu. Hỗ trợ nén, tách, đánh số trang và watermark. |
 | `Ctrl+5` | **Local Drop** | Truyền tệp & ghi chú 2 chiều Laptop ↔ Điện thoại qua **QR Wi-Fi / Hotspot LAN** hoàn toàn offline, giữ chất lượng gốc, không cần cài app hay Internet, mở thẳng tệp nhận vào PDF Studio. |
 
 ---
 
 ## Điểm nhấn thiết kế & hiệu năng
 
-- **Liquid Glass UI:** Thanh điều hướng nổi gọn gàng, 5 bảng màu (*Nordic, Forest, Amber, Monochrome, Matcha Light*), chuyển nhanh **Glass / Matte**, quản lý **Hồ sơ (Presets)** và song ngữ **VI / EN**.
-- **Nhẹ RAM & mượt khi chạy lâu:** Thumbnail PDF Studio lưu đĩa qua scheme cục bộ `niri-thumb://` (không nhồi Base64 trong RAM), tự **ngủ đông WebKit** khi đóng về nền hoặc mất focus sau 3 phút (khi bật **Chạy ngầm**) trong khi tác vụ nền vẫn hoạt động bình thường.
+- **Liquid Glass UI** với Dock v2 có nền chỉ báo trượt theo tab, **Command Palette** (`Ctrl+K`), 5 bảng màu, chế độ **Glass / Matte**, hồ sơ và song ngữ **VI / EN**.
+- **Nhẹ RAM** nhờ thumbnail PDF Studio lưu trên đĩa qua `niri-thumb://`. Các phần hiển thị được cập nhật theo tab đang mở, hiệu ứng tạm ngưng khi mất focus. Khi bật **Chạy ngầm**, WebKit ngủ đông sau 3 phút mất focus hoặc khi đóng về nền, còn tác vụ nền vẫn chạy.
 - **Chuẩn hệ sinh thái Wayland:** Thông báo trực tiếp qua `org.freedesktop.Notifications` (tương thích `inir-shell`, `mako`, `dunst`, `swaync`) và điều khiển không cần mở cửa sổ qua Unix socket IPC.
 
 ---
@@ -96,7 +96,8 @@ binds {
 | Tổ hợp | Thao tác |
 | :--- | :--- |
 | `Ctrl+1` – `Ctrl+5` | Chuyển nhanh giữa Auto Chat, Auto Click, Tải Drive, PDF Studio, Local Drop |
-| `Ctrl+Enter` | Bắt đầu / Dừng (hoặc Tải PDF / Xuất PDF / Bật Local Drop theo tab hiện tại) |
+| `Ctrl+K` | Mở / đóng Command Palette. Dùng `↑` / `↓` để chọn lệnh, `Enter` để chạy, `Esc` để đóng |
+| `Ctrl+Enter` | Bắt đầu / Dừng Auto Chat hoặc Auto Click, tải hàng đợi Drive, xuất PDF hoặc bật / tắt Local Drop theo tab |
 | `Space` / Nhấp đúp | Mở nhanh **Quick Preview Lightbox** trong PDF Studio (`←/→`, `L/R`, `S`, `Del`, `Esc`) |
 | `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` | Hoàn tác / Làm lại trong PDF Studio |
 | `Ctrl+L` | Mở / quay lại từ Nhật ký hoạt động |

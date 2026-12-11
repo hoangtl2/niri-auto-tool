@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from websockets.exceptions import WebSocketException
 from dataclasses import dataclass, replace
 from copy import deepcopy
+from functools import lru_cache
 from time import monotonic
 from typing import Callable
 
@@ -72,6 +73,11 @@ def parse_stop_regex(pattern: str) -> tuple[str, int] | None:
     return (expr, flags) if 0 < len(expr) <= 200 else None
 
 
+@lru_cache(maxsize=64)
+def _compile_stop_regex(expr: str, flags: int) -> re.Pattern:
+    return re.compile(expr, flags)
+
+
 def find_invalid_stop_patterns(keywords: list[str]) -> list[str]:
     """Return malformed or uncompilable regex rules in input order."""
     invalid = []
@@ -84,7 +90,7 @@ def find_invalid_stop_patterns(keywords: list[str]) -> list[str]:
             invalid.append(raw)
             continue
         try:
-            re.compile(*parsed)
+            _compile_stop_regex(*parsed)
         except (re.error, OverflowError, RecursionError):
             invalid.append(raw)
     return invalid
@@ -103,7 +109,7 @@ def match_stop_keyword(text: str, keywords: list[str]) -> str | None:
         if _is_stop_regex_marker(raw):
             if parsed := parse_stop_regex(raw):
                 try:
-                    regex = re.compile(*parsed)
+                    regex = _compile_stop_regex(*parsed)
                 except (re.error, OverflowError, RecursionError):
                     continue
                 if regex.search(cleaned):

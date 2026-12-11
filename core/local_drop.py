@@ -276,6 +276,7 @@ def _render_mobile_html(lang: str, host_label: str) -> str:
   [hidden] {{ display: none; }}
   .track {{ height: 6px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }}
   .bar {{ height: 100%; width: 0%; background: var(--accent); transition: width 0.12s linear; }}
+  @media (prefers-reduced-motion: reduce) {{ .bar {{ transition: none; }} }}
   .pill {{ display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(112,181,217,0.18); color: var(--accent); margin-right: 6px; }}
   .status-msg {{ margin-top: 8px; font-size: 13px; min-height: 18px; }}
 </style>

@@ -81,9 +81,9 @@ class Studio:
                 if seq != self._preview_seq:
                     return
                 try:
-                    # Stage beside the owned directory so close can immediately unlink
-                    # the published JPEG, even while Poppler is rendering.
-                    with TemporaryDirectory(dir=target.parent.parent) as tmp:
+                    # Keep staging under the owned directory so shutdown can remove
+                    # temporary files even while Poppler is rendering.
+                    with TemporaryDirectory(dir=target.parent) as tmp:
                         jpeg = render_page_preview(source, Path(tmp) / "preview.jpg")
                         with self._preview_lock:
                             if seq != self._preview_seq:

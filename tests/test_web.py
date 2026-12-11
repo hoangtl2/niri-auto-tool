@@ -21,9 +21,8 @@ class WebTranslationKeys(HTMLParser):
         self.keys = set()
 
     def handle_starttag(self, tag, attrs):
-        self.keys.update(value for attr, value in attrs if attr in {
-            "data-i18n", "data-i18n-ph", "data-i18n-title", "data-i18n-aria",
-        })
+        self.keys.update(value for attr, value in attrs
+                         if attr.startswith("data-i18n") and value)
 
 
 class RestartTests(unittest.TestCase):
@@ -83,20 +82,34 @@ class BridgeTests(unittest.TestCase):
         web = Path(__file__).resolve().parents[1] / "ui" / "web"
         parser = WebTranslationKeys()
         parser.feed((web / "index.html").read_text(encoding="utf-8"))
-        for path in web.glob("*.js"):
-            parser.keys.update(re.findall(
-                r'data-i18n(?:-ph|-title|-aria)?=["\'](\w+)["\']',
-                path.read_text(encoding="utf-8"),
-            ))
-        parser.keys.add("stateWindowPaused")
-        self.assertTrue(parser.keys)
         source = (web / "i18n.js").read_text(encoding="utf-8")
+        for path in web.glob("*.js"):
+            if path.name == "i18n.js":
+                continue
+            js = path.read_text(encoding="utf-8")
+            parser.keys.update(key for _, key in re.findall(
+                r"""\bdata-i18n[\w-]*\s*=\s*(["'])([\w.-]+)\1""", js,
+            ))
+            parser.keys.update(key for _, key in re.findall(
+                r"""\bI18N\.t\(\s*(["'])([\w.-]+)\1\s*[,)]""", js,
+            ))
+        # app.js also builds data-i18n attributes and a status label from expressions.
+        parser.keys.update({
+            "autoChatTitle", "autoClickTitle", "sentUnit", "clicksUnit",
+            "clickIntervalMs", "clickJitterMs", "clickDelaySec", "clickMaxClicks",
+            "autoStopMin", "stateWindowPaused",
+        })
+        self.assertTrue(parser.keys)
+        dictionaries = {}
         for locale in ("vi", "en"):
+            table = re.search(rf"^    {locale}: {{\n(.*?)^    }},$", source, re.M | re.S)
+            self.assertIsNotNone(table, locale)
+            dictionaries[locale] = set(re.findall(r'^      (\w+): "', table[1], re.M))
+        vi_keys, en_keys = dictionaries["vi"], dictionaries["en"]
+        self.assertSetEqual(vi_keys, en_keys)
+        for locale, translated in dictionaries.items():
             with self.subTest(locale=locale):
-                table = re.search(rf"^    {locale}: {{\n(.*?)^    }},$", source, re.M | re.S)
-                self.assertIsNotNone(table)
-                translated = set(re.findall(r'^      (\w+): "', table[1], re.M))
-                self.assertEqual(parser.keys - translated, set())
+                self.assertSetEqual(parser.keys - translated, set())
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_studio_selection_and_history(self):

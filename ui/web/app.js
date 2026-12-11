@@ -927,7 +927,8 @@ function logs() {
 }
 $("#filter").oninput = logs;
 function setWindowActive(active) {
-  document.body.classList.toggle("window-blurred", !active);
+  if (!document.body.classList.toggle("window-blurred", !active)) return;
+  pdfStudio.stopMotion();
 }
 window.addEventListener("blur", () => setWindowActive(false));
 window.addEventListener("focus", () => setWindowActive(true));

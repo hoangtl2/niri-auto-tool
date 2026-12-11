@@ -27,6 +27,7 @@ function createStudio(send, navigate) {
   const cards = new Map();
   const options = {fit: "original", compress: "none", format: "png", dpi: 150, scan_filter: "none", nup: 1};
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  const motionDisabled = () => reduce.matches || document.body.classList.contains("window-blurred");
   const EASE_OUT = "cubic-bezier(.23,1,.32,1)";
   const EASE_SPRING = "cubic-bezier(.22,1.18,.36,1)";
   const EASE_LAND = "cubic-bezier(.2,1.16,.32,1)";
@@ -223,7 +224,7 @@ function createStudio(send, navigate) {
         height: b.height,
       };
       slots.push(slot);
-      if (!a || el === skip || reduce.matches) continue;
+      if (!a || el === skip || motionDisabled()) continue;
       const dx = a.left - b.left, dy = a.top - b.top;
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
       const cx = slot.left + slot.width / 2;
@@ -391,7 +392,7 @@ function createStudio(send, navigate) {
       const dy = state.clientY - state.startY;
       state.tx = dx;
       state.ty = dy;
-      if (reduce.matches) {
+      if (motionDisabled()) {
         state.rot = 0;
         state.scale = 1.02;
         state.avatar.style.transform = `translate3d(${dx}px,${dy}px,0) scale(1.02)`;
@@ -458,14 +459,14 @@ function createStudio(send, navigate) {
         const avBadge = state.avatar?.querySelector("b");
         if (avBadge) {
           avBadge.textContent = "#" + (hit + 1);
-          if (!reduce.matches) {
+          if (!motionDisabled()) {
             avBadge.animate(
               [{transform: "scale(1.14)"}, {transform: "scale(1)"}],
               {duration: 160, easing: EASE_OUT}
             );
           }
         }
-        if (!reduce.matches) {
+        if (!motionDisabled()) {
           card.animate(
             [{transform: "scale(0.955)", opacity: 0.72}, {transform: "scale(1)", opacity: 1}],
             {duration: 180, easing: EASE_OUT}
@@ -518,7 +519,7 @@ function createStudio(send, navigate) {
         card.classList.remove("placeholder");
         document.body.classList.remove("dragging-page");
         render();
-        if (!reduce.matches && !restoreOrigin && card.isConnected) {
+        if (!motionDisabled() && !restoreOrigin && card.isConnected) {
           card.classList.add("just-landed");
           const impulse = card.animate(
             [
@@ -533,7 +534,7 @@ function createStudio(send, navigate) {
         }
       };
 
-      if (reduce.matches) {
+      if (motionDisabled()) {
         finalize();
         return;
       }
@@ -726,7 +727,7 @@ function createStudio(send, navigate) {
             syncDomOrder();
             updateBadges();
           }, {duration: 300, skip: cloneCard});
-          if (!reduce.matches) {
+          if (!motionDisabled()) {
             cloneCard.animate(
               [{opacity: 0, transform: "scale(.94)"}, {opacity: 1, transform: "scale(1)"}],
               {duration: 220, easing: EASE_OUT}
@@ -757,7 +758,7 @@ function createStudio(send, navigate) {
             syncDomOrder();
             updateBadges();
           }, {duration: 300});
-          if (reduce.matches) {
+          if (motionDisabled()) {
             card.remove();
           } else {
             const out = card.animate(
@@ -1005,7 +1006,7 @@ function createStudio(send, navigate) {
         }
         render();
         syncLayout();
-        if (!reduce.matches) {
+        if (!byId("studio").hidden && !motionDisabled()) {
           added.forEach((entry, i) => {
             const el = cards.get(entry.key);
             if (!el) return;
@@ -1039,5 +1040,14 @@ function createStudio(send, navigate) {
 
   renderPasswordControls();
   render();
-  return {receive, refreshI18n, undo, redo};
+  function stopMotion() {
+    drag?.cancelDrag?.();
+    finishSettle();
+    // Finish Web Animations so their completion handlers can remove transient cards.
+    for (const animation of document.getAnimations()) {
+      if (animation.constructor === Animation) animation.finish();
+    }
+  }
+
+  return {receive, refreshI18n, undo, redo, stopMotion};
 }

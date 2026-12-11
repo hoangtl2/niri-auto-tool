@@ -24,7 +24,7 @@ NEW_TOOLS_CREATED: 0/4
 - [x] DONE 3.4 PDF Studio: N-up merge (2-in-1 / 4-in-1) & insert blank page
 
 ## Audit 1 (After Round 3)
-- [ ] A1 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+- [x] DONE A1 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
 
 ## Round 4 — Local Drop v3
 - [ ] 4.1 Image/PDF preview thumbnails
