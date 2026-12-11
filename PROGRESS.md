@@ -1,5 +1,5 @@
 MODE: SELF_CODER
-NEW_TOOLS_CREATED: 3/4
+NEW_TOOLS_CREATED: 4/4
 
 # Niri Auto Tool — v2 Evolution Progress
 
@@ -60,7 +60,7 @@ NEW_TOOLS_CREATED: 3/4
 
 ## Round 10 — New Tool #4 (Final Cap 4/4): Niri Workspace & Window Hub
 - [x] DONE 10.1 Niri IPC workspace/window snapshot, safe compositor actions & persistent macro backend
-- [ ] 10.2 Liquid Glass Niri Hub UI (`Ctrl+9`), Command Palette, VI/EN i18n & tests
+- [x] DONE 10.2 Liquid Glass Niri Hub UI (`Ctrl+9`), Command Palette, VI/EN i18n & tests
 
 ## Round 11 — Deep RAM Optimization & Existing Tool Depth
 - [ ] 11.1 WebView & background timer/state diffing RAM reductions + Local Drop/Media edge-case polish

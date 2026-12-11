@@ -156,5 +156,59 @@ class NiriMacroStoreTests(unittest.TestCase):
         self.assertNotIn("shell", popen.call_args.kwargs)
 
 
+class NiriHubControllerTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.macros_path = self.root / "niri_macros.json"
+
+    def test_controller_refresh_actions_and_macros(self):
+        from ui.niri_hub import NiriHubController
+
+        win = Mock()
+        snap = {
+            "available": True,
+            "error": "",
+            "outputs": [],
+            "workspaces": [{"id": 1, "idx": 1, "name": "dev", "output": "eDP-1", "is_focused": True, "window_count": 1}],
+            "windows": [{"id": 7, "title": "Editor", "app_id": "code", "workspace_idx": 1, "workspace_name": "dev", "is_focused": True, "is_floating": False}],
+            "focused_window_id": 7,
+            "focused_workspace_id": 1,
+        }
+        controller = NiriHubController(win, macros_path=self.macros_path)
+        controller.push_state()
+        self.assertEqual(win.emit.call_args.args[0], "niri")
+
+        with (
+            patch("ui.niri_hub.GLib.idle_add", side_effect=lambda fn, *a: (fn(*a), 1)[1]),
+            patch("ui.niri_hub.query_niri_snapshot", return_value=snap),
+            patch("ui.niri_hub.focus_window") as f_win,
+            patch("ui.niri_hub.run_niri_action") as act,
+        ):
+            controller.handle({"action": "niri_refresh"})
+            self.assertEqual(controller.snapshot["focused_window_id"], 7)
+
+            controller.handle({"action": "niri_focus_window", "id": 7})
+            f_win.assert_called_with(7)
+
+            controller.handle({"action": "niri_action", "name": "toggle-overview"})
+            act.assert_called_with("toggle-overview")
+
+            controller.handle({"action": "niri_save_macro", "name": "Work", "workspace": "dev", "app_id": "code", "command": ""})
+            win.emit.assert_any_call("niri_notice", "niriMacroSaved")
+            macro_id = controller.store.macros[0].id
+
+            controller.handle({"action": "niri_run_macro", "id": macro_id})
+            win.emit.assert_any_call("niri_notice", "niriMacroFocused")
+
+            controller.handle({"action": "niri_save_macro", "name": "", "workspace": ""})
+            self.assertTrue(controller.error)
+
+            controller.handle({"action": "niri_remove_macro", "id": macro_id})
+            self.assertEqual(controller.store.macros, [])
+
+        controller.cleanup()
+        self.assertTrue(controller._closed)
+
+
 if __name__ == "__main__":
     unittest.main()

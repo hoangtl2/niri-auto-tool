@@ -33,6 +33,7 @@ from .drop import LocalDropController
 from .media import MediaStudioController
 from .ocr import ScreenOcrController
 from .vault import ClipboardVaultController
+from .niri_hub import NiriHubController
 from .bridge import edit, form_state, script
 from .notify import send_desktop_notification
 from .telemetry import preview, progress, clock
@@ -153,6 +154,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.media = MediaStudioController(self)
         self.ocr = ScreenOcrController(self)
         self.vault = ClipboardVaultController(self)
+        self.niri_hub = NiriHubController(self)
         self._mount_webview()
         self.connect("notify::is-active", self._on_active_changed)
         self.connect("close-request", self.close_request)
@@ -324,12 +326,15 @@ class MainWindow(Adw.ApplicationWindow):
                 self.media.push_state()
                 self.ocr.push_state()
                 self.vault.push_state()
+                self.niri_hub.push_state()
                 self._show_drop_on_ready = False
                 self.refresh()
                 if self.busy():
                     self._ensure_tick()
             elif action == "view":
                 self.active_view = data["view"]
+                if self.active_view == "niri":
+                    self.niri_hub.refresh_async()
                 self.refresh()
             elif action.startswith("pdf_"):
                 self.studio.handle(data)
@@ -345,6 +350,9 @@ class MainWindow(Adw.ApplicationWindow):
                 return
             elif action.startswith("vault_"):
                 self.vault.handle(data)
+                return
+            elif action.startswith("niri_"):
+                self.niri_hub.handle(data)
                 return
             elif action in ("drive", "cancel", "identify", "open", "paste"):
                 self.drive_action(data)
@@ -847,6 +855,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.media.cleanup()
         self.ocr.cleanup()
         self.vault.cleanup()
+        self.niri_hub.cleanup()
         self.drive.stop()
         self.drop.stop()
         for source in (self.timer, self.poll, self.pending):

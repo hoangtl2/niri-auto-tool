@@ -13,6 +13,7 @@
 <script defer src="ocr.js"></script>
 <script defer src="palette.js"></script>
 <script defer src="vault.js"></script>
+<script defer src="niri_hub.js"></script>
 <script defer src="app.js"></script>
 </head>
 <body>
@@ -35,6 +36,7 @@
       <button data-view="media" data-i18n="navMedia" aria-keyshortcuts="Control+6"><i data-icon="media" aria-hidden="true"></i></button>
       <button data-view="ocr" data-i18n="navOcr" aria-keyshortcuts="Control+7"><i data-icon="ocr" aria-hidden="true"></i></button>
       <button data-view="vault" data-i18n="navVault" aria-keyshortcuts="Control+8"><i data-icon="vault" aria-hidden="true"></i></button>
+      <button data-view="niri" data-i18n="navNiriHub" aria-keyshortcuts="Control+9"><i data-icon="niri" aria-hidden="true"></i></button>
       <span class="dock-sep" aria-hidden="true"></span>
       <button data-view="log" data-i18n="navLog">Nhật ký</button>
     </nav>
@@ -717,6 +719,62 @@
       </div>
     </article>
 
+    <article id="niri" class="view" hidden>
+      <section class="hero glass-panel">
+        <div class="hero-main">
+          <div class="title-row">
+            <h2 data-i18n="navNiriHub"></h2>
+            <span id="niriStatus" class="pill" role="status"></span>
+          </div>
+          <div class="hero-actions">
+            <button id="niriRefresh" class="primary" type="button" data-i18n="niriRefresh"></button>
+            <button type="button" data-niri-action="toggle-overview" data-i18n="niriOverview"></button>
+            <button type="button" data-niri-action="center-column" data-i18n="niriCenterCol"></button>
+            <button type="button" data-niri-action="maximize-column" data-i18n="niriMaxCol"></button>
+            <button type="button" data-niri-action="fullscreen-window" data-i18n="niriFullscreen"></button>
+          </div>
+        </div>
+        <div class="niri-ws-rename">
+          <input id="niriWsName" maxlength="80" data-i18n-ph="niriWsNamePh">
+          <button id="niriWsRename" type="button" data-i18n="niriWsRename"></button>
+        </div>
+        <p id="niriError" class="error" role="alert" hidden></p>
+      </section>
+
+      <section class="glass-panel">
+        <h3><i data-icon="niri"></i><span data-i18n="niriWorkspaces"></span></h3>
+        <div id="niriWorkspaces" class="niri-ws-strip"></div>
+        <p id="niriWsEmpty" class="muted" data-i18n="niriWsEmpty"></p>
+      </section>
+
+      <div class="niri-grid">
+        <section id="niriWindowsPanel" class="glass-panel">
+          <h3><i data-icon="layers"></i><span data-i18n="niriWindowsHeading"></span></h3>
+          <input id="niriSearch" type="search" data-i18n-ph="niriSearchPh">
+          <div id="niriWindowsList" class="niri-list"></div>
+          <p id="niriWindowsEmpty" class="muted" data-i18n="niriNoWindows"></p>
+        </section>
+
+        <section id="niriMacrosPanel" class="glass-panel">
+          <h3><i data-icon="pulse"></i><span data-i18n="niriMacrosHeading"></span></h3>
+          <div class="niri-macro-form">
+            <input id="niriMacroName" maxlength="80" required data-i18n-ph="niriMacroNamePh">
+            <div class="niri-macro-row">
+              <input id="niriMacroWs" maxlength="80" data-i18n-ph="niriMacroWsPh">
+              <input id="niriMacroApp" maxlength="120" data-i18n-ph="niriMacroAppPh">
+            </div>
+            <input id="niriMacroCmd" maxlength="512" data-i18n-ph="niriMacroCmdPh">
+            <div class="actions">
+              <button id="niriMacroCancel" type="button" data-i18n="cancel" hidden></button>
+              <button id="niriMacroSave" class="primary" type="button" data-i18n="niriMacroSave"></button>
+            </div>
+          </div>
+          <div id="niriMacrosList" class="niri-list"></div>
+          <p id="niriMacrosEmpty" class="muted" data-i18n="niriMacrosEmpty"></p>
+        </section>
+      </div>
+    </article>
+
     <article id="log" hidden><section class="glass-panel"><h3><i data-icon="log"></i><span data-i18n="logTitle">Nhật ký hoạt động</span><button id="clear" data-i18n="clear">Xóa</button></h3>
       <input type="search" id="filter" data-i18n-ph="filterPh" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
 
@@ -730,6 +788,7 @@
         <p data-i18n="scMedia"></p>
         <p data-i18n="scOcr"></p>
         <p data-i18n="scVault"></p>
+        <p data-i18n="scNiriHub"></p>
         <p data-i18n="scEnter">Ctrl+Enter　 Bắt đầu / Dừng</p>
         <p data-i18n="scLog">Ctrl+L　 Nhật ký</p>
         <p data-i18n="scPalette"></p>

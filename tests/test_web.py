@@ -228,7 +228,7 @@ assert.equal(writes, 5);
         html = (web / "index.html").read_text()
         app = (web / "app.js").read_text()
         dock = re.search(r'<nav class="glass-dock".*?</nav>', html, re.S)[0]
-        self.assertEqual(len(re.findall(r"<button data-view=", dock)), 9)
+        self.assertEqual(len(re.findall(r"<button data-view=", dock)), 10)
         self.assertRegex(dock, r'<button data-view="ocr"[^>]*aria-keyshortcuts="Control\+7"')
         self.assertIn('data-icon="ocr"', dock)
         self.assertRegex(html, r'<button id="helpTrigger"[^>]*data-view="help"')
@@ -257,6 +257,88 @@ assert.equal(writes, 5);
         self.assertIn('() => current === "vault"', app)
         self.assertIn('view === "vault") clipboardVault.flush()', app)
         self.assertIn('actions("cmdVaultCapture", () => clipboardVault.open("vaultCapture"))', app)
+
+    def test_niri_dock_and_shortcut_wiring(self):
+        web = Path(__file__).resolve().parents[1] / "ui" / "web"
+        html = (web / "index.html").read_text()
+        app = (web / "app.js").read_text()
+        dock = re.search(r'<nav class="glass-dock".*?</nav>', html, re.S)[0]
+        self.assertRegex(dock, r'<button data-view="niri"[^>]*aria-keyshortcuts="Control\+9"')
+        self.assertIn('data-icon="niri"', dock)
+        self.assertIn('<article id="niri" class="view" hidden>', html)
+        self.assertIn('data-i18n="scNiriHub"', html)
+        self.assertLess(html.index('src="niri_hub.js"'), html.index('src="app.js"'))
+        self.assertIn('key === "9") navigate("niri")', app)
+        self.assertIn('current === "niri") $("#niriRefresh").click()', app)
+        self.assertIn('() => current === "niri"', app)
+        self.assertIn('view === "niri") niriHub.flush()', app)
+        self.assertIn('actions("cmdNiriRefresh", () => niriHub.open("niriRefresh"))', app)
+        self.assertIn('actions("cmdNiriOverview", () => send("niri_action", {name: "toggle-overview"}))', app)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_niri_defers_render_filters_and_sends_actions(self):
+        web = Path(__file__).resolve().parents[1] / "ui" / "web"
+        code = (web / "palette.js").read_text() + "\n" + (web / "niri_hub.js").read_text() + """
+const assert = require("node:assert/strict");
+const elements = new Map();
+function element() {
+  return {
+    value: "", dataset: {}, style: {}, className: "", children: [], options: [],
+    classList: {toggle() {}}, setAttribute() {},
+    reportValidity: () => true, focus() {},
+    append(...children) { this.children = this.children.concat(children); },
+    replaceChildren(...children) { this.children = this.options = children; },
+    click() { if (!this.disabled) this.onclick(); },
+  };
+}
+const overviewBtn = element();
+overviewBtn.dataset.niriAction = "toggle-overview";
+global.document = {
+  getElementById(id) {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  },
+  createElement: element,
+  querySelectorAll: selector => selector.includes("niri-action") ? [overviewBtn] : [],
+};
+global.I18N = {getLang: () => "en", t: (key, vars) => key + (vars ? JSON.stringify(vars) : "")};
+const get = document.getElementById;
+let visible = false;
+const sent = [];
+const hub = createNiriHub((...args) => sent.push(args), view => {
+  assert.equal(view, "niri");
+  visible = true;
+  hub.flush();
+}, () => visible);
+const snap = {
+  available: true, refreshing: false, error: "",
+  workspaces: [
+    {id: 1, idx: 1, name: "code", output: "eDP-1", is_focused: true, window_count: 1},
+    {id: 2, idx: 2, name: "web", output: "eDP-1", is_focused: false, window_count: 1},
+  ],
+  windows: [
+    {id: 11, title: "Niri Tiếng Việt", app_id: "code", workspace_idx: 1, workspace_name: "code", is_focused: true, is_floating: false},
+    {id: 12, title: "Browser", app_id: "firefox", workspace_idx: 2, workspace_name: "web", is_focused: false, is_floating: true},
+  ],
+  macros: [{id: "m1", name: "Dev Code", workspace: "code", app_id: "code", command: ""}],
+};
+hub.receive(snap);
+assert.equal(elements.has("niriStatus"), false);
+hub.open("niriRefresh");
+assert.deepEqual(sent.pop(), ["niri_refresh"]);
+assert.equal(get("niriWorkspaces").children.length, 2);
+assert.equal(get("niriWindowsList").children.length, 2);
+get("niriSearch").value = "tieng viet";
+get("niriSearch").oninput();
+assert.equal(get("niriWindowsList").children.length, 1);
+overviewBtn.click();
+assert.deepEqual(sent.pop(), ["niri_action", {name: "toggle-overview"}]);
+get("niriMacroName").value = "Shell";
+get("niriMacroCmd").value = "foot";
+get("niriMacroSave").click();
+assert.deepEqual(sent.pop(), ["niri_save_macro", {id: undefined, name: "Shell", workspace: "", app_id: "", command: "foot"}]);
+"""
+        subprocess.run(["node", "-"], input=code, text=True, check=True)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_vault_defers_render_filters_and_sends_actions(self):
@@ -710,6 +792,7 @@ class LowMemoryWindowTests(unittest.TestCase):
         win.media = Mock()
         win.ocr = Mock()
         win.vault = Mock()
+        win.niri_hub = Mock()
         win.drop = Mock()
         win.drive = Mock()
         win._show_drop_on_ready = False
@@ -726,6 +809,7 @@ class LowMemoryWindowTests(unittest.TestCase):
         win.media.push_state.assert_called_once_with()
         win.ocr.push_state.assert_called_once_with()
         win.vault.push_state.assert_called_once_with()
+        win.niri_hub.push_state.assert_called_once_with()
         data = {"action": "media_cancel"}
         win.handle(data)
         win.media.handle.assert_called_once_with(data)
@@ -762,6 +846,7 @@ class LowMemoryWindowTests(unittest.TestCase):
         win.media.cleanup.assert_called_once_with()
         win.ocr.cleanup.assert_called_once_with()
         win.vault.cleanup.assert_called_once_with()
+        win.niri_hub.cleanup.assert_called_once_with()
 
     def test_native_drop_routes_to_media_and_ocr_views(self):
         from ui.studio import Studio

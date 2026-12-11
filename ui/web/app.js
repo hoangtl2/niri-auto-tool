@@ -8,6 +8,7 @@ const icons = {
   media: "M3 4h18v16H3ZM3 16l5-5 4 4 3-3 6 6M17 8h.01",
   ocr: "M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5m4-7h10M7 12h10m-10 3h7",
   vault: "M9 4h6M9 4a2 2 0 0 0-2 2v1h10V6a2 2 0 0 0-2-2M7 6H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2M9 12h6M9 16h4",
+  niri: "M3 4h8v7H3ZM13 4h8v7h-8ZM3 13h8v7H3ZM13 13h8v7h-8Z",
   drive: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   chat: "M4 4h16v13H9l-5 4Z M8 9h8 M8 13h5",
   mouse: "M5 9a7 7 0 0 1 14 0v6a7 7 0 0 1-14 0Z M12 3v6",
@@ -208,6 +209,7 @@ function navigate(view) {
   if (view === "media") mediaStudio.flush();
   if (view === "ocr") screenOcr.flush();
   if (view === "vault") clipboardVault.flush();
+  if (view === "niri") niriHub.flush();
   if (view === "drive") flushDriveDetails();
   if (view === "studio") flushStudioLanguage();
   if (view === "log") {
@@ -374,6 +376,7 @@ function applyLanguage() {
     mediaStudio.refreshI18n();
     screenOcr.refreshI18n();
     clipboardVault.refreshI18n();
+    niriHub.refreshI18n();
   }
   syncDefaultRuleCopy();
   highlights();
@@ -776,6 +779,8 @@ function buildCommands() {
     actions("cmdOcrSnip", () => screenOcr.open("ocrSnip")),
     actions("cmdOcrClipboard", () => screenOcr.open("ocrClipboard")),
     actions("cmdVaultCapture", () => clipboardVault.open("vaultCapture")),
+    actions("cmdNiriRefresh", () => niriHub.open("niriRefresh")),
+    actions("cmdNiriOverview", () => send("niri_action", {name: "toggle-overview"})),
   );
   if (model) {
     commands.push(
@@ -1016,6 +1021,8 @@ window.receive = (event, data) => {
   if (event === "ocr_show") navigate(data);
   if (event === "vault") clipboardVault.receive(data);
   if (event === "vault_notice") return window.receive("notice", I18N.t(data));
+  if (event === "niri") niriHub.receive(data);
+  if (event === "niri_notice") return window.receive("notice", I18N.t(data));
   if (event === "form") form(data);
   if (event === "state" && model) render(data);
   if (event === "niri_windows" && model) renderNiriWindows(data);
@@ -1083,6 +1090,7 @@ document.addEventListener("keydown", e => {
   else if (key === "6") navigate("media");
   else if (key === "7") navigate("ocr");
   else if (key === "8") navigate("vault");
+  else if (key === "9") navigate("niri");
   else if (key === "enter" && current === "studio") $("#makePdf").click();
   else if (key === "l") navigate(current === "log" ? previous : "log");
   else if (key === "enter" && current === "drive") $("#download").click();
@@ -1090,6 +1098,7 @@ document.addEventListener("keydown", e => {
   else if (key === "enter" && current === "media") $(`#media${$("#mediaCancel").disabled ? "Run" : "Cancel"}`).click();
   else if (key === "enter" && current === "ocr") $(`#ocr${$("#ocrCancel").disabled ? "Snip" : "Cancel"}`).click();
   else if (key === "enter" && current === "vault") $("#vaultCapture").click();
+  else if (key === "enter" && current === "niri") $("#niriRefresh").click();
   else if (key === "enter" && ["chat", "click"].includes(current)) send("toggle", {key: current});
   else return;
   e.preventDefault();
@@ -1099,6 +1108,7 @@ const localDrop = createLocalDrop(send, navigate, () => current === "drop");
 const mediaStudio = createMediaStudio(send, navigate, () => current === "media");
 const screenOcr = createScreenOcr(send, navigate, () => current === "ocr");
 const clipboardVault = createClipboardVault(send, navigate, () => current === "vault");
+const niriHub = createNiriHub(send, navigate, () => current === "niri");
 I18N.apply(document);
 scheduleDockIndicatorUpdate();
 send("ready");
