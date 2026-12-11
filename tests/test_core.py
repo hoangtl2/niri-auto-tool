@@ -43,6 +43,9 @@ class TestConfig(unittest.TestCase):
                     max_clicks=100,
                     window_lock_enabled=True,
                     window_lock_app_id="  " + "á" * 125 + "  ",
+                    mode="hold",
+                    key_name=" RETURN ",
+                    hold_duration_ms=850,
                 ),
                 studio=StudioConfig(str(Path(tmp) / "PDF exports")),
                 drop=DropConfig(str(Path(tmp) / "Received files")),
@@ -53,6 +56,22 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(loaded.chat.target_channel_lock, "#chào")
             self.assertTrue(loaded.click.window_lock_enabled)
             self.assertEqual(loaded.click.window_lock_app_id, "á" * 120)
+            self.assertEqual((loaded.click.mode, loaded.click.key_name, loaded.click.hold_duration_ms),
+                             ("hold", "enter", 850))
+
+    def test_click_config_defaults_and_validation(self):
+        click = ClickConfig()
+        self.assertEqual((click.mode, click.key_name, click.hold_duration_ms), ("single", "space", 200))
+        self.assertEqual(ClickConfig(hold_duration_ms=19).hold_duration_ms, 20)
+        self.assertEqual(ClickConfig(hold_duration_ms="10001").hold_duration_ms, 10000)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text(json.dumps({"click": {
+                "button": "right", "mode": "invalid", "key_name": "unknown", "hold_duration_ms": None,
+            }}), encoding="utf-8")
+            click = load_config(path).click
+        self.assertEqual((click.button, click.mode, click.key_name, click.hold_duration_ms),
+                         ("right", "single", "space", 200))
 
     def test_load_directory_defaults_for_legacy_and_invalid_config(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -81,6 +100,121 @@ class TestConfig(unittest.TestCase):
 
 
 class TestAutoClick(unittest.TestCase):
+    def test_normalize_key_name(self):
+        for raw, name in ((" A ", "a"), ("9", "9"), ("F12", "f12"), ("Up", "up"),
+                          ("RETURN", "enter"), (" Escape ", "esc"), ("control", "ctrl")):
+            with self.subTest(raw=raw):
+                self.assertEqual(autoclick.normalize_key_name(raw), name)
+        for raw in ("", "f13", "ctrl+a", "enter\nkey space"):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                autoclick.normalize_key_name(raw)
+
+    def test_build_key_command(self):
+        for name, code, dotool_name in (
+            ("space", 57, "space"), ("return", 28, "enter"), ("control", 29, "leftctrl"),
+            ("shift", 42, "leftshift"), ("f11", 87, "f11"), ("down", 108, "down"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(autoclick.build_key_command("ydotool", name),
+                                 (["ydotool", "key", f"{code}:1", f"{code}:0"], None))
+                self.assertEqual(autoclick.build_key_command("dotool", name),
+                                 (["dotool"], f"key {dotool_name}\n"))
+
+    def test_build_hold_commands(self):
+        for button, suffix in (("left", 0), ("right", 1), ("middle", 2)):
+            with self.subTest(button=button):
+                self.assertEqual(autoclick.build_hold_commands("ydotool", button), (
+                    (["ydotool", "click", f"0x4{suffix}"], None),
+                    (["ydotool", "click", f"0x8{suffix}"], None),
+                ))
+                self.assertEqual(autoclick.build_hold_commands("dotool", button), (
+                    (["dotool"], f"buttondown {button}\n"),
+                    (["dotool"], f"buttonup {button}\n"),
+                ))
+
+    def test_emit_double_click(self):
+        cfg = ClickConfig(mode="double", button="right")
+        stop = autoclick.threading.Event()
+        with patch.object(autoclick, "emit_click_batch") as batch:
+            autoclick.emit_click_action("ydotool", cfg, stop)
+        batch.assert_called_once_with("ydotool", "right", count=2, interval_ms=40, stop_event=stop)
+
+        steps = MagicMock()
+        steps.wait.return_value = None
+        with (
+            patch.object(autoclick, "emit_single_click", steps.click),
+            patch.object(autoclick.time, "sleep", steps.wait),
+        ):
+            autoclick.emit_click_action("dotool", cfg)
+        self.assertEqual(steps.mock_calls, [
+            call.click("dotool", "right"), call.wait(0.04), call.click("dotool", "right"),
+        ])
+
+    def test_emit_hold_releases_when_cancelled_during_wait(self):
+        cfg = ClickConfig(mode="hold", button="middle", hold_duration_ms=450)
+        stop = autoclick.threading.Event()
+        wait = stop.wait
+        steps = MagicMock()
+
+        def cancel_during_wait(seconds):
+            self.assertFalse(stop.is_set())
+            stop.set()
+            return wait(seconds)
+
+        steps.wait.side_effect = cancel_during_wait
+        with (
+            patch.object(autoclick, "_emit_command", steps.emit),
+            patch.object(stop, "wait", steps.wait),
+        ):
+            autoclick.emit_click_action("ydotool", cfg, stop)
+        self.assertEqual(steps.mock_calls, [
+            call.emit("ydotool", ["ydotool", "click", "0x42"], None),
+            call.wait(0.45),
+            call.emit("ydotool", ["ydotool", "click", "0x82"], None),
+        ])
+
+    def test_emit_hold_releases_when_wait_raises(self):
+        cfg = ClickConfig(mode="hold", hold_duration_ms=20)
+        with (
+            patch.object(autoclick._ClickSession, "write") as write,
+            patch.object(autoclick.time, "sleep", side_effect=RuntimeError("interrupted")) as wait,
+            self.assertRaisesRegex(RuntimeError, "interrupted"),
+        ):
+            autoclick.emit_click_action("dotool", cfg)
+        wait.assert_called_once_with(0.02)
+        self.assertEqual(write.call_args_list, [call("buttondown left\n"), call("buttonup left\n")])
+
+    def test_emit_key(self):
+        cfg = ClickConfig(mode="key", key_name="space")
+        with patch.object(autoclick.subprocess, "run", return_value=MagicMock(returncode=0)) as run:
+            autoclick.emit_click_action("ydotool", cfg)
+        self.assertEqual(run.call_args.args[0], ["ydotool", "key", "57:1", "57:0"])
+
+        with autoclick._ClickSession("dotool") as session, patch.object(session, "write") as write:
+            autoclick.emit_click_action("dotool", cfg)
+        write.assert_called_once_with("key space\n")
+
+    def test_worker_counts_each_new_mode_as_one_action(self):
+        for mode, commands in (
+            ("double", [["ydotool", "click", "--repeat", "2", "--next-delay", "40", "0xC0"]]),
+            ("hold", [["ydotool", "click", "0x40"], ["ydotool", "click", "0x80"]]),
+            ("key", [["ydotool", "key", "57:1", "57:0"]]),
+        ):
+            with self.subTest(mode=mode):
+                cfg = ClickConfig(mode=mode, start_delay_sec=0, max_clicks=2, interval_ms=20)
+                event = MagicMock()
+                worker = autoclick.AutoClickWorker(on_event=event)
+                with (
+                    patch.object(worker._stop_event, "wait", return_value=False),
+                    patch.object(autoclick, "compute_ydotool_batch") as batch_size,
+                    patch.object(autoclick._ClickSession, "run_ydotool", return_value=(0, "", False)) as run,
+                ):
+                    worker._run_loop(cfg, "ydotool")
+                self.assertEqual([c.args[0] for c in run.call_args_list], commands * 2)
+                self.assertEqual(worker.count, 2)
+                event.assert_called_once_with("complete", "count")
+                batch_size.assert_not_called()
+
     def test_query_niri_focused_window(self):
         focused = {"id": 9, "app_id": "firefox", "title": "Browser"}
         with patch.object(autoclick.subprocess, "run") as run:

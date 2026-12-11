@@ -15,7 +15,7 @@ NEW_TOOLS_CREATED: 0/4
 - [x] DONE 2.2 Auto Chat: Regex Stop Guard
 - [x] DONE 2.3 Auto Chat: Pause/Resume preserving counters & `{rand_num:min-max}` variable
 - [x] DONE 2.4 Auto Click: Niri focused-window lock (`niri msg -j focused-window`)
-- [ ] 2.5 Auto Click: Double-click / Hold / Auto Key modes
+- [x] DONE 2.5 Auto Click: Double-click / Hold / Auto Key modes
 
 ## Round 3 — Drive Download & PDF Studio v3
 - [ ] 3.1 Drive Download: multi-link queue, per-page retry on network error, page range selection

@@ -54,16 +54,38 @@ for (const key of ["chat", "click"]) {
   box.querySelector("button.primary").onclick = () => send("toggle", {key});
   if (chat) continue;
   const speeds = [50, 100, 250, 500];
+  const quickKeys = ["space", "enter", "e", "f", "1", "2", "tab", "up", "down"];
   $("#" + key + "Settings").innerHTML = `
     <h3><i data-icon="pulse"></i><span data-i18n="clickSettings"></span><small data-i18n="unlimitedHint"></small></h3>
-    <div class="choices">
-      <button data-mouse="left" data-i18n="btnLeft"></button>
-      <button data-mouse="right" data-i18n="btnRight"></button>
-      <button data-mouse="middle" data-i18n="btnMiddle"></button>
+    <div>
+      <div class="choices" role="group" data-i18n-aria="clickModeLabel">
+        <button type="button" data-click-mode="single" data-i18n="clickModeSingle"></button>
+        <button type="button" data-click-mode="double" data-i18n="clickModeDouble"></button>
+        <button type="button" data-click-mode="hold" data-i18n="clickModeHold"></button>
+        <button type="button" data-click-mode="key" data-i18n="clickModeKey"></button>
+      </div>
     </div>
+    <div id="clickMouseChoices" class="choices" role="group" data-i18n-aria="clickMouseLabel">
+      <button type="button" data-mouse="left" data-i18n="btnLeft"></button>
+      <button type="button" data-mouse="right" data-i18n="btnRight"></button>
+      <button type="button" data-mouse="middle" data-i18n="btnMiddle"></button>
+    </div>
+    <section id="clickKeySettings" class="click-key-settings" aria-labelledby="clickKeyLabel" hidden>
+      <label for="clickKeyName" id="clickKeyLabel" data-i18n="clickKeyLabel"></label>
+      <div class="click-key-chips" role="group" data-i18n-aria="clickKeyPresets">
+        ${quickKeys.map(name => `<button type="button" data-click-key="${name}">${name}</button>`).join("")}
+      </div>
+      <input id="clickKeyName" type="text" data-field="click.key_name" data-i18n-ph="clickKeyPh"
+             autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="clickKeyError">
+      <p id="clickKeyError" class="error" role="status" data-i18n="clickKeyInvalid" hidden></p>
+    </section>
     <div class="choices">${speeds.map(n => `<button data-speed="${key}" value="${n}">${n}ms</button>`).join("")}</div>
     <div class="fields">${fields[key].map(([name, i18nKey, min, max]) =>
-      `<label><span data-i18n="${i18nKey}"></span><input type="number" required data-field="${key}.${name}" min="${min}" max="${max}" step="1"></label>`).join("")}</div>
+      `<label><span data-i18n="${i18nKey}"></span><input type="number" required data-field="${key}.${name}" min="${min}" max="${max}" step="1"></label>`).join("")}
+      <label id="clickHoldDuration" hidden><span data-i18n="clickHoldMs"></span>
+        <input type="number" required data-field="click.hold_duration_ms" min="20" max="10000" step="1">
+      </label>
+    </div>
     <section class="window-lock" aria-labelledby="windowLockTitle">
       <div class="window-lock-row">
         <h4 id="windowLockTitle"><i data-icon="shield"></i><span data-i18n="windowLockTitle"></span></h4>
@@ -166,6 +188,8 @@ $("#testNotify").onclick = () => send("test_notify");
 const channelLockInput = $("#channelLock");
 const windowLockInput = $('[data-field="click.window_lock_app_id"]');
 const windowLockToggle = $('[data-field="click.window_lock_enabled"]');
+const clickKeyInput = $("#clickKeyName");
+const clickKeyError = $("#clickKeyError");
 const scanNiriWindows = $("#scanNiriWindows");
 const niriWindowsList = $("#niriWindowsList");
 scanNiriWindows.onclick = () => {
@@ -251,6 +275,14 @@ function highlights() {
   $("#glass").textContent = model.glass ? "Glass" : "Matte";
   $("#lang").textContent = (model.lang || "vi").toUpperCase();
   for (const b of all("[data-mouse]")) b.classList.toggle("active", model.click.button === b.dataset.mouse);
+  $("#clickMouseChoices").hidden = model.click.mode === "key";
+  $("#clickKeySettings").hidden = model.click.mode !== "key";
+  $("#clickHoldDuration").hidden = model.click.mode !== "hold";
+  for (const b of all("[data-click-mode], [data-click-key]")) {
+    const active = b.dataset.clickMode === model.click.mode || b.dataset.clickKey === model.click.key_name;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-pressed", String(active));
+  }
   for (const b of all("[data-speed]")) {
     const k = b.dataset.speed;
     b.classList.toggle("active", model[k][fields[k][0][0]] === Number(b.value));
@@ -327,6 +359,30 @@ $("#glass").onclick = () => edit("app", "glass", !model.glass);
 $("#lang").onclick = () => edit("app", "lang", model.lang === "en" ? "vi" : "en");
 $("#background").onchange = e => edit("app", "background", e.target.checked);
 for (const b of all("[data-mouse]")) b.onclick = () => edit("click", "button", b.dataset.mouse);
+for (const b of all("[data-click-mode]")) b.onclick = () => edit("click", "mode", b.dataset.clickMode);
+function clearClickKeyError() {
+  clickKeyError.hidden = true;
+  clickKeyInput.removeAttribute("aria-invalid");
+}
+function setClickKey(name) {
+  clearClickKeyError();
+  clickKeyInput.value = name;
+  if (name !== model.click.key_name) edit("click", "key_name", name);
+}
+for (const b of all("[data-click-key]")) b.onclick = () => setClickKey(b.dataset.clickKey);
+clickKeyInput.oninput = clearClickKeyError;
+clickKeyInput.onblur = () => {
+  const raw = clickKeyInput.value.trim().toLowerCase();
+  if (Object.hasOwn(model.click_key_names, raw)) {
+    setClickKey(model.click_key_names[raw]);
+  } else {
+    clickKeyInput.setAttribute("aria-invalid", "true");
+    clickKeyError.hidden = false;
+  }
+};
+clickKeyInput.onkeydown = e => {
+  if (e.key === "Enter" && !e.isComposing) clickKeyInput.blur();
+};
 for (const b of all("[data-speed]")) b.onclick = () => {
   const k = b.dataset.speed;
   const input = $(`[data-field="${k}.${fields[k][0][0]}"]`);
@@ -334,6 +390,7 @@ for (const b of all("[data-speed]")) b.onclick = () => {
   input.oninput();
 };
 for (const input of all("[data-field]")) {
+  if (input === clickKeyInput) continue;
   const [section, key] = input.dataset.field.split(".");
   input.oninput = () => {
     if (input.type === "number" && (!input.value || !input.validity.valid)) return;
@@ -584,6 +641,7 @@ function flushDriveDetails() {
 }
 function form(data) {
   model = data;
+  clearClickKeyError();
   driveRecentDirty = true;
   buildRules(data.chat.rules);
   $("#theme").selectedIndex = data.theme;

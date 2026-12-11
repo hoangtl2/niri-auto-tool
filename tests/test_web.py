@@ -142,6 +142,35 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(loaded.click.window_lock_enabled)
         self.assertEqual(loaded.click.window_lock_app_id, "x" * 120)
 
+    def test_click_modes_and_settings_round_trip(self):
+        cfg = AppConfig()
+        for mode in ("single", "double", "hold", "key"):
+            edit(cfg, "click", "mode", mode)
+            self.assertEqual(form_state(cfg)["click"]["mode"], mode)
+        edit(cfg, "click", "key_name", " Control ")
+        edit(cfg, "click", "hold_duration_ms", "725")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            save_config(cfg, path)
+            state = form_state(load_config(path))
+        self.assertEqual(state["click"], form_state(cfg)["click"])
+        self.assertEqual(state["click"]["key_name"], "ctrl")
+        self.assertEqual(state["click"]["hold_duration_ms"], 725)
+        self.assertEqual(state["click_key_names"]["control"], "ctrl")
+        self.assertEqual(state["click_key_names"]["space"], "space")
+
+    def test_invalid_click_settings_leave_config_intact(self):
+        cfg = AppConfig()
+        click = form_state(cfg)["click"]
+        for key, value in (("mode", "spam"), ("key_name", "ctrl+f"), ("hold_duration_ms", 19),
+                           ("hold_duration_ms", 10001), ("hold_duration_ms", float("nan"))):
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                edit(cfg, "click", key, value)
+        self.assertEqual(form_state(cfg)["click"], click)
+        for duration in (20, 10000):
+            edit(cfg, "click", "hold_duration_ms", duration)
+            self.assertEqual(cfg.click.hold_duration_ms, duration)
+
     def test_invalid_patch_rejected(self):
         cfg = AppConfig()
         for key, value in [("cdp_port", 0), ("interval_sec", float("nan")), ("cdp_host", "remote")]:

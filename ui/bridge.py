@@ -4,13 +4,15 @@ import json
 import math
 from dataclasses import asdict
 
-from core.config import AppConfig
+from core.autoclick import KEY_NAME_ALIASES, YDOTOOL_KEY_CODES, normalize_key_name
+from core.config import CLICK_MODES, AppConfig
 
 LIMITS = {
     "cdp_port": (1024, 65535), "interval_sec": (1, 3600), "jitter_sec": (0, 120),
     "max_count": (0, 100000), "max_duration_min": (0, 1000000),
     "interval_ms": (10, 60000), "jitter_ms": (0, 5000),
     "start_delay_sec": (0, 30), "max_clicks": (0, 1000000),
+    "hold_duration_ms": (20, 10000),
 }
 
 
@@ -19,6 +21,7 @@ def form_state(cfg: AppConfig) -> dict:
     chat.update(chat["rules"][0])  # Legacy form fields
     return dict(names=list(cfg.presets), active=cfg.active_preset,
                 chat=chat, gdrive=asdict(cfg.gdrive), click=asdict(cfg.click),
+                click_key_names={**{name: name for name in YDOTOOL_KEY_CODES}, **KEY_NAME_ALIASES},
                 studio=asdict(cfg.studio), drop=asdict(cfg.drop),
                 background=cfg.background, glass=cfg.glass, theme=cfg.theme, lang=cfg.lang)
 
@@ -67,6 +70,10 @@ def edit(cfg, section, key, value, rid=None):
         value = str(value).strip()[:120]
     elif section == "click" and key == "button" and value in ("left", "right", "middle"):
         pass
+    elif section == "click" and key == "mode" and value in CLICK_MODES:
+        pass
+    elif section == "click" and key == "key_name":
+        value = normalize_key_name(str(value))
     elif key in LIMITS:
         lo, hi = LIMITS[key]
         value = float(value)

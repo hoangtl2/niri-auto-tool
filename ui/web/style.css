@@ -685,6 +685,27 @@ button.primary:hover:not(:disabled) { background: var(--accent); border-color: t
   box-shadow: inset 0 1px 0 var(--specular);
 }
 
+.click-key-settings {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: inset 0 1px 0 var(--specular);
+}
+.click-key-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.click-key-chips button { padding: 4px 10px; border-radius: 999px; font-size: 12px; }
+.click-key-chips button.active {
+  background: var(--tint);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.click-key-settings input { width: 100%; }
+.click-key-settings input[aria-invalid="true"] { border-color: var(--red); }
+.click-key-settings p { margin: 0; font-size: 12px; }
+
 /* Auto Chat Safety Stop-Keyword Guard */
 .guard-card { margin-top: 16px; }
 .guard-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }

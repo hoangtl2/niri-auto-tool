@@ -8,8 +8,11 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from .autoclick import normalize_key_name
+
 CONFIG_DIR = Path.home() / ".config" / "niri-auto-tool"
 CONFIG_FILE = CONFIG_DIR / "config.json"
+CLICK_MODES = ("single", "double", "hold", "key")
 
 
 @dataclass
@@ -111,10 +114,23 @@ class ClickConfig:
     max_duration_min: int = 0
     window_lock_enabled: bool = False
     window_lock_app_id: str = ""
+    mode: str = "single"
+    key_name: str = "space"
+    hold_duration_ms: int = 200
 
     def __post_init__(self):
         self.window_lock_enabled = bool(self.window_lock_enabled)
         self.window_lock_app_id = str(self.window_lock_app_id).strip()[:120]
+        if self.mode not in CLICK_MODES:
+            self.mode = "single"
+        try:
+            self.key_name = normalize_key_name(str(self.key_name))
+        except ValueError:
+            self.key_name = "space"
+        try:
+            self.hold_duration_ms = min(10000, max(20, int(self.hold_duration_ms)))
+        except (TypeError, ValueError, OverflowError):
+            self.hold_duration_ms = 200
 
 
 @dataclass
@@ -212,6 +228,9 @@ def _parse_preset(raw: dict) -> Preset:
         max_clicks=max(0, int(click_data.get("max_clicks", 0))),
         window_lock_enabled=click_data.get("window_lock_enabled", False),
         window_lock_app_id=click_data.get("window_lock_app_id", ""),
+        mode=click_data.get("mode", "single"),
+        key_name=click_data.get("key_name", "space"),
+        hold_duration_ms=click_data.get("hold_duration_ms", 200),
     )
     return Preset(chat, click)
 
