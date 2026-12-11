@@ -53,7 +53,7 @@ NEW_TOOLS_CREATED: 3/4
 
 ## Round 9 — Startup Speed, UX Depth & Edge-Case Hardening
 - [x] DONE 9.1 Lazy heavy-module imports & faster startup + PDF Studio / Drive edge-case polish
-- [ ] 9.2 Auto Chat / Auto Click ergonomics, quick profiles & accessibility polish
+- [x] DONE 9.2 Auto Chat / Auto Click ergonomics, quick profiles & accessibility polish
 
 ## Audit 3 (After Round 9)
 - [ ] A3 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update

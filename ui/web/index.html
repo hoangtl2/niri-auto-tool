@@ -160,7 +160,7 @@
           </div>
           <textarea data-key="messages" rows="3" data-i18n-ph="ruleMsgPh" placeholder="Mỗi dòng một tin nhắn…"></textarea>
           <div class="token-row tokens"><button>{count}</button><button>{time}</button><button>{date}</button><button>{rand:a|b|c}</button><button>{rand_num:1-100}</button></div>
-          <div class="preview"><i data-icon="eye"></i><span></span></div>
+          <button type="button" class="preview" data-i18n-title="previewRerollTitle"><i data-icon="eye"></i><span></span></button>
           <div class="choices speeds"><button>5s</button><button>15s</button><button>30s</button><button>60s</button></div>
           <div class="fields">
             <label><span data-i18n="intervalSec">Chu kỳ (s)</span><input data-key="interval_sec" type="number" min="1" max="3600" step="0.1" required></label>
@@ -740,6 +740,7 @@
     Mod+Shift+F8 { spawn "niri-auto-tool" "--toggle-chat"; }
     Mod+Shift+F9 { spawn "niri-auto-tool" "--toggle-click"; }
     Mod+Shift+D { spawn "niri-auto-tool" "--toggle-drop"; }
+    Mod+Shift+O { spawn "niri-auto-tool" "--ocr-snip"; }
     Mod+Shift+F10 { spawn "niri-auto-tool" "--stop-all"; }
 }</pre></section>
       <section class="glass-panel"><h3>Waybar<button data-copy="waybar" data-i18n="copy">Sao chép</button></h3>

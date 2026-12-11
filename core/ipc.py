@@ -9,7 +9,7 @@ import struct
 import threading
 from pathlib import Path
 
-COMMANDS = ("toggle-chat", "toggle-click", "toggle-drop", "share-drop", "stop-all", "status")
+COMMANDS = ("toggle-chat", "toggle-click", "toggle-drop", "share-drop", "ocr-snip", "stop-all", "status")
 
 
 def socket_path() -> Path:

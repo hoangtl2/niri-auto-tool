@@ -744,6 +744,19 @@ class LowMemoryWindowTests(unittest.TestCase):
         win.drop.set_lang.assert_not_called()
         self.assertEqual(win.ocr.push_state.call_count, 2)
         win.vault.apply_settings.assert_called_once_with()
+        with patch("random.choice", return_value="Hi {rand:a|b}"):
+            win.handle({"action": "reroll_preview", "id": win.cfg.chat.rules[0].id})
+        self.assertEqual(win.emit.call_args.args[0], "preview")
+        self.assertEqual(win.emit.call_args.args[1][0], win.cfg.chat.rules[0].id)
+        win.ipc = Mock()
+        win.workers = {"chat": Mock(), "click": Mock()}
+        with (
+            patch("ui.window.GLib.idle_add", side_effect=lambda fn: (fn(), 1)[1]),
+            patch("ui.window.status", return_value={"text": "Idle"}),
+        ):
+            reply = win._dispatch("ocr-snip")
+        self.assertEqual(reply, {"text": "Idle"})
+        win.ocr.handle.assert_called_with({"action": "ocr_snip"})
         win.shutdown()
         win.shutdown()
         win.media.cleanup.assert_called_once_with()

@@ -482,6 +482,7 @@ function buildRules(rules) {
       text.focus();
       text.oninput();
     };
+    find(".preview").onclick = () => send("reroll_preview", {id});
     find(".test").onclick = () => send("test", {id});
     find(".duplicate").onclick = () => send("rule", {op: "duplicate", id});
     find(".remove").onclick = () => send("rule", {op: "delete", id});

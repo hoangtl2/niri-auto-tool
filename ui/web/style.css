@@ -801,7 +801,19 @@ textarea { resize: vertical; width: 100%; min-height: 68px; line-height: 1.55; d
 }
 .token-row button:hover:not(:disabled) { color: var(--accent); border-color: var(--border-strong); }
 
-.preview { margin: 9px 0 4px; color: var(--accent); font-size: 12px; }
+.preview {
+  width: 100%;
+  justify-content: flex-start;
+  margin: 9px 0 4px;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: start;
+}
+.preview:hover:not(:disabled) { background: var(--surface-2); border-color: transparent; }
 .preview span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }

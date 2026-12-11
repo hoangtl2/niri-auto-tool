@@ -350,6 +350,18 @@ class MainWindow(Adw.ApplicationWindow):
                 self.drive_action(data)
             elif action == "rule":
                 self.change_rule(data["op"], data.get("id"))
+            elif action == "reroll_preview":
+                rid = data.get("id")
+                rule = next((r for r in self.cfg.chat.rules if r.id == rid), None)
+                if rule is not None:
+                    lines = [line.strip() for line in rule.messages if line.strip()]
+                    if rule.random_order and len(lines) > 1:
+                        import random
+                        sample = random.choice(lines)
+                    else:
+                        sample = "\n".join(lines)
+                    self.emit("preview", [rid, preview(sample)])
+                return
             elif action == "edit":
                 edit(self.cfg, data["section"], data["key"], data["value"], data.get("id"))
                 if data["section"] == "media":
@@ -799,6 +811,8 @@ class MainWindow(Adw.ApplicationWindow):
                     self.toggle("click")
                 elif command == "toggle-drop":
                     self.drop.handle({"action": "drop_toggle"})
+                elif command == "ocr-snip":
+                    self.ocr.handle({"action": "ocr_snip"})
                 elif command == "share-drop":
                     if not isinstance(args, list) or not args or not all(
                         isinstance(path, str) and Path(path).is_absolute() for path in args

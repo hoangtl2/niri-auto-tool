@@ -151,6 +151,8 @@ class LocalControl(unittest.TestCase):
         self.addCleanup(server.stop)
         self.assertEqual(main(["--toggle-drop"]), 0)
         self.assertEqual(calls[-1], ("toggle-drop", None))
+        self.assertEqual(main(["--ocr-snip"]), 0)
+        self.assertEqual(calls[-1], ("ocr-snip", None))
         paths = ["./Tài liệu.pdf", "a file.txt"]
         self.assertEqual(main(["--share-drop", *paths]), 0)
         self.assertEqual(calls[-1], ("share-drop", [str(Path(p).resolve()) for p in paths]))
