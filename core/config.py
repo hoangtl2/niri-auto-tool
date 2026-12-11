@@ -109,6 +109,12 @@ class ClickConfig:
     start_delay_sec: int = 3
     max_clicks: int = 0  # 0 = unlimited
     max_duration_min: int = 0
+    window_lock_enabled: bool = False
+    window_lock_app_id: str = ""
+
+    def __post_init__(self):
+        self.window_lock_enabled = bool(self.window_lock_enabled)
+        self.window_lock_app_id = str(self.window_lock_app_id).strip()[:120]
 
 
 @dataclass
@@ -204,6 +210,8 @@ def _parse_preset(raw: dict) -> Preset:
         start_delay_sec=max(0, int(click_data.get("start_delay_sec", 3))),
         max_duration_min=max(0, int(click_data.get("max_duration_min", 0))),
         max_clicks=max(0, int(click_data.get("max_clicks", 0))),
+        window_lock_enabled=click_data.get("window_lock_enabled", False),
+        window_lock_app_id=click_data.get("window_lock_app_id", ""),
     )
     return Preset(chat, click)
 

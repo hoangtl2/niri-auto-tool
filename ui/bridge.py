@@ -61,6 +61,10 @@ def edit(cfg, section, key, value, rid=None):
         value = str(value).split("\n")
     elif section == "chat" and key == "random_order":
         value = bool(value)
+    elif section == "click" and key == "window_lock_enabled":
+        value = bool(value)
+    elif section == "click" and key == "window_lock_app_id":
+        value = str(value).strip()[:120]
     elif section == "click" and key == "button" and value in ("left", "right", "middle"):
         pass
     elif key in LIMITS:

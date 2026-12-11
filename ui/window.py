@@ -20,7 +20,7 @@ gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit
 
-from core.autoclick import AutoClickWorker, detect_click_backend
+from core.autoclick import AutoClickWorker, detect_click_backend, list_niri_windows
 from core.gdrive_pdf import GDriveDownloadWorker, extract_gdrive_file_id, open_saved
 from core.config import ChatRule, load_config, save_config
 from core.ipc import IPCServer, status
@@ -352,6 +352,9 @@ class MainWindow(Adw.ApplicationWindow):
                 self.connect_cdp(action, data.get("id"))
             elif action == "backend":
                 self.backend = detect_click_backend()
+            elif action == "list_niri_windows":
+                self.scan_niri_windows()
+                return
             elif action == "clear":
                 self.logs.clear()
                 self.emit("history", [])
@@ -384,6 +387,19 @@ class MainWindow(Adw.ApplicationWindow):
         except Exception as exc:
             self.log(str(exc), True)
             self.publish()
+
+    def scan_niri_windows(self):
+        def deliver(windows):
+            if not self.closing:
+                self.emit("niri_windows", windows)
+            return False
+
+        def work():
+            windows = list_niri_windows()
+            if not self.closing:
+                GLib.idle_add(deliver, windows)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def change_rule(self, op, rid):
         if self.workers["chat"].is_running:
@@ -554,6 +570,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def toggle(self, key):
         worker = self.workers[key]
+        if key == "click":
+            self.runs.get("click", {}).pop("window_paused", None)
         if worker.is_running:
             worker.stop()
             if key == "chat":
@@ -598,6 +616,8 @@ class MainWindow(Adw.ApplicationWindow):
             paused = getattr(self.workers["chat"], "is_paused", None)
             if not isinstance(paused, bool) or paused is value:
                 self._set_chat_paused(run, value, time.monotonic())
+        elif key == "click" and event == "window_paused":
+            run["window_paused"] = bool(value)
         elif event == "interval":
             run.update(since=time.monotonic(), delay=value)
         elif event == "channel":
@@ -684,6 +704,9 @@ class MainWindow(Adw.ApplicationWindow):
             state[key].update(error=run["error"], remaining=round(left, 1),
                               timer=clock(duration - elapsed if duration else elapsed),
                               progress=progress(wait, run["delay"]) if left else fraction)
+        state["click"]["window_paused"] = bool(
+            state["click"]["running"] and self.runs.get("click", {}).get("window_paused")
+        )
         chat = state["chat"]
         run = self.runs.get("chat", {})
         if not chat["running"]:

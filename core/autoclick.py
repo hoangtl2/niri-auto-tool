@@ -5,6 +5,7 @@ Uses ydotool (preferred) or dotool to emit virtual mouse clicks at the current p
 
 from __future__ import annotations
 
+import json
 import os
 import random
 import shutil
@@ -37,6 +38,47 @@ class ClickBackendInfo:
     backend: str | None  # "ydotool" | "dotool" | None
     available: bool
     detail: str
+
+
+def _niri_query(command: str, timeout: float):
+    try:
+        result = subprocess.run(
+            ["niri", "msg", "-j", command],
+            capture_output=True, text=True, timeout=timeout, check=False,
+        )
+        return json.loads(result.stdout) if result.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def query_niri_focused_window(timeout: float = 0.5) -> dict | None:
+    focused = _niri_query("focused-window", timeout)
+    return focused if isinstance(focused, dict) else None
+
+
+def list_niri_windows(timeout: float = 1.0) -> list[dict]:
+    windows = _niri_query("windows", timeout)
+    if not isinstance(windows, list) or not all(isinstance(item, dict) for item in windows):
+        return []
+    items = [
+        {
+            "id": item.get("id"),
+            "app_id": str(item.get("app_id") or ""),
+            "title": str(item.get("title") or ""),
+            "is_focused": bool(item.get("is_focused")),
+        }
+        for item in windows
+    ]
+    return sorted(items, key=lambda item: (not item["is_focused"], not item["app_id"]))
+
+
+def window_matches_lock(focused: dict | None, lock_target: str) -> bool:
+    target = lock_target.strip().casefold()
+    if not target:
+        return True
+    if not isinstance(focused, dict):
+        return False
+    return any(target in str(focused.get(key) or "").casefold() for key in ("app_id", "title"))
 
 
 def detect_click_backend() -> ClickBackendInfo:
@@ -308,6 +350,10 @@ class AutoClickWorker:
 
     def _run_loop(self, cfg: ClickConfig, backend: str) -> None:
         duration = Duration(cfg.max_duration_min)
+        lock_target = cfg.window_lock_app_id.strip() if cfg.window_lock_enabled else ""
+        last_focus_check = float("-inf")
+        cached_focus = None
+        window_paused = False
         try:
             # Countdown so the user can focus the target window
             for sec in range(cfg.start_delay_sec, 0, -1):
@@ -325,9 +371,29 @@ class AutoClickWorker:
                     if cfg.max_clicks > 0 and self._click_count >= cfg.max_clicks:
                         self._on_log(f"[AutoClick] Đã đạt giới hạn {cfg.max_clicks} lần click.")
                         break
+                    resumed = False
+                    if lock_target:
+                        if time.monotonic() - last_focus_check >= 0.2:
+                            cached_focus = query_niri_focused_window()
+                            last_focus_check = time.monotonic()
+                            if self._stop_event.is_set() or duration.expired():
+                                break
+                        if not window_matches_lock(cached_focus, lock_target):
+                            if not window_paused:
+                                window_paused = True
+                                self._event("window_paused", True)
+                                self._on_status(f"Đang chờ cửa sổ ({lock_target})...", self._click_count)
+                                self._on_log(f"[AutoClick] Tạm dừng — chờ focus vào {lock_target}.")
+                            duration.wait(self._stop_event, 0.2)
+                            continue
+                        if window_paused:
+                            window_paused = False
+                            resumed = True
+                            self._event("window_paused", False)
+                            self._on_log(f"[AutoClick] Đã tìm thấy {lock_target}, tiếp tục click.")
                     try:
                         batch = 1
-                        if backend == "ydotool" and session.batch_supported:
+                        if not lock_target and backend == "ydotool" and session.batch_supported:
                             remaining_clicks = max(0, cfg.max_clicks - self._click_count)
                             remaining_sec = (
                                 None if duration.end == float("inf")
@@ -346,7 +412,7 @@ class AutoClickWorker:
                         previous_count = self._click_count
                         self._click_count += emitted
                         if (
-                            previous_count == 0
+                            resumed or previous_count == 0
                             or self._click_count // 5 > previous_count // 5
                             or cfg.interval_ms >= 250
                         ):

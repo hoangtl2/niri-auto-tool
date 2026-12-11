@@ -64,6 +64,25 @@ for (const key of ["chat", "click"]) {
     <div class="choices">${speeds.map(n => `<button data-speed="${key}" value="${n}">${n}ms</button>`).join("")}</div>
     <div class="fields">${fields[key].map(([name, i18nKey, min, max]) =>
       `<label><span data-i18n="${i18nKey}"></span><input type="number" required data-field="${key}.${name}" min="${min}" max="${max}" step="1"></label>`).join("")}</div>
+    <section class="window-lock" aria-labelledby="windowLockTitle">
+      <div class="window-lock-row">
+        <h4 id="windowLockTitle"><i data-icon="shield"></i><span data-i18n="windowLockTitle"></span></h4>
+        <label class="switch-row">
+          <input type="checkbox" role="switch" data-field="click.window_lock_enabled">
+          <span data-i18n="windowLockToggle"></span>
+        </label>
+      </div>
+      <div class="window-lock-row">
+        <input type="text" data-field="click.window_lock_app_id" maxlength="120"
+               data-i18n-ph="windowLockPh" data-i18n-aria="windowLockTarget">
+        <button id="scanNiriWindows" type="button" aria-controls="niriWindowsList" data-i18n="scanWindows"></button>
+      </div>
+      <div role="status">
+        <p id="niriWindowsScanning" class="window-lock-status" data-i18n="scanningWindows" hidden></p>
+        <p id="niriWindowsEmpty" class="window-lock-status" data-i18n="noWindowsFound" hidden></p>
+      </div>
+      <div id="niriWindowsList" class="niri-window-chips" hidden></div>
+    </section>
     `;
 }
 $("#chatPause").onclick = () => send("pause_chat");
@@ -145,6 +164,42 @@ for (const id of ["restart", "check", "clear", "setup", "quit", "close"]) {
 $("#backendCheck").onclick = () => send("backend");
 $("#testNotify").onclick = () => send("test_notify");
 const channelLockInput = $("#channelLock");
+const windowLockInput = $('[data-field="click.window_lock_app_id"]');
+const windowLockToggle = $('[data-field="click.window_lock_enabled"]');
+const scanNiriWindows = $("#scanNiriWindows");
+const niriWindowsList = $("#niriWindowsList");
+scanNiriWindows.onclick = () => {
+  scanNiriWindows.disabled = true;
+  niriWindowsList.hidden = true;
+  $("#niriWindowsEmpty").hidden = true;
+  $("#niriWindowsScanning").hidden = false;
+  send("list_niri_windows");
+};
+function renderNiriWindows(windows) {
+  const chips = [];
+  for (const {app_id, title, is_focused} of windows) {
+    const target = app_id.trim() || title.trim();
+    if (!target) continue;
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.textContent = target;
+    chip.title = title || target;
+    chip.classList.toggle("focused", is_focused);
+    chip.onclick = () => {
+      edit("click", "window_lock_app_id", target);
+      windowLockInput.value = model.click.window_lock_app_id;
+      windowLockToggle.checked = true;
+      windowLockToggle.oninput();
+    };
+    chips.push(chip);
+  }
+  niriWindowsList.replaceChildren(...chips);
+  niriWindowsList.hidden = chips.length === 0;
+  $("#niriWindowsEmpty").hidden = chips.length > 0;
+  $("#niriWindowsScanning").hidden = true;
+  scanNiriWindows.disabled = false;
+}
+
 function setChannelLock(value) {
   channelLockInput.value = value;
   channelLockInput.oninput();
@@ -161,7 +216,8 @@ function edit(section, key, value) {
   let modelValue = value;
   if (section === "chat" && key === "stop_keywords") {
     modelValue = String(value).split("\n").slice(0, 50);
-  } else if (section === "chat" && key === "target_channel_lock") {
+  } else if ((section === "chat" && key === "target_channel_lock") ||
+             (section === "click" && key === "window_lock_app_id")) {
     modelValue = Array.from(value.trim()).slice(0, 120).join("");
   }
   if (section === "app") model[key] = modelValue;
@@ -284,7 +340,7 @@ for (const input of all("[data-field]")) {
     edit(section, key, input.type === "checkbox" ? input.checked :
       input.type === "number" ? input.valueAsNumber : input.value);
   };
-  if (input.type === "number" || input === channelLockInput) {
+  if (input.type === "number" || input === channelLockInput || input === windowLockInput) {
     input.onblur = () => input.value = model[section][key];
   }
 }
@@ -726,12 +782,13 @@ function renderHero(key, v) {
   const find = q => hero.querySelector(q);
   const waiting = v.running && v.remaining > 0;
   const paused = v.running && v.paused;
+  const windowPaused = key === "click" && v.running && v.window_paused;
   find(".metrics b").textContent = v.count;
   find(".timer").textContent = !v.running ? "00:00" : waiting ? v.remaining.toFixed(1) + " s" : v.timer;
   find(".caption").textContent = waiting ? (key === "chat" ? v.upcoming || I18N.t("nextMsgLabel") : I18N.t("startInLabel")) : I18N.t("timeLabel");
-  find(".pill").textContent = I18N.t(paused ? "statePaused" : v.error ? "stateError" :
+  find(".pill").textContent = I18N.t(windowPaused ? "stateWindowPaused" : paused ? "statePaused" : v.error ? "stateError" :
     !v.running ? "stateIdle" : waiting ? "stateCountdown" : "stateRunning");
-  find(".pill").className = "pill " + (paused ? "paused" : v.error ? "error" : v.running ? "ok" : "");
+  find(".pill").className = "pill " + (paused || windowPaused ? "paused" : v.error ? "error" : v.running ? "ok" : "");
   if (key === "chat") {
     const button = find("#chatPause");
     button.hidden = !v.running;
@@ -818,6 +875,7 @@ window.receive = (event, data) => {
   if (event === "drop") localDrop.receive(data);
   if (event === "form") form(data);
   if (event === "state" && model) render(data);
+  if (event === "niri_windows" && model) renderNiriWindows(data);
   if (event === "preview" && cards.has(data[0])) cards.get(data[0]).querySelector(".preview span").textContent = data[1];
   if (event === "recent") {
     if (model) model.gdrive.recent_downloads = data;

@@ -83,6 +83,12 @@ class BridgeTests(unittest.TestCase):
         web = Path(__file__).resolve().parents[1] / "ui" / "web"
         parser = WebTranslationKeys()
         parser.feed((web / "index.html").read_text(encoding="utf-8"))
+        for path in web.glob("*.js"):
+            parser.keys.update(re.findall(
+                r'data-i18n(?:-ph|-title|-aria)?=["\'](\w+)["\']',
+                path.read_text(encoding="utf-8"),
+            ))
+        parser.keys.add("stateWindowPaused")
         self.assertTrue(parser.keys)
         source = (web / "i18n.js").read_text(encoding="utf-8")
         for locale in ("vi", "en"):
@@ -121,6 +127,21 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(payload["lang"], "en")
         self.assertFalse(payload["glass"])
 
+    def test_window_lock_settings_round_trip(self):
+        cfg = AppConfig()
+        edit(cfg, "click", "window_lock_enabled", 1)
+        edit(cfg, "click", "window_lock_app_id", "  " + "x" * 125 + "\t")
+        self.assertIs(cfg.click.window_lock_enabled, True)
+        self.assertEqual(cfg.click.window_lock_app_id, "x" * 120)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            save_config(cfg, path)
+            loaded = load_config(path)
+        self.assertEqual(form_state(loaded)["click"], form_state(cfg)["click"])
+        edit(loaded, "click", "window_lock_enabled", False)
+        self.assertFalse(loaded.click.window_lock_enabled)
+        self.assertEqual(loaded.click.window_lock_app_id, "x" * 120)
+
     def test_invalid_patch_rejected(self):
         cfg = AppConfig()
         for key, value in [("cdp_port", 0), ("interval_sec", float("nan")), ("cdp_host", "remote")]:
@@ -132,6 +153,39 @@ class BridgeTests(unittest.TestCase):
 
 
 class LowMemoryWindowTests(unittest.TestCase):
+    def test_list_niri_windows_dispatches_on_idle_and_respects_shutdown(self):
+        from ui.window import MainWindow
+
+        win = MainWindow.__new__(MainWindow)
+        win.closing = False
+        win.emit = Mock()
+        windows = [{"id": 1, "app_id": "firefox", "title": "Browser", "is_focused": True}]
+        with (
+            patch("ui.window.threading.Thread") as thread,
+            patch("ui.window.list_niri_windows", return_value=windows) as scan,
+            patch("ui.window.GLib.idle_add") as idle,
+        ):
+            win.handle({"action": "list_niri_windows"})
+            self.assertIs(thread.call_args.kwargs["daemon"], True)
+            thread.return_value.start.assert_called_once_with()
+            scan.assert_not_called()
+
+            work = thread.call_args.kwargs["target"]
+            work()
+            scan.assert_called_once_with()
+            win.emit.assert_not_called()
+            deliver, payload = idle.call_args.args
+            self.assertFalse(deliver(payload))
+            win.emit.assert_called_once_with("niri_windows", windows)
+
+            win.closing = True
+            win.emit.reset_mock()
+            self.assertFalse(deliver(payload))
+            win.emit.assert_not_called()
+            idle.reset_mock()
+            work()
+            idle.assert_not_called()
+
     def test_low_memory_webview_settings(self):
         import gi
         gi.require_version("Gdk", "4.0")
@@ -185,6 +239,23 @@ class LowMemoryWindowTests(unittest.TestCase):
         win.channel = "new"
         win.publish()
         self.assertEqual(win.web.evaluate_javascript.call_count, 2)
+
+        win.workers["click"].is_running = True
+        win.event("click", "window_paused", True)
+        self.assertTrue(win.runs["click"]["window_paused"])
+        self.assertIn('"window_paused": true', win._last_state)
+        win.event("click", "window_paused", False)
+        self.assertIn('"window_paused": false', win._last_state)
+
+        win.event("click", "window_paused", True)
+        win.workers["click"].is_running = False
+        win.publish()
+        self.assertIn('"window_paused": false', win._last_state)
+
+        win.workers["click"].is_running = True
+        win.toggle("click")
+        win.workers["click"].stop.assert_called_once_with()
+        self.assertNotIn("window_paused", win.runs["click"])
 
     def test_refresh_by_view(self):
         from ui.window import MainWindow

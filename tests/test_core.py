@@ -41,6 +41,8 @@ class TestConfig(unittest.TestCase):
                     jitter_ms=10,
                     start_delay_sec=4,
                     max_clicks=100,
+                    window_lock_enabled=True,
+                    window_lock_app_id="  " + "á" * 125 + "  ",
                 ),
                 studio=StudioConfig(str(Path(tmp) / "PDF exports")),
                 drop=DropConfig(str(Path(tmp) / "Received files")),
@@ -49,6 +51,8 @@ class TestConfig(unittest.TestCase):
             loaded = load_config(cfg_path)
             self.assertEqual(loaded, original)
             self.assertEqual(loaded.chat.target_channel_lock, "#chào")
+            self.assertTrue(loaded.click.window_lock_enabled)
+            self.assertEqual(loaded.click.window_lock_app_id, "á" * 120)
 
     def test_load_directory_defaults_for_legacy_and_invalid_config(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -65,6 +69,8 @@ class TestConfig(unittest.TestCase):
                     loaded = load_config(cfg_path)
                     self.assertEqual(loaded.studio.output_dir, str(Path.home() / "Downloads"))
                     self.assertEqual(loaded.drop.save_dir, str(Path.home() / "Downloads" / "LocalDrop"))
+                    self.assertFalse(loaded.click.window_lock_enabled)
+                    self.assertEqual(loaded.click.window_lock_app_id, "")
 
     def test_load_missing_returns_defaults(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -75,6 +81,115 @@ class TestConfig(unittest.TestCase):
 
 
 class TestAutoClick(unittest.TestCase):
+    def test_query_niri_focused_window(self):
+        focused = {"id": 9, "app_id": "firefox", "title": "Browser"}
+        with patch.object(autoclick.subprocess, "run") as run:
+            run.return_value = autoclick.subprocess.CompletedProcess([], 0, json.dumps(focused))
+            self.assertEqual(autoclick.query_niri_focused_window(), focused)
+            run.assert_called_once_with(
+                ["niri", "msg", "-j", "focused-window"],
+                capture_output=True, text=True, timeout=0.5, check=False,
+            )
+            for output in ("{", "null", "[]"):
+                with self.subTest(output=output):
+                    run.return_value.stdout = output
+                    self.assertIsNone(autoclick.query_niri_focused_window())
+            run.return_value.returncode = 1
+            run.return_value.stdout = json.dumps(focused)
+            self.assertIsNone(autoclick.query_niri_focused_window())
+            for error in (FileNotFoundError(), autoclick.subprocess.TimeoutExpired("niri", 0.5)):
+                with self.subTest(error=error):
+                    run.side_effect = error
+                    self.assertIsNone(autoclick.query_niri_focused_window())
+
+    def test_list_niri_windows(self):
+        raw = [
+            {"id": 1, "app_id": None, "title": "Untitled app"},
+            {"id": 2, "app_id": "firefox", "title": None},
+            {"id": 3, "app_id": "vesktop", "title": 123, "is_focused": True},
+        ]
+        with patch.object(autoclick.subprocess, "run") as run:
+            run.return_value = autoclick.subprocess.CompletedProcess([], 0, json.dumps(raw))
+            self.assertEqual(autoclick.list_niri_windows(), [
+                {"id": 3, "app_id": "vesktop", "title": "123", "is_focused": True},
+                {"id": 2, "app_id": "firefox", "title": "", "is_focused": False},
+                {"id": 1, "app_id": "", "title": "Untitled app", "is_focused": False},
+            ])
+            run.assert_called_once_with(
+                ["niri", "msg", "-j", "windows"],
+                capture_output=True, text=True, timeout=1.0, check=False,
+            )
+            for output in ("[", "{}", "[null]"):
+                with self.subTest(output=output):
+                    run.return_value.stdout = output
+                    self.assertEqual(autoclick.list_niri_windows(), [])
+            run.side_effect = FileNotFoundError()
+            self.assertEqual(autoclick.list_niri_windows(), [])
+
+    def test_window_matches_lock(self):
+        focused = {"app_id": "org.mozilla.FIREFOX", "title": "Straße — Browser"}
+        self.assertTrue(autoclick.window_matches_lock(None, " \t "))
+        self.assertTrue(autoclick.window_matches_lock(focused, " firefox "))
+        self.assertTrue(autoclick.window_matches_lock(focused, "STRASSE"))
+        self.assertFalse(autoclick.window_matches_lock(focused, "vesktop"))
+        self.assertFalse(autoclick.window_matches_lock(None, "firefox"))
+        self.assertFalse(autoclick.window_matches_lock([], "firefox"))
+        self.assertFalse(autoclick.window_matches_lock({"app_id": None}, "none"))
+
+    def test_worker_waits_for_focus_then_completes_without_batching(self):
+        callbacks = MagicMock()
+        worker = autoclick.AutoClickWorker(on_event=callbacks.event, on_status=callbacks.status)
+        callbacks.reset_mock()
+        cfg = ClickConfig(
+            interval_ms=10, start_delay_sec=0, max_clicks=3, max_duration_min=1,
+            window_lock_enabled=True, window_lock_app_id="firefox",
+        )
+        now = 0.0
+
+        def wait(seconds):
+            nonlocal now
+            now += seconds
+            return False
+
+        with (
+            patch.object(autoclick.time, "monotonic", side_effect=lambda: now),
+            patch.object(worker._stop_event, "wait", side_effect=wait) as sleep,
+            patch.object(autoclick, "query_niri_focused_window",
+                         side_effect=[None, {"app_id": "vesktop"}, {"app_id": "firefox"}]) as query,
+            patch.object(autoclick, "emit_single_click", callbacks.click),
+            patch.object(autoclick, "emit_click_batch") as batch,
+        ):
+            worker._run_loop(cfg, "ydotool")
+
+        self.assertEqual(query.call_count, 3)
+        batch.assert_not_called()
+        self.assertEqual(sleep.call_args_list, [call(0.2), call(0.2), call(0.01), call(0.01)])
+        self.assertEqual(callbacks.mock_calls, [
+            call.event("window_paused", True),
+            call.status("Đang chờ cửa sổ (firefox)...", 0),
+            call.event("window_paused", False),
+            call.click("ydotool", "left"),
+            call.status("Đang click (left)...", 1),
+            call.click("ydotool", "left"),
+            call.click("ydotool", "left"),
+            call.event("complete", "count"),
+            call.status("Đã dừng", 3),
+        ])
+
+    def test_worker_skips_focus_query_without_active_target(self):
+        with (
+            patch.object(autoclick, "query_niri_focused_window") as query,
+            patch.object(autoclick, "emit_single_click") as click,
+        ):
+            for enabled, target in ((False, "firefox"), (True, "   ")):
+                cfg = ClickConfig(
+                    start_delay_sec=0, max_clicks=1,
+                    window_lock_enabled=enabled, window_lock_app_id=target,
+                )
+                autoclick.AutoClickWorker()._run_loop(cfg, "dotool")
+        query.assert_not_called()
+        self.assertEqual(click.call_count, 2)
+
     def test_persistent_dotool(self):
         with patch.object(autoclick.subprocess, "Popen") as spawn:
             proc = spawn.return_value
