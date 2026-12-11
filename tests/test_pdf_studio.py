@@ -5,12 +5,13 @@ import io
 import queue
 import subprocess
 import tempfile
+import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 from core import pdf_studio
 from core.config import AppConfig, StudioConfig, load_config, save_config
@@ -203,6 +204,34 @@ class StudioTests(unittest.TestCase):
                 self.assertGreater(page.getpixel((0, 0))[1], 110)
         self.assertEqual(folder.name, "Báo cáo (1)")
 
+    def test_parallel_image_export_progress_and_cleanup(self):
+        pages = [replace(page, rotation=rotation)
+                 for page, rotation in zip(self.pages, (90, 0, 270, 90))]
+        caller = threading.get_ident()
+        events = []
+
+        def emit(event, value):
+            self.assertEqual(threading.get_ident(), caller)
+            events.append((event, value))
+
+        result = export_pages_to_images(pages, str(self.root), max_workers=3, emit=emit)
+        folder = Path(result["dir"])
+        self.assertEqual(result["count"], 4)
+        self.assertEqual(sorted(path.name for path in folder.iterdir()),
+                         ["page-001.png", "page-002.png", "page-003.png", "page-004.png"])
+        for index, size in enumerate(((750, 450), (450, 750), (80, 160), (40, 100)), 1):
+            with Image.open(folder / f"page-{index:03}.png") as image:
+                self.assertEqual(image.size, size)
+        self.assertEqual(events, [("progress", dict(current=i, total=4)) for i in range(1, 5)])
+
+        broken = self.root / "broken.png"
+        broken.write_bytes(b"invalid image")
+        pages[2] = replace(pages[2], source_path=str(broken))
+        before = set(self.root.iterdir())
+        with self.assertRaises(UnidentifiedImageError):
+            export_pages_to_images(pages, str(self.root), max_workers=3, emit=emit)
+        self.assertEqual(set(self.root.iterdir()), before)
+
     def test_selectable_stamps_and_compression(self):
         mark = r"Bản nháp (test)\1"
         self.assertEqual(pdf_studio._sanitize_stamp_text(mark), r"Ban nhap (test)\1")
@@ -256,6 +285,9 @@ class StudioTests(unittest.TestCase):
             export_pages_to_pdf(self.pages, str(self.pdf), compress="invalid")
         with self.assertRaises(ValueError):
             export_pages_to_images(self.pages, str(self.root), "gif")
+        for workers in (0, -1, True, 1.5, "3"):
+            with self.subTest(workers=workers), self.assertRaises(ValueError):
+                export_pages_to_images(self.pages, str(self.root), max_workers=workers)
         with self.assertRaises(ValueError):
             studio_pages({}, [{"id": "unknown", "rotation": 0}])
 

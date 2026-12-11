@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import threading
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
 from dataclasses import dataclass
 from itertools import groupby
@@ -359,27 +360,53 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
 
 
 def export_pages_to_images(pages: list[PageItem], output_dir: str, fmt="png",
-                           dpi=150, *, emit=None) -> dict:
+                           dpi=150, *, emit=None, max_workers: int | None = None) -> dict:
     _validate(pages)
     if fmt not in ("png", "jpg") or dpi not in (150, 200, 300) or not str(output_dir).strip():
         raise ValueError("Tùy chọn xuất ảnh không hợp lệ.")
+    if max_workers is not None and (type(max_workers) is not int or max_workers < 1):
+        raise ValueError("Tùy chọn xuất ảnh không hợp lệ.")
+    workers = max(1, min(len(pages), max_workers or min(4, os.cpu_count() or 2)))
+    pad = max(3, len(str(len(pages))))
     root = Path(output_dir).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
-    stem = Path(pages[0].source_path).stem
+    name = Path(pages[0].source_path).stem
     with TemporaryDirectory(dir=root) as tmp:
         folder = Path(tmp) / "pages"
         folder.mkdir()
-        for i, item in enumerate(pages, 1):
+
+        def _render_one(i, item):
             source = Path(item.source_path).absolute()
             if item.kind == "pdf":
                 n = str(item.source_page)
-                _run("pdftoppm", "-f", n, "-l", n, "-singlefile", "-r", str(dpi),
-                     "-png", source, Path(tmp) / "render")
-                source = Path(tmp) / "render.png"
-            with _image(source, item.rotation) as img:
-                img.save(folder / f"page-{i:03}.{fmt}", dpi=(dpi, dpi), quality=95)
-            _notify(emit, i, len(pages))
-        target = _publish_directory(folder, root / stem)
+                stem = Path(tmp) / f"render-{i:0{pad}d}"
+                rendered = Path(f"{stem}.png")
+                try:
+                    _run("pdftoppm", "-f", n, "-l", n, "-singlefile", "-r", str(dpi),
+                         "-png", source, stem)
+                    img = _image(rendered, item.rotation)
+                finally:
+                    rendered.unlink(missing_ok=True)
+            else:
+                img = _image(source, item.rotation)
+            with img:
+                img.save(folder / f"page-{i:0{pad}d}.{fmt}", dpi=(dpi, dpi), quality=95)
+
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = []
+            completed = 0
+            try:
+                for i, item in enumerate(pages, 1):
+                    futures.append(executor.submit(_render_one, i, item))
+                for future in as_completed(futures):
+                    future.result()
+                    completed += 1
+                    _notify(emit, completed, len(pages))
+            except BaseException:
+                for future in futures:
+                    future.cancel()
+                raise
+        target = _publish_directory(folder, root / name)
         return dict(dir=str(target), count=len(pages), format=fmt)
 
 
