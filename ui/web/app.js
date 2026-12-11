@@ -6,6 +6,7 @@ const send = (action, data = {}) =>
 const icons = {
   studio: "M5 2h9l5 5v15H5ZM14 2v6h5M8 13h8M8 17h5",
   media: "M3 4h18v16H3ZM3 16l5-5 4 4 3-3 6 6M17 8h.01",
+  ocr: "M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5m4-7h10M7 12h10m-10 3h7",
   drive: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   chat: "M4 4h16v13H9l-5 4Z M8 9h8 M8 13h5",
   mouse: "M5 9a7 7 0 0 1 14 0v6a7 7 0 0 1-14 0Z M12 3v6",
@@ -173,6 +174,7 @@ function navigate(view) {
   if (lastState && model) render(lastState);
   if (view === "drop") localDrop.flush();
   if (view === "media") mediaStudio.flush();
+  if (view === "ocr") screenOcr.flush();
   if (view === "drive") flushDriveDetails();
   if (view === "studio") flushStudioLanguage();
   if (view === "log") {
@@ -337,6 +339,7 @@ function applyLanguage() {
     driveRecentDirty = studioLanguageDirty = true;
     localDrop.refreshI18n();
     mediaStudio.refreshI18n();
+    screenOcr.refreshI18n();
   }
   syncDefaultRuleCopy();
   highlights();
@@ -717,8 +720,9 @@ function buildCommands() {
     run,
   });
   const actions = (key, run) => command("cmdGroupActions", key, run);
-  const commands = all(".glass-dock [data-view]").map(tab =>
-    command("cmdGroupNav", tab.dataset.i18n, () => navigate(tab.dataset.view)));
+  const commands = all("[data-view]").map(tab =>
+    command("cmdGroupNav", tab.dataset.view === "ocr" ? "cmdGoOcr" : tab.dataset.i18n,
+      () => navigate(tab.dataset.view)));
   commands.push(actions("cmdToggleChat", () => send("toggle", {key: "chat"})));
   if (lastState?.chat?.running) {
     commands.push(actions(lastState.chat.paused ? "cmdResumeChat" : "cmdPauseChat", () => send("pause_chat")));
@@ -734,6 +738,8 @@ function buildCommands() {
     actions("cmdRunMedia", () => mediaStudio.open("mediaRun")),
     actions("mediaToDrop", () => mediaStudio.open("mediaToDrop")),
     actions("mediaToStudio", () => mediaStudio.open("mediaToStudio")),
+    actions("cmdOcrSnip", () => screenOcr.open("ocrSnip")),
+    actions("cmdOcrClipboard", () => screenOcr.open("ocrClipboard")),
   );
   if (model) {
     commands.push(
@@ -948,6 +954,9 @@ window.receive = (event, data) => {
   if (event === "drop") localDrop.receive(data);
   if (event === "media") mediaStudio.receive(data);
   if (event === "media_notice") return window.receive("notice", I18N.t(data));
+  if (event === "ocr") screenOcr.receive(data);
+  if (event === "ocr_notice") return window.receive("notice", I18N.t(data));
+  if (event === "ocr_show") navigate(data);
   if (event === "form") form(data);
   if (event === "state" && model) render(data);
   if (event === "niri_windows" && model) renderNiriWindows(data);
@@ -1001,6 +1010,7 @@ document.addEventListener("keydown", e => {
   else if (key === "4") navigate("studio");
   else if (key === "5") navigate("drop");
   else if (key === "6") navigate("media");
+  else if (key === "7") navigate("ocr");
   else if (key === "enter" && current === "studio") $("#makePdf").click();
   else if (key === "l") navigate(current === "log" ? previous : "log");
   else if (key === "enter" && current === "drive") $("#download").click();
@@ -1013,6 +1023,7 @@ document.addEventListener("keydown", e => {
 const pdfStudio = createStudio(send, navigate);
 const localDrop = createLocalDrop(send, navigate, () => current === "drop");
 const mediaStudio = createMediaStudio(send, navigate, () => current === "media");
+const screenOcr = createScreenOcr(send, navigate, () => current === "ocr");
 I18N.apply(document);
 requestAnimationFrame(() => updateDockIndicator(true));
 send("ready");

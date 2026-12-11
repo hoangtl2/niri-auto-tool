@@ -99,9 +99,14 @@ class BridgeTests(unittest.TestCase):
             "clickIntervalMs", "clickJitterMs", "clickDelaySec", "clickMaxClicks",
             "autoStopMin", "stateWindowPaused",
         })
-        # Native Media Studio snapshots and notices send translation keys.
-        media = (web.parent / "media.py").read_text(encoding="utf-8")
-        parser.keys.update(re.findall(r'"(media[A-Z]\w+)"', media))
+        # Native tool snapshots and notices send translation keys.
+        for tool in ("media", "ocr"):
+            native = (web.parent / f"{tool}.py").read_text(encoding="utf-8")
+            parser.keys.update(re.findall(rf'"({tool}[A-Z]\w+)"', native))
+        parser.keys.update({
+            "cmdGoOcr", "cmdOcrSnip", "cmdOcrClipboard", "ocrPreviewUnavailable",
+            "ocrLangBoth", "ocrLangVi", "ocrLangEn",
+        })
         self.assertTrue(parser.keys)
         dictionaries = {}
         for locale in ("vi", "en"):
@@ -135,6 +140,126 @@ class BridgeTests(unittest.TestCase):
         self.assertIn('view === "media") mediaStudio.flush()', app)
         self.assertIn('actions("cmdPickMedia", () => mediaStudio.open("mediaAdd"))', app)
         self.assertIn('actions("cmdRunMedia", () => mediaStudio.open("mediaRun"))', app)
+
+    def test_ocr_dock_and_shortcut_wiring(self):
+        web = Path(__file__).resolve().parents[1] / "ui" / "web"
+        html = (web / "index.html").read_text()
+        app = (web / "app.js").read_text()
+        dock = re.search(r'<nav class="glass-dock".*?</nav>', html, re.S)[0]
+        self.assertEqual(len(re.findall(r"<button data-view=", dock)), 8)
+        self.assertRegex(dock, r'<button data-view="ocr"[^>]*aria-keyshortcuts="Control\+7"')
+        self.assertIn('data-icon="ocr"', dock)
+        self.assertRegex(html, r'<button id="helpTrigger"[^>]*data-view="help"')
+        self.assertIn('<article id="ocr" class="view" hidden>', html)
+        self.assertIn('data-i18n="scOcr"', html)
+        self.assertLess(html.index('src="ocr.js"'), html.index('src="app.js"'))
+        self.assertIn('key === "7") navigate("ocr")', app)
+        self.assertIn('() => current === "ocr"', app)
+        self.assertIn('view === "ocr") screenOcr.flush()', app)
+        self.assertIn('actions("cmdOcrSnip", () => screenOcr.open("ocrSnip"))', app)
+        self.assertIn('actions("cmdOcrClipboard", () => screenOcr.open("ocrClipboard"))', app)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_ocr_defers_render_preserves_edits_and_sends_actions(self):
+        web = Path(__file__).resolve().parents[1] / "ui" / "web"
+        code = (web / "ocr.js").read_text() + """
+const assert = require("node:assert/strict");
+const element = () => ({
+  children: [], dataset: {}, textContent: "", value: "", attributes: {},
+  append(...nodes) { this.children.push(...nodes); },
+  replaceChildren(...nodes) { this.children = nodes; },
+  setAttribute(name, value) { this.attributes[name] = value; },
+  removeAttribute(name) { delete this[name]; },
+  click() { if (!this.disabled) this.onclick?.(); },
+});
+const elements = new Map();
+const get = id => {
+  if (!elements.has(id)) elements.set(id, element());
+  return elements.get(id);
+};
+const language = element(), autoCopy = element();
+language.dataset.ocrSetting = "lang";
+autoCopy.dataset.ocrSetting = "auto_copy";
+autoCopy.type = "checkbox";
+global.document = {
+  getElementById: get,
+  querySelectorAll: () => [language, autoCopy],
+  createElement: element,
+};
+let locale = "en";
+global.I18N = {
+  getLang: () => locale,
+  t: (key, vars) => [locale, key, ...Object.values(vars || {})].join(":"),
+};
+let visible = false;
+const sent = [];
+const ocr = createScreenOcr((...args) => sent.push(args), view => {
+  assert.equal(view, "ocr");
+  visible = true;
+  ocr.flush();
+}, () => visible);
+const result = {
+  id: "a", name: "<scan>.png", preview: "niri-thumb://ocr/a.jpg",
+  time: "12:10:00", chars: 8, width: 300, height: 250, text: "OCR text",
+};
+const snap = {
+  result, history: [result], languages: ["eng", "fra"], operation: null, status: "ocrDone", error: "",
+  settings: {lang: "fra", auto_copy: true, save_dir: "/Snips"},
+};
+ocr.receive({...snap, result: {...result, text: "stale"}});
+ocr.receive(snap);
+assert.equal(elements.has("ocrStatus"), false);
+ocr.open("ocrSnip");
+assert.deepEqual(sent.pop(), ["ocr_snip"]);
+assert.equal(get("ocrText").value, "OCR text");
+assert.equal(get("ocrImage").src, result.preview);
+assert.equal(get("ocrDir").value, "/Snips");
+assert.equal(language.value, "fra");
+assert.deepEqual(language.children.map(option => option.value), ["vie+eng", "vie", "eng", "fra"]);
+assert.equal(autoCopy.checked, true);
+autoCopy.checked = false;
+autoCopy.onchange();
+assert.deepEqual(sent.pop(), ["edit", {section: "ocr", key: "auto_copy", value: false}]);
+
+get("ocrText").value = "Edited 😀";
+get("ocrText").oninput();
+assert.equal(get("ocrCount").textContent, "en:ocrCounts:8:2");
+get("ocrCopy").click();
+assert.deepEqual(sent.pop(), ["ocr_copy", {text: "Edited 😀"}]);
+get("ocrTextToDrop").click();
+assert.deepEqual(sent.pop(), ["ocr_send_to_drop", {text: "Edited 😀"}]);
+ocr.receive({...snap, operation: "snip", status: "ocrRecognizing"});
+assert.equal(get("ocrSnip").disabled, true);
+assert.equal(get("ocrReocr").disabled, true);
+get("ocrCancel").click();
+assert.deepEqual(sent.pop(), ["ocr_cancel"]);
+assert.equal(get("ocrText").value, "Edited 😀");
+const historyButton = get("ocrHistory").children[0].children[0];
+assert.equal(historyButton.attributes["aria-pressed"], "true");
+assert.equal(historyButton.children[1].children[0].textContent, "<scan>.png");
+historyButton.click();
+assert.deepEqual(sent.pop(), ["ocr_select_history", {id: "a"}]);
+
+visible = false;
+locale = "vi";
+ocr.refreshI18n();
+ocr.receive({...snap, result: {...result, id: "b", text: "New text"}});
+assert.equal(get("ocrText").value, "Edited 😀");
+assert.equal(get("ocrStatus").textContent, "en:ocrRecognizing");
+visible = true;
+ocr.flush();
+assert.equal(get("ocrText").value, "New text");
+assert.equal(get("ocrStatus").textContent, "vi:ocrDone");
+for (const [id, action] of [
+  ["ocrClipboard", "ocr_clipboard"], ["ocrReocr", "ocr_reocr"], ["ocrPickDir", "ocr_pick_dir"],
+  ["ocrToMedia", "ocr_send_to_media"], ["ocrToStudio", "ocr_send_to_studio"],
+  ["ocrSnipToDrop", "ocr_send_snip_to_drop"], ["ocrClear", "ocr_clear_history"],
+]) {
+  get(id).click();
+  assert.deepEqual(sent.pop(), [action]);
+}
+"""
+        subprocess.run(["node", "-"], input=code, text=True, check=True)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_media_defers_render_and_sends_actions(self):
@@ -285,7 +410,7 @@ assert.deepEqual(sent.pop(), ["media_send_to_studio"]);
 
 
 class LowMemoryWindowTests(unittest.TestCase):
-    def test_media_initial_snapshot_routing_and_cleanup(self):
+    def test_media_and_ocr_initial_snapshots_routing_and_cleanup(self):
         from ui.window import MainWindow
 
         win = MainWindow.__new__(MainWindow)
@@ -293,6 +418,7 @@ class LowMemoryWindowTests(unittest.TestCase):
         win.studio = Mock(operation=None, sources={})
         win.studio.restore_payload.return_value = []
         win.media = Mock()
+        win.ocr = Mock()
         win.drop = Mock()
         win.drive = Mock()
         win._show_drop_on_ready = False
@@ -307,14 +433,25 @@ class LowMemoryWindowTests(unittest.TestCase):
         win._web_signals = ()
         win.handle({"action": "init"})
         win.media.push_state.assert_called_once_with()
+        win.ocr.push_state.assert_called_once_with()
         data = {"action": "media_cancel"}
         win.handle(data)
         win.media.handle.assert_called_once_with(data)
+        data = {"action": "ocr_cancel"}
+        win.handle(data)
+        win.ocr.handle.assert_called_once_with(data)
+        win.cfg = AppConfig()
+        with patch("ui.window.GLib.timeout_add", return_value=0):
+            win.handle({"action": "edit", "section": "ocr", "key": "lang", "value": "eng"})
+        self.assertEqual(win.cfg.ocr.lang, "eng")
+        win.drop.set_lang.assert_not_called()
+        self.assertEqual(win.ocr.push_state.call_count, 2)
         win.shutdown()
         win.shutdown()
         win.media.cleanup.assert_called_once_with()
+        win.ocr.cleanup.assert_called_once_with()
 
-    def test_native_drop_routes_to_media_view(self):
+    def test_native_drop_routes_to_media_and_ocr_views(self):
         from ui.studio import Studio
 
         win = Mock(web=None, active_view="media")
@@ -323,7 +460,26 @@ class LowMemoryWindowTests(unittest.TestCase):
         files = Mock(get_files=Mock(return_value=[Mock(get_path=Mock(return_value="/tmp/image.png"))]))
         self.assertTrue(studio.drop(None, files, 0, 0))
         win.media.add_paths.assert_called_once_with(["/tmp/image.png"])
+        win.active_view = "ocr"
+        self.assertTrue(studio.drop(None, files, 0, 0))
+        win.ocr.add_paths.assert_called_once_with(["/tmp/image.png"])
         studio.load.assert_not_called()
+
+    def test_close_in_background_while_ocr_runs(self):
+        from ui.window import MainWindow
+
+        win = Mock(cfg=AppConfig())
+        win.cfg.background = True
+        win.studio.operation = win.media.operation = None
+        win.drive.is_running = win.drop.is_running = False
+        win.ocr.is_running = True
+        win.busy.return_value = False
+        with patch("ui.window.save_config") as save:
+            self.assertTrue(MainWindow.close_request(win, win))
+        save.assert_called_once_with(win.cfg)
+        win.set_visible.assert_called_once_with(False)
+        win.hibernate_ui.assert_called_once_with()
+        win.shutdown.assert_not_called()
 
     def test_list_niri_windows_dispatches_on_idle_and_respects_shutdown(self):
         from ui.window import MainWindow
@@ -528,6 +684,7 @@ class LowMemoryWindowTests(unittest.TestCase):
         win.workers = {"chat": Mock(is_running=False), "click": Mock(is_running=False)}
         win.studio = Mock(operation=None)
         win.media = Mock(operation=None)
+        win.ocr = Mock(is_running=False)
         win.drive = Mock(is_running=False)
         win.drop = Mock(is_running=False)
         sig_obj = Mock()

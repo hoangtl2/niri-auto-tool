@@ -1,3 +1,4 @@
+import json
 import shutil
 import signal
 import subprocess
@@ -6,6 +7,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import CancelledError
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -13,6 +15,7 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw, ImageFont
 
 from core import screen_ocr
+from core.config import AppConfig, OcrConfig, load_config, save_config
 from core.screen_ocr import (
     CaptureCancelledError,
     OcrOptions,
@@ -26,6 +29,236 @@ from core.screen_ocr import (
     read_clipboard_image,
     run_ocr_image,
 )
+from ui.bridge import edit, form_state
+
+
+class OcrConfigTests(unittest.TestCase):
+    def test_legacy_and_current_round_trip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text(json.dumps({"chat": {"messages": ["Legacy"]}, "click": {"interval_ms": 150}}))
+            cfg = load_config(path)
+            self.assertEqual(cfg.ocr, OcrConfig())
+            self.assertEqual(cfg.ocr.save_dir, str(Path.home() / "Pictures" / "NiriSnips"))
+            cfg.ocr = OcrConfig(lang="eng+fra", psm=11, preprocess=False, join_lines=True,
+                                auto_copy=False, save_snips=True, save_dir="~/Snips")
+            save_config(cfg, path)
+            loaded = load_config(path)
+            self.assertEqual(loaded.ocr, cfg.ocr)
+            self.assertEqual(loaded.chat.messages, ["Legacy"])
+            self.assertEqual(loaded.click.interval_ms, 150)
+            raw = json.loads(path.read_text())
+            raw["ocr"].update(psm=5, save_snips="true", save_dir="", unknown=1)
+            path.write_text(json.dumps(raw))
+            loaded = load_config(path)
+            self.assertEqual(loaded.ocr, OcrConfig(lang="eng+fra", preprocess=False,
+                                                  join_lines=True, auto_copy=False))
+
+    def test_bridge_edits_validate_and_publish(self):
+        cfg = AppConfig()
+        edit(cfg, "ocr", "lang", "eng")
+        edit(cfg, "ocr", "psm", "7")
+        edit(cfg, "ocr", "auto_copy", False)
+        edit(cfg, "ocr", "save_dir", "~/Captures")
+        self.assertEqual(form_state(cfg)["ocr"], vars(OcrConfig(lang="eng", psm=7, auto_copy=False,
+                                                               save_dir="~/Captures")))
+        self.assertEqual(cfg.lang, "vi")
+        for key, value in (("lang", "eng+-bad"), ("psm", True), ("psm", 7.5), ("psm", 4),
+                           ("preprocess", 0), ("save_dir", "\0"), ("bogus", True)):
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                edit(cfg, "ocr", key, value)
+        self.assertEqual(cfg.ocr, OcrConfig(lang="eng", psm=7, auto_copy=False, save_dir="~/Captures"))
+
+
+class ScreenOcrControllerTests(unittest.TestCase):
+    def setUp(self):
+        from ui import ocr
+
+        self.native = ocr
+        self.events = []
+        self.window = Mock(cfg=AppConfig())
+        self.window.tr.side_effect = lambda vi, en: en
+        self.controller = ocr.ScreenOcrController(self.window)
+        self.controller._checking_languages = True
+        self.addCleanup(self.controller.cleanup)
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.source = self.directory / "sample.png"
+        self.destination = self.directory / "saved"
+        Image.new("RGB", (32, 20), "white").save(self.source)
+        self.window.cfg.ocr.save_dir = str(self.destination)
+        self.capture = Mock(side_effect=self.capture_image)
+        self.recognize = Mock(side_effect=self.recognize_image)
+        for function in ("capture_screen_region", "capture_fullscreen", "read_clipboard_image"):
+            self.enterContext(patch.object(screen_ocr, function, self.capture))
+        self.enterContext(patch.object(screen_ocr, "run_ocr_image", self.recognize))
+        self.enterContext(patch.object(ocr.GLib, "idle_add",
+                                       side_effect=lambda *event: self.events.append(event)))
+
+    def capture_image(self, target, **_hooks):
+        shutil.copyfile(self.source, target)
+        return target
+
+    def recognize_image(self, source, options, **_hooks):
+        return dict(source=str(source), width=32, height=20, text="Read this",
+                    chars=9, words=2, lang=options.lang, psm=options.psm)
+
+    def finish_job(self):
+        self.controller.worker.thread.join(3)
+        self.assertFalse(self.controller.worker.is_running)
+        while self.events:
+            callback, *args = self.events.pop(0)
+            callback(*args)
+
+    def action(self, action, **kwargs):
+        self.controller.handle(dict(action=f"ocr_{action}", **kwargs))
+
+    def test_captures_generate_previews_autocopy_and_save_without_clobbering(self):
+        self.assertIsNone(self.controller._temp)
+        self.window.cfg.ocr.save_snips = True
+        clock = self.enterContext(patch.object(self.native, "datetime"))
+        clock.now.return_value = datetime(2026, 12, 12, 12)
+        for operation in ("snip", "fullscreen", "clipboard"):
+            self.action(operation)
+            self.assertTrue(self.controller.is_running)
+            self.finish_job()
+            self.assertFalse(self.controller.is_running)
+
+        clipboard = self.window.get_clipboard.return_value
+        self.assertEqual(clipboard.set.call_count, 3)
+        clipboard.set.assert_called_with("Read this")
+        self.assertEqual(self.capture.call_count, 3)
+        self.assertEqual([row["capture"] for row in self.controller.history],
+                         ["clipboard", "fullscreen", "snip"])
+        copies = sorted(self.destination.iterdir())
+        self.assertEqual({path.name for path in copies}, {
+            "Snip-20261212-120000.png", "Snip-20261212-120000-1.png", "Snip-20261212-120000-2.png",
+        })
+        for path in copies:
+            self.assertEqual(path.read_bytes(), self.source.read_bytes())
+        for item in self.controller.history:
+            self.assertTrue(item["preview"].startswith("niri-thumb://ocr/"))
+            thumb = self.controller.resolve_thumb_path(f"{item['id']}.jpg")
+            with Image.open(thumb) as preview:
+                self.assertEqual(preview.format, "JPEG")
+
+    def test_file_picker_and_reocr_use_current_options_without_saving(self):
+        self.window.cfg.ocr.save_snips = True
+        self.window.cfg.ocr.auto_copy = False
+        with patch.object(self.native.Gtk, "FileDialog") as factory:
+            dialog = factory.return_value
+            self.action("pick_file")
+            win, cancellable, callback, folder = dialog.open.call_args.args
+        self.assertIs(win, self.window)
+        self.assertIs(cancellable, self.controller._dialogs)
+        dialog.open_finish.return_value.get_path.return_value = str(self.source)
+        callback(dialog, None, folder)
+        self.finish_job()
+        self.assertEqual(self.controller.last_image_path, str(self.source))
+        self.assertEqual(self.controller.current["lang"], "vie+eng")
+        edit(self.window.cfg, "ocr", "lang", "eng")
+        edit(self.window.cfg, "ocr", "psm", 7)
+        self.action("reocr")
+        self.finish_job()
+        self.assertEqual(self.controller.current["lang"], "eng")
+        self.assertEqual(self.controller.current["psm"], 7)
+        self.assertEqual(self.recognize.call_args.args[0], str(self.source))
+        self.assertFalse(self.destination.exists())
+        self.window.get_clipboard.assert_not_called()
+
+    def test_folder_picker_persists_local_folder(self):
+        with patch.object(self.native.Gtk, "FileDialog") as factory, patch.object(self.native, "save_config") as save:
+            self.action("pick_dir")
+            dialog = factory.return_value
+            _, _, callback, folder = dialog.select_folder.call_args.args
+            dialog.select_folder_finish.return_value.get_path.return_value = str(self.directory)
+            callback(dialog, None, folder)
+            save.assert_called_once_with(self.window.cfg)
+        self.assertEqual(self.window.cfg.ocr.save_dir, str(self.directory))
+
+    def test_bridges_use_current_image_and_edited_or_original_text(self):
+        self.action("send_to_drop", text=" ")
+        self.window.emit.assert_called_with("ocr_notice", "ocrNothingToCopy")
+        self.action("send_to_media")
+        self.window.emit.assert_called_with("ocr_notice", "ocrNoImage")
+        self.action("add_paths", paths=[None, "relative.png", str(self.source)])
+        self.finish_job()
+        self.action("copy", text="Edited")
+        self.window.get_clipboard.return_value.set.assert_called_with("Edited")
+        self.action("send_to_drop", text="Edited")
+        self.window.drop.server.add_text.assert_called_once_with("Edited", sender="laptop")
+        self.window.drop.push_state.assert_called_once_with(show=True)
+        self.action("send_to_drop")
+        self.window.drop.server.add_text.assert_called_with("Read this", sender="laptop")
+        self.action("send_snip_to_drop")
+        self.window.drop.share_dropped_paths.assert_called_once_with([str(self.source)])
+        self.action("send_to_media")
+        self.window.media.add_paths.assert_called_once_with([str(self.source)])
+        self.window.emit.assert_called_with("ocr_show", "media")
+        self.action("send_to_studio")
+        self.window.studio.load.assert_called_once_with([str(self.source)])
+        self.source.unlink()
+        self.action("send_snip_to_drop")
+        self.window.emit.assert_called_with("ocr_notice", "ocrNoImage")
+
+    def test_history_caps_at_twenty_and_clear_preserves_active_result(self):
+        for index in range(21):
+            self.action("add_paths", paths=[str(self.source)])
+            self.finish_job()
+            if index == 0:
+                first = f"{self.controller.current['id']}.jpg"
+        self.assertEqual(len(self.controller.history), 20)
+        self.assertIsNone(self.controller.resolve_thumb_path(first))
+        selection = self.controller.history[-1]
+        self.action("select_history", id=selection["id"])
+        self.assertIs(self.controller.current, selection)
+        self.assertEqual(self.controller.last_image_path, selection["image_path"])
+        self.action("clear_history")
+        self.assertEqual(self.controller.history, [])
+        self.assertIs(self.controller.current, selection)
+        self.assertEqual(len(list(Path(self.controller._temp.name).glob("*.jpg"))), 1)
+
+    def test_cancel_busy_job_and_cleanup_cancel_dialogs_and_delete_temp(self):
+        def cancelled(source, options, cancel_event, **_hooks):
+            if not cancel_event.wait(3):
+                raise RuntimeError("Expected OCR cancellation")
+            raise CancelledError()
+
+        self.recognize.side_effect = cancelled
+        self.action("snip")
+        root = Path(self.controller._temp.name)
+        self.action("clipboard")
+        self.window.emit.assert_called_with("ocr_notice", "ocrBusy")
+        self.action("cancel")
+        self.assertEqual(self.controller.status, "ocrCancelling")
+        self.finish_job()
+        self.assertEqual(self.controller.status, "ocrCancelled")
+        self.assertEqual(list(root.iterdir()), [])
+        with patch.object(self.controller.worker, "cancel", wraps=self.controller.worker.cancel) as cancel:
+            self.controller.cleanup()
+            self.controller.cleanup()
+            cancel.assert_called_once_with()
+        self.assertTrue(self.controller._dialogs.is_cancelled())
+        self.assertFalse(root.exists())
+        self.assertTrue(self.source.exists())
+
+    def test_window_ocr_thumbnail_rejects_traversal_and_symlinks(self):
+        from ui.window import MainWindow
+
+        self.action("add_paths", paths=[str(self.source)])
+        self.finish_job()
+        root = Path(self.controller._temp.name)
+        uri = self.controller.current["preview"]
+        name = uri.rsplit("/", 1)[1]
+        self.window.ocr = self.controller
+        (root / ("b" * 32 + ".jpg")).symlink_to(root / name)
+        (root / "unrelated.txt").write_text("private")
+        resolve = lambda value: MainWindow._resolve_thumb(self.window, value)
+        self.assertEqual(resolve(uri), root / name)
+        for bad in (f"../{name}", f"%2e%2e/{name}", f"/{name}", f"{name}/", name.upper(),
+                    "b" * 32 + ".jpg", "c" * 32 + ".jpg", "unrelated.txt"):
+            with self.subTest(bad=bad):
+                self.assertIsNone(resolve("niri-thumb://ocr/" + bad))
+        self.window.studio.resolve_thumb_path.assert_not_called()
 
 
 class OcrOptionsAndTextTests(unittest.TestCase):

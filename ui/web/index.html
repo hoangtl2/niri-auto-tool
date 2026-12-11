@@ -10,6 +10,7 @@
 <script defer src="studio.js"></script>
 <script defer src="drop.js"></script>
 <script defer src="media.js"></script>
+<script defer src="ocr.js"></script>
 <script defer src="palette.js"></script>
 <script defer src="app.js"></script>
 </head>
@@ -31,9 +32,9 @@
       <button data-view="studio" data-i18n="navStudio">PDF Studio</button>
       <button data-view="drop" data-i18n="navDrop">Local Drop</button>
       <button data-view="media" data-i18n="navMedia" aria-keyshortcuts="Control+6"><i data-icon="media" aria-hidden="true"></i></button>
+      <button data-view="ocr" data-i18n="navOcr" aria-keyshortcuts="Control+7"><i data-icon="ocr" aria-hidden="true"></i></button>
       <span class="dock-sep" aria-hidden="true"></span>
       <button data-view="log" data-i18n="navLog">Nhật ký</button>
-      <button data-view="help" data-i18n="navHelp">Niri</button>
     </nav>
 
     <div class="header-right">
@@ -78,6 +79,8 @@
         <button id="glass" class="glass-pill" data-i18n-title="glassTitle">Glass</button>
         <button id="lang" class="glass-pill" data-i18n-title="langTitle">VI</button>
         <label class="bg-switch" data-i18n-title="bgTitle"><input type="checkbox" id="background"><span data-i18n="bgLabel">Chạy ngầm</span></label>
+        <button id="helpTrigger" class="icon-btn" type="button" data-view="help" data-i18n="navHelp"
+                data-i18n-title="shortcutsTitle" data-i18n-aria="shortcutsTitle"><i data-icon="keys" aria-hidden="true"></i></button>
         <button id="quit" class="icon-btn" data-i18n-title="quitTitle" data-i18n-aria="quitTitle"><i data-icon="power"></i></button>
         <button id="close" class="icon-btn" data-i18n-title="closeTitle" data-i18n-aria="closeTitle"><i data-icon="close"></i></button>
       </div>
@@ -586,6 +589,76 @@
       </section>
     </article>
 
+    <article id="ocr" class="view" hidden>
+      <section class="hero glass-panel">
+        <div class="hero-main">
+          <div class="title-row">
+            <h2 data-i18n="navOcr"></h2>
+            <span id="ocrStatus" class="pill" role="status"></span>
+          </div>
+          <div class="hero-actions">
+            <button id="ocrSnip" class="primary" type="button" data-i18n="ocrSnip"></button>
+            <button id="ocrFullscreen" type="button" data-i18n="ocrFullscreen"></button>
+            <button id="ocrClipboard" type="button" data-i18n="ocrClipboard"></button>
+            <button id="ocrPickFile" type="button" data-i18n="ocrPickFile"></button>
+            <button id="ocrCancel" type="button" data-i18n="cancel" disabled></button>
+          </div>
+        </div>
+        <p id="ocrError" class="error" role="alert" hidden></p>
+      </section>
+
+      <div class="ocr-grid">
+        <section class="glass-panel">
+          <h3><span data-i18n="ocrPreview"></span><button id="ocrReocr" type="button" data-i18n="ocrReocr" disabled></button></h3>
+          <div class="ocr-preview">
+            <img id="ocrImage" alt="" hidden>
+            <p id="ocrEmptyImage" class="muted" data-i18n="ocrDropHint"></p>
+          </div>
+          <p id="ocrImageMeta" class="muted" hidden></p>
+          <div class="fields ocr-options">
+            <label><span data-i18n="ocrLanguage"></span><select data-ocr-setting="lang"></select></label>
+            <label><span data-i18n="ocrPsm"></span>
+              <select data-ocr-setting="psm">
+                <option value="3" data-i18n="ocrPsmAuto"></option>
+                <option value="6" data-i18n="ocrPsmBlock"></option>
+                <option value="7" data-i18n="ocrPsmLine"></option>
+                <option value="11" data-i18n="ocrPsmSparse"></option>
+              </select>
+            </label>
+          </div>
+          <div class="ocr-flags">
+            <label class="switch-row"><input type="checkbox" role="switch" data-ocr-setting="preprocess"><span data-i18n="ocrPreprocess"></span></label>
+            <label class="switch-row"><input type="checkbox" role="switch" data-ocr-setting="join_lines"><span data-i18n="ocrJoinLines"></span></label>
+            <label class="switch-row"><input type="checkbox" role="switch" data-ocr-setting="auto_copy"><span data-i18n="ocrAutoCopy"></span></label>
+            <label class="switch-row"><input type="checkbox" role="switch" data-ocr-setting="save_snips"><span data-i18n="ocrSaveSnips"></span></label>
+          </div>
+          <label for="ocrDir" class="drop-dir-label" data-i18n="ocrSaveDir"></label>
+          <div class="actions media-folder">
+            <input id="ocrDir" readonly>
+            <button id="ocrPickDir" type="button" data-i18n="chooseFolder"></button>
+          </div>
+        </section>
+
+        <section class="glass-panel ocr-result">
+          <h3><label for="ocrText" data-i18n="ocrResult"></label><small id="ocrCount" class="muted"></small></h3>
+          <textarea id="ocrText" rows="10" dir="auto" data-i18n-ph="ocrTextPlaceholder"></textarea>
+          <div class="actions">
+            <button id="ocrCopy" type="button" data-i18n="copy" disabled></button>
+            <button id="ocrTextToDrop" type="button" data-i18n="ocrTextToDrop" disabled></button>
+            <button id="ocrSnipToDrop" type="button" data-i18n="ocrSnipToDrop" disabled></button>
+            <button id="ocrToMedia" type="button" data-i18n="ocrToMedia" disabled></button>
+            <button id="ocrToStudio" type="button" data-i18n="ocrToStudio" disabled></button>
+          </div>
+        </section>
+      </div>
+
+      <section class="glass-panel ocr-history">
+        <h3><span data-i18n="ocrHistory"></span><button id="ocrClear" type="button" data-i18n="clear" disabled></button></h3>
+        <p id="ocrEmptyHistory" class="muted" data-i18n="ocrEmptyHistory"></p>
+        <ol id="ocrHistory"></ol>
+      </section>
+    </article>
+
     <article id="log" hidden><section class="glass-panel"><h3><i data-icon="log"></i><span data-i18n="logTitle">Nhật ký hoạt động</span><button id="clear" data-i18n="clear">Xóa</button></h3>
       <input type="search" id="filter" data-i18n-ph="filterPh" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
 
@@ -597,6 +670,7 @@
         <p data-i18n="scStudioUndo">Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y　 Hoàn tác / Làm lại trong PDF Studio</p>
         <p data-i18n="scDrop">Ctrl+5　 Local Drop</p>
         <p data-i18n="scMedia"></p>
+        <p data-i18n="scOcr"></p>
         <p data-i18n="scEnter">Ctrl+Enter　 Bắt đầu / Dừng</p>
         <p data-i18n="scLog">Ctrl+L　 Nhật ký</p>
         <p data-i18n="scPalette"></p>

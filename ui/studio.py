@@ -132,6 +132,8 @@ class Studio:
             self.window.drop.share_dropped_paths(paths, switch_tab=False)
         elif self.window.active_view == "media":
             self.window.media.add_paths(paths)
+        elif self.window.active_view == "ocr":
+            self.window.ocr.add_paths(paths)
         else:
             self.load(paths)
         return True
@@ -164,7 +166,7 @@ class Studio:
         else:
             filters = Gio.ListStore.new(Gtk.FileFilter)
             allowed = Gtk.FileFilter()
-            allowed.set_name("PDF · PNG · JPG · WebP · BMP")
+            allowed.set_name("PDF · PNG · JPG · WebP · BMP · TIFF")
             for suffix in IMAGE_TYPES | {".pdf"}:
                 allowed.add_suffix(suffix[1:])
             filters.append(allowed)

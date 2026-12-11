@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .autoclick import normalize_key_name
 from .media_studio import IMAGE_FORMATS, MEDIA_PRESETS
+from .screen_ocr import OcrOptions
 
 CONFIG_DIR = Path.home() / ".config" / "niri-auto-tool"
 CONFIG_FILE = CONFIG_DIR / "config.json"
@@ -131,12 +132,12 @@ class MediaConfig:
     def update(self, key, value):
         if key in MEDIA_LIMITS:
             lo, hi = MEDIA_LIMITS[key]
-            value = _media_integer(value)
+            value = _config_integer(value)
             if not lo <= value <= hi:
                 raise ValueError(f"{key}: {lo}–{hi}")
         elif key in MEDIA_CHOICES:
             if key == "media_max_height":
-                value = _media_integer(value)
+                value = _config_integer(value)
             if not isinstance(value, (str, int)) or value not in MEDIA_CHOICES[key]:
                 raise ValueError(key)
         elif key == "output_dir":
@@ -150,7 +151,7 @@ class MediaConfig:
         setattr(self, key, value)
 
 
-def _media_integer(value):
+def _config_integer(value):
     if type(value) not in (int, float, str):
         raise ValueError("Expected an integer")
     try:
@@ -160,6 +161,30 @@ def _media_integer(value):
     if isinstance(value, float) and (not math.isfinite(value) or number != value):
         raise ValueError("Expected an integer")
     return number
+
+
+@dataclass
+class OcrConfig:
+    lang: str = "vie+eng"
+    psm: int = 3
+    preprocess: bool = True
+    auto_copy: bool = True
+    join_lines: bool = False
+    save_snips: bool = False
+    save_dir: str = field(default_factory=lambda: str(Path.home() / "Pictures" / "NiriSnips"))
+
+    def update(self, key, value):
+        if key == "lang":
+            OcrOptions(lang=value).validate()
+        elif key == "psm":
+            value = _config_integer(value)
+            OcrOptions(psm=value).validate()
+        elif key == "save_dir":
+            if not isinstance(value, str) or not value.strip() or "\0" in value:
+                raise ValueError(key)
+        elif key not in ("preprocess", "auto_copy", "join_lines", "save_snips") or type(value) is not bool:
+            raise ValueError(key)
+        setattr(self, key, value)
 
 
 @dataclass
@@ -216,13 +241,15 @@ class AppConfig:
     studio: StudioConfig = field(default_factory=StudioConfig)
     drop: DropConfig = field(default_factory=DropConfig)
     media: MediaConfig = field(default_factory=MediaConfig)
+    ocr: OcrConfig = field(default_factory=OcrConfig)
 
     def __init__(self, chat=None, click=None, *, presets=None, active_preset="Default",
-                 gdrive=None, studio=None, drop=None, media=None):
+                 gdrive=None, studio=None, drop=None, media=None, ocr=None):
         self.gdrive = gdrive or GDriveConfig()
         self.studio = studio if studio is not None else StudioConfig()
         self.drop = drop if drop is not None else DropConfig()
         self.media = media if media is not None else MediaConfig()
+        self.ocr = ocr if ocr is not None else OcrConfig()
         self.presets = presets or {"Default": Preset(chat or ChatConfig(), click or ClickConfig())}
         self.active_preset = active_preset if active_preset in self.presets else next(iter(self.presets))
 
@@ -322,11 +349,13 @@ def load_config(path: Path = CONFIG_FILE) -> AppConfig:
                 cfg.drop.save_dir = save_dir
             cfg.drop.require_pin = drop.get("require_pin") is True
             cfg.drop.approve_clients = drop.get("approve_clients") is True
-        media = raw.get("media")
-        if isinstance(media, dict):
-            for key, value in media.items():
+        for section in ("media", "ocr"):
+            settings = raw.get(section)
+            if not isinstance(settings, dict):
+                continue
+            for key, value in settings.items():
                 try:
-                    cfg.media.update(key, value)
+                    getattr(cfg, section).update(key, value)
                 except ValueError:
                     continue
         if "presets" not in raw:

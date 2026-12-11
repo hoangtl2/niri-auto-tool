@@ -16,7 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 COMPRESS = {"none", "screen", "ebook", "printer"}
 SCAN_FILTERS = {"none", "grayscale", "clean_scan"}
 A4_150 = (1240, 1754)

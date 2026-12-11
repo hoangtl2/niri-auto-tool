@@ -1,5 +1,5 @@
 MODE: CODEX_LEAD
-NEW_TOOLS_CREATED: 1/4
+NEW_TOOLS_CREATED: 2/4
 
 # Niri Auto Tool — v2 Evolution Progress
 
@@ -38,7 +38,7 @@ NEW_TOOLS_CREATED: 1/4
 
 ## Round 6 — New Tool #2: Screen OCR & Quick Snip (NEW_TOOLS_CREATED -> 2/4)
 - [x] DONE 6.1 Wayland snip/fullscreen/clipboard OCR backend (grim + slurp + tesseract)
-- [ ] 6.2 Liquid Glass OCR UI + Re-OCR + history + tool bridges
+- [x] DONE 6.2 Liquid Glass OCR UI + Re-OCR + history + tool bridges
 
 ## Audit 2 (After Round 6)
 - [ ] A2 Full audit: RAM/perf check, 8-tab Dock & Liquid Glass polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update

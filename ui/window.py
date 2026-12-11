@@ -31,6 +31,7 @@ from core.vesktop_cdp import (
 from .studio import Studio
 from .drop import LocalDropController
 from .media import MediaStudioController
+from .ocr import ScreenOcrController
 from .bridge import edit, form_state, script
 from .notify import send_desktop_notification
 from .telemetry import preview, progress, clock
@@ -52,10 +53,8 @@ def build_low_memory_webview(message_handler, policy_handler, recover_handler, t
 
     context = WebKit.WebContext(memory_pressure_settings=pressure)
     def serve_thumb(request):
-        uri = request.get_uri()
-        name = uri.split("?", 1)[0].removeprefix("niri-thumb://").removesuffix("/")
         try:
-            result = thumb_resolver(name) if thumb_resolver else None
+            result = thumb_resolver(request.get_uri()) if thumb_resolver else None
             if isinstance(result, bytes):
                 stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(result))
                 length = len(result)
@@ -151,12 +150,17 @@ class MainWindow(Adw.ApplicationWindow):
         self.studio = Studio(self)
         self.drop = LocalDropController(self)
         self.media = MediaStudioController(self)
+        self.ocr = ScreenOcrController(self)
         self._mount_webview()
         self.connect("notify::is-active", self._on_active_changed)
         self.connect("close-request", self.close_request)
         self.poll = GLib.timeout_add_seconds(6, self.refresh)
 
-    def _resolve_thumb(self, name: str) -> bytes | Path | None:
+    def _resolve_thumb(self, uri: str) -> bytes | Path | None:
+        name = uri.split("?", 1)[0].removeprefix("niri-thumb://")
+        if name.startswith("ocr/"):
+            return self.ocr.resolve_thumb_path(name.removeprefix("ocr/"))
+        name = name.removesuffix("/")
         if name.startswith("drop/"):
             return self.drop.resolve_thumb_bytes(name)
         return self.studio.resolve_thumb_path(name)
@@ -316,6 +320,7 @@ class MainWindow(Adw.ApplicationWindow):
                 self.emit("history", list(self.logs))
                 self.drop.push_state(show=self._show_drop_on_ready)
                 self.media.push_state()
+                self.ocr.push_state()
                 self._show_drop_on_ready = False
                 self.refresh()
                 if self.busy():
@@ -332,6 +337,9 @@ class MainWindow(Adw.ApplicationWindow):
             elif action.startswith("media_"):
                 self.media.handle(data)
                 return
+            elif action.startswith("ocr_"):
+                self.ocr.handle(data)
+                return
             elif action in ("drive", "cancel", "identify", "open", "paste"):
                 self.drive_action(data)
             elif action == "rule":
@@ -340,13 +348,15 @@ class MainWindow(Adw.ApplicationWindow):
                 edit(self.cfg, data["section"], data["key"], data["value"], data.get("id"))
                 if data["section"] == "media":
                     self.media.push_state()
+                elif data["section"] == "ocr":
+                    self.ocr.push_state()
                 if data["key"] == "background" and not self.cfg.background:
                     self._cancel_idle_hibernate()
                 if data["key"] == "messages":
                     self.emit("preview", [data.get("id"), preview(data["value"])])
                 if data["key"] in ("glass", "theme"):
                     self.appearance()
-                if data["key"] == "lang":
+                if data["section"] == "app" and data["key"] == "lang":
                     self.drop.set_lang(self.cfg.lang)
                 if data["key"] == "cdp_port":
                     self.channel = ""
@@ -813,6 +823,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.closing = True
         self.studio.cleanup()
         self.media.cleanup()
+        self.ocr.cleanup()
         self.drive.stop()
         self.drop.stop()
         for source in (self.timer, self.poll, self.pending):
@@ -840,7 +851,7 @@ class MainWindow(Adw.ApplicationWindow):
     def close_request(self, _window):
         if self.cfg.background and (
             self.studio.operation or self.media.operation or self.drive.is_running
-            or self.drop.is_running or self.busy()
+            or self.drop.is_running or self.ocr.is_running or self.busy()
         ):
             save_config(self.cfg)
             self.set_visible(False)
