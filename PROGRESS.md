@@ -175,4 +175,17 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 36.1 Refine custom switches, inputs, disabled states & Matcha Light contrast in `ui/web/style.css`
 
 ## Audit 12 (After Round 36)
-- [ ] A12 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+- [x] DONE A12 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 37 — Idle Callback Return Hygiene & Window Lifecycle Guards
+- [ ] 37.1 Ensure `GLib.idle_add` callbacks in `ui/window.py` (`drive_event`, `event`, `log`, `publish`) and `ui/studio.py` (`_prune_thumbs`) return `False` explicitly + tests
+- [ ] 37.2 Audit `ui/window.py` timer/polling/hibernation closing guards & error recovery edge cases
+
+## Round 38 — Frontend DOM Write Guards for Chat Rules, Drive & Studio Preview
+- [ ] 38.1 Guard redundant DOM writes in `ui/web/app.js` (`renderChannelLock`, `renderGuard`, `renderRules`, `renderDrive`) and `ui/web/studio.js` (`updatePreview`, `updateBadges`, `renderStatusAndMessage`)
+
+## Round 39 — Liquid Glass Popover, Help & Dialog Contrast Polish
+- [ ] 39.1 Polish popover panel, dialog/toast rim highlights, help card borders & Matcha Light contrast in `ui/web/style.css`
+
+## Audit 13 (After Round 39)
+- [ ] A13 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
