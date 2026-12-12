@@ -1458,9 +1458,11 @@ class LocalDropServer:
                         try:
                             total = int(raw_len or "")
                         except ValueError:
+                            self.close_connection = True
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
                             return
                         if total < 0:
+                            self.close_connection = True
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
                             return
 
@@ -1475,6 +1477,7 @@ class LocalDropServer:
                                 self._stream_file(self.rfile, stream, "upload", dest.name, total)
                         except Exception as exc:
                             dest.unlink(missing_ok=True)
+                            self.close_connection = True
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                             return
 
@@ -1532,7 +1535,7 @@ class LocalDropServer:
                             if not live or reason:
                                 self._forbidden(reason)
                                 return
-                        except ValueError as exc:
+                        except (ValueError, RecursionError) as exc:
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                             return
                         self._send_json(HTTPStatus.OK, payload)

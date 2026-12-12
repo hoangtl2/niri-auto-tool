@@ -472,13 +472,26 @@ class LocalDropServerTests(unittest.TestCase):
         with opener.open(url, timeout=2) as response:
             self.assertEqual(json.load(response), payload)
 
-        for body in (b"", b"{}", b'{"text":""}', b'{"text":"  "}', b"[]", b"x" * 131073):
+        nested = b'{"a":' * 1100 + b"1" + b"}" * 1100
+        for body in (b"", b"{}", b'{"text":""}', b'{"text":"  "}', b"[]", b"x" * 131073, nested):
             with self.subTest(body=body[:30]):
                 with self.assertRaises(urllib.error.HTTPError) as ctx:
                     opener.open(url, data=body, timeout=2)
                 with ctx.exception as response:
                     self.assertEqual(response.code, 400)
         self.assertEqual(self.server.snapshot()["clipboard"], payload)
+
+        import http.client
+        parsed = urllib.parse.urlsplit(self.base)
+        for bad_len in ("invalid", "-5"):
+            conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=2)
+            try:
+                conn.request("POST", "/api/upload", headers={"X-Drop-Token": self.server.token,
+                                                            "Content-Length": bad_len})
+                resp = conn.getresponse()
+                self.assertEqual(resp.status, 400)
+            finally:
+                conn.close()
 
         self.server.clear_history()
         with opener.open(url, timeout=2) as response:

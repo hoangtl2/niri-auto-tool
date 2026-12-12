@@ -280,9 +280,9 @@ class _CdpSession:
         return self
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
-        if self._ws is not None:
-            await self._ws.close()
-            self._ws = None
+        ws, self._ws = self._ws, None
+        if ws is not None:
+            await ws.close()
 
     async def call(self, method: str, params: dict | None = None, timeout: float = 8.0) -> dict:
         if self._ws is None:

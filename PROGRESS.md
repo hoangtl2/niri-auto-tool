@@ -87,7 +87,7 @@ NEW_TOOLS_CREATED: 4/4
 
 ## Round 16 — Core Robustness, Drive & Network/CDP Memory Depth
 - [x] DONE 16.1 Harden Drive PDF page-image handling & PDF Studio corrupted-input/unlock feedback
-- [ ] 16.2 Harden Local Drop HTTP payload bounds & Vesktop CDP reconnect/resource cleanup
+- [x] DONE 16.2 Harden Local Drop HTTP payload bounds & Vesktop CDP reconnect/resource cleanup
 
 ## Round 17 — UI Smoothness, State Diffing & Keyboard Ergonomics
 - [ ] 17.1 Zero-churn state diffing & cached DOM updates in `renderHero`, `renderRules` & `ocr` settings

@@ -516,6 +516,18 @@ class TestVesktopCdp(unittest.TestCase):
         self.assertTrue(loop.is_closed())
         self.assertIsNone(cdp._active_client("localhost", 1234))
 
+    def test_cdp_session_aexit_clears_ws_even_when_close_raises(self):
+        import asyncio
+
+        session = cdp._CdpSession("ws://local")
+        ws = MagicMock()
+        ws.close = AsyncMock(side_effect=OSError("boom"))
+        session._ws = ws
+        with self.assertRaises(OSError):
+            asyncio.run(session.__aexit__(None, None, None))
+        ws.close.assert_awaited_once()
+        self.assertIsNone(session._ws)
+
     def test_compute_next_delay_bounds(self) -> None:
         for _ in range(30):
             d = compute_next_delay(15.0, 2.0)
