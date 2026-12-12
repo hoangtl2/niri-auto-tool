@@ -632,7 +632,8 @@ assert.equal(stopMotionCalls, 2);
         self.assertIn("background: var(--tint);", rule(('#ocrHistory button[aria-pressed="true"]',)))
         self.assertIn("border-radius: 6px;", rule(("#ocrHistory img",)))
         self.assertIn("transition:", rule((".sheetTools button",)))
-        for selector in (".ruleName", ".token-row button", ".preview"):
+        for selector in (".ruleName", ".token-row button", ".preview", ".glass-dock button",
+                         ".glass-pill", "#profiles button", ".icon-btn"):
             self.assertIn("transition:", rule((selector,)))
         self.assertIn("box-shadow: inset 0 1px 0 var(--specular);", rule((".drop-thumb",)))
 

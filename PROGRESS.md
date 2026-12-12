@@ -159,7 +159,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 32.1 Audit `ui/web/vault.js` and `ui/web/niri_hub.js` DOM write guards, focus preservation & empty-state ergonomics
 
 ## Round 33 — Liquid Glass Motion, Print/Scroll & Theme Contrast Polish
-- [ ] 33.1 Polish Matcha Light & dark-theme hairline contrast, scrollbars and interactive states across remaining controls
+- [x] DONE 33.1 Polish Matcha Light & dark-theme hairline contrast, scrollbars and interactive states across remaining controls
 
 ## Audit 11 (After Round 33)
 - [ ] A11 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update

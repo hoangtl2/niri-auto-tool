@@ -263,6 +263,7 @@ body.solid .glass-dock {
   font-size: 12.5px;
   font-weight: 550;
   white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 .glass-dock button:hover:not(:disabled) {
@@ -313,6 +314,7 @@ body.solid .glass-dock {
   font-size: 12px;
   font-weight: 550;
   cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.12s ease;
 }
 
 .glass-pill:hover { border-color: var(--border-strong); background: var(--surface-2); }
@@ -368,6 +370,7 @@ body.solid .glass-dock {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 #profiles button:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
 #profiles button.active {
@@ -427,6 +430,7 @@ dd { margin: 1px 0 0; font-weight: 550; font-size: 12px; overflow: hidden; text-
   background: transparent;
   border-color: transparent;
   color: var(--muted);
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
 }
 
 .icon-btn:hover:not(:disabled) {
