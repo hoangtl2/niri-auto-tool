@@ -120,3 +120,28 @@ with samples at 3, 12 and 30 s and five seconds of settling after each wake.
 The separate lifecycle workload exercises 20 loopback Drop server lifetimes,
 OCR cancel and controller shutdown against live stand-in processes. Smoke
 verified two server lifetimes and reaping all four children.
+
+## GTK and WebKit qualification, original tree
+
+Five alternating Weston runs per request, 27 clicks each. All 810
+navigations and 30 explicit wake checks passed. Times and PSS are medians
+across runs. Tab latency is the median of the five within-run p95s.
+Sleep here is at three seconds. CPU is percent of a single core.
+
+| Requested | Actual GSK | Start MiB | Idle MiB | Sleep MiB | Interactive ms | Switch CPU % | Idle CPU % | Tab p95 ms | Wake ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| default | GL | 474.3 | 483.2 | 291.2 | 1442.3 | 53.6 | 19.9 | 68.6 | 583.8 |
+| cairo | Cairo | 351.2 | 362.5 | 168.0 | 1087.4 | 25.1 | 4.2 | 70.6 | 619.0 |
+| gl | GL | 452.9 | 460.6 | 266.5 | 1343.0 | 52.4 | 18.1 | 69.2 | 606.9 |
+| vulkan | GL | 477.9 | 481.9 | 287.5 | 1450.4 | 52.6 | 21.7 | 68.7 | 587.0 |
+| never | GL | 380.3 | 387.1 | 302.6 | 1377.8 | 34.1 | 4.6 | 58.0 | 499.1 |
+| cairo-never | Cairo | 249.6 | 252.0 | 167.9 | 990.7 | 19.9 | 2.0 | 60.0 | 521.6 |
+
+The Vulkan surface had no supported image format and fell back to GL.
+NEVER requests WebKit software compositing only. Cairo plus NEVER reduced
+idle PSS by 47.8%, switching CPU by 62.8% and tab p95 by 12.5%
+relative to default here. WebKitWebProcess exited at sleep in all runs.
+The main GTK process and network helpers remained. Three-second sleep PSS
+still exceeds 150 MiB. These results justify an opt-in experiment only.
+Native Niri hardware, real keyboard/pointer input and GPU allocations are
+outside this seatless Weston run. No change to the system default.
