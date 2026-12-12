@@ -609,6 +609,13 @@ assert.equal(stopMotionCalls, 2);
         self.assertIn("backdrop-filter: none;", toast_disabled)
         self.assertIn("border: 1px solid var(--border);", rule((".preview-stage",)))
         self.assertIn("transition:", rule((".preview-chip",)))
+        dropzone_rule = rule((".media-dropzone",))
+        self.assertIn("box-shadow: inset 0 1px 0 var(--specular);", dropzone_rule)
+        self.assertIn("transition:", dropzone_rule)
+        self.assertIn("box-shadow: inset 0 1px 0 var(--specular);", rule(("#ocrHistory button",)))
+        self.assertIn("background: var(--tint);", rule(('#ocrHistory button[aria-pressed="true"]',)))
+        self.assertIn("border-radius: 6px;", rule(("#ocrHistory img",)))
+        self.assertIn("transition:", rule((".sheetTools button",)))
 
         reduced_motion = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]
         reduced = rule(("*", "*::before", "*::after", "*::backdrop"), reduced_motion)

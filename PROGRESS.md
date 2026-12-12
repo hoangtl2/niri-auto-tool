@@ -133,7 +133,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 26.1 Eliminate `JSON.stringify` diffing in `ui/web/media.js` & tighten `ui/web/ocr.js` preview/history DOM updates
 
 ## Round 27 — Liquid Glass Contrast, Elevation & Micro-Interaction Polish
-- [ ] 27.1 Refine Media/OCR/Niri/Vault focus rings, active control contrast & reduced-motion transitions across all 5 themes
+- [x] DONE 27.1 Refine Media/OCR/Niri/Vault focus rings, active control contrast & reduced-motion transitions across all 5 themes
 
 ## Audit 9 (After Round 27)
 - [ ] A9 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
