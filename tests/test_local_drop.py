@@ -735,8 +735,28 @@ class ThumbnailTests(unittest.TestCase):
         shared_key = share()
         self.server.clear_history()
         self.assertEqual(list(self.server._thumb_cache), [shared_key])
+        self.server._pin_failures["10.0.0.9"] = drop.deque([1.0, 2.0])
         self.server.stop()
         self.assertFalse(self.server._thumb_cache)
+        self.assertFalse(self.server._pin_failures)
+
+    def test_render_thumbnail_closes_intermediate_pil_images(self):
+        from PIL import ImageOps
+
+        png = self.root / "rgba.png"
+        Image.new("RGBA", (320, 160), (255, 0, 0, 128)).save(png)
+        closed = []
+        orig_close = Image.Image.close
+
+        def spy_close(img):
+            closed.append(id(img))
+            return orig_close(img)
+
+        with patch.object(Image.Image, "close", autospec=True, side_effect=spy_close):
+            with patch.object(ImageOps, "exif_transpose", side_effect=lambda im: im):
+                thumb = drop._render_thumbnail(png)
+        self.assertIsNotNone(thumb)
+        self.assertGreaterEqual(len(set(closed)), 3)
 
     def test_thumbnail_render_in_progress_does_not_repopulate_cache(self):
         path = self.root / "cache.png"

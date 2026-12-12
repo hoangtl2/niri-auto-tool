@@ -77,7 +77,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 13.2 Auto-invert dark-mode screenshots in Screen OCR preprocessing + tests
 
 ## Round 14 — Local Drop & Clipboard Vault Memory & Recovery Hardening
-- [ ] 14.1 Clear Local Drop thumb cache on stop, close thumbnail intermediates & harden Vault recovery/templates
+- [x] DONE 14.1 Clear Local Drop thumb cache on stop, close thumbnail intermediates & harden Vault recovery/templates
 
 ## Round 15 — Auto Chat / Drive / Niri Hub Depth & Liquid Glass Polish
 - [ ] 15.1 Edge-case & ergonomics polish across Auto Chat, Drive, Niri Hub & Liquid Glass micro-interactions

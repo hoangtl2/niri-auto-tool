@@ -41,10 +41,10 @@ class ClipboardVaultTests(unittest.TestCase):
 
     def test_render_snippet_expands_dates_without_breaking_braces(self):
         stamp = datetime(2026, 12, 11, 9, 5, 42)
-        body = "Report {date} {time} ({datetime}) {isodate} json={\"ok\": true} {unknown}"
+        body = "Report {date} {time} ({datetime}) {isodate} {year} {weekday} json={\"ok\": true} {unknown}"
         self.assertEqual(
             render_snippet(body, now=stamp),
-            'Report 2026-12-11 09:05 (2026-12-11 09:05) 2026-12-11T09:05:42 json={"ok": true} {unknown}',
+            'Report 2026-12-11 09:05 (2026-12-11 09:05) 2026-12-11T09:05:42 2026 Friday json={"ok": true} {unknown}',
         )
         with self.assertRaises(ValueError):
             render_snippet(123)
@@ -62,10 +62,12 @@ class ClipboardVaultTests(unittest.TestCase):
         reloaded = ClipboardVault(self.vault_path, max_items=20)
         self.assertEqual([item.text for item in reloaded.history], ["AKIAIOSFODNN7EXAMPLE", "Xin chào Niri"])
 
-        self.vault_path.write_text("{broken json", encoding="utf-8")
-        recovered = ClipboardVault(self.vault_path, max_items=20)
-        self.assertEqual(recovered.history, [])
-        self.assertEqual(recovered.snippets, [])
+        for corrupt in ("{broken json", "[1, 2, 3]", '{"history": null, "snippets": 42}'):
+            with self.subTest(corrupt=corrupt):
+                self.vault_path.write_text(corrupt, encoding="utf-8")
+                recovered = ClipboardVault(self.vault_path, max_items=20)
+                self.assertEqual(recovered.history, [])
+                self.assertEqual(recovered.snippets, [])
 
     def test_dedupe_pin_preservation_eviction_and_clear_unpinned(self):
         vault = ClipboardVault(self.vault_path, max_items=10)

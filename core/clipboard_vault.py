@@ -23,7 +23,7 @@ MIN_MAX_ITEMS = 10
 MAX_ITEMS_LIMIT = 500
 MAX_SNIPPETS = 200
 
-_TEMPLATE_TOKEN = re.compile(r"\{(date|time|datetime|isodate)\}")
+_TEMPLATE_TOKEN = re.compile(r"\{(date|time|datetime|isodate|year|weekday)\}")
 _SENSITIVE_PATTERNS = (
     re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
@@ -67,6 +67,8 @@ def render_snippet(body: str, *, now: datetime | None = None) -> str:
         "time": stamp.strftime("%H:%M"),
         "datetime": stamp.strftime("%Y-%m-%d %H:%M"),
         "isodate": stamp.strftime("%Y-%m-%dT%H:%M:%S"),
+        "year": stamp.strftime("%Y"),
+        "weekday": stamp.strftime("%A"),
     }
     return _TEMPLATE_TOKEN.sub(lambda match: values[match.group(1)], body)
 
@@ -151,16 +153,20 @@ class ClipboardVault:
             if not isinstance(raw, dict):
                 return
             seen_texts: set[str] = set()
-            for entry in raw.get("history", []):
-                item = self._parse_vault_item(entry)
-                if item and item.text not in seen_texts:
-                    seen_texts.add(item.text)
-                    self.history.append(item)
-            self._trim_history()
-            for entry in raw.get("snippets", []):
-                snippet = self._parse_snippet(entry)
-                if snippet and len(self.snippets) < MAX_SNIPPETS:
-                    self.snippets.append(snippet)
+            history_entries = raw.get("history")
+            if isinstance(history_entries, list):
+                for entry in history_entries:
+                    item = self._parse_vault_item(entry)
+                    if item and item.text not in seen_texts:
+                        seen_texts.add(item.text)
+                        self.history.append(item)
+                self._trim_history()
+            snippet_entries = raw.get("snippets")
+            if isinstance(snippet_entries, list):
+                for entry in snippet_entries:
+                    snippet = self._parse_snippet(entry)
+                    if snippet and len(self.snippets) < MAX_SNIPPETS:
+                        self.snippets.append(snippet)
 
     @staticmethod
     def _parse_vault_item(entry) -> VaultItem | None:

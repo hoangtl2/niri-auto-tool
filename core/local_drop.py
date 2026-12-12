@@ -202,27 +202,37 @@ def _render_thumbnail(path: Path) -> bytes | None:
     suffix = path.suffix.lower()
     if suffix in PREVIEW_IMAGE_EXTS:
         try:
+            from contextlib import closing
             from PIL import Image, ImageOps
         except ImportError:
             return None
 
+        image = converted = background = None
         try:
-            with Image.open(path) as source:
+            with closing(Image.open(path)) as source:
                 image = ImageOps.exif_transpose(source)
-                if image.has_transparency_data:
-                    image = image.convert("RGBA")
-                elif image.mode != "RGB":
-                    image = image.convert("RGB")
-                image.thumbnail((160, 160), Image.Resampling.LANCZOS)
-                if image.mode == "RGBA":
-                    background = Image.new("RGB", image.size, "white")
-                    background.paste(image, mask=image.getchannel("A"))
-                    image = background
-                with BytesIO() as output:
-                    image.save(output, format="JPEG", quality=76)
-                    return output.getvalue()
+                if image is source:
+                    image = source.copy()
+            if image.has_transparency_data:
+                if image.mode != "RGBA":
+                    converted = image.convert("RGBA")
+            elif image.mode != "RGB":
+                converted = image.convert("RGB")
+            current = converted or image
+            current.thumbnail((160, 160), Image.Resampling.LANCZOS)
+            if current.mode == "RGBA":
+                background = Image.new("RGB", current.size, "white")
+                background.paste(current, mask=current.getchannel("A"))
+                current = background
+            with BytesIO() as output:
+                current.save(output, format="JPEG", quality=76)
+                return output.getvalue()
         except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError):
             return None
+        finally:
+            for stage in (background, converted, image):
+                if stage is not None:
+                    stage.close()
     if suffix == ".pdf":
         try:
             with TemporaryDirectory() as tmp:
