@@ -55,11 +55,20 @@ class ChatConfig:
     stop_keywords: list[str]
     target_channel_lock: str
     rules: list[ChatRule]
+    sequential: bool
+    templates: dict[str, list[str]]
+    # Runtime only, never persisted in presets.
+    start_at = 0.
+    stop_at = 0.
 
     def __init__(self, cdp_host="127.0.0.1", cdp_port=9222, messages=None,
                  interval_sec=15., jitter_sec=2., random_order=False, max_count=0,
-                 max_duration_min=0, *, rules=None,
+                 max_duration_min=0, *, rules=None, sequential=False, templates=None,
                  stop_guard_enabled=False, stop_keywords=None, target_channel_lock: str = ""):
+        self.sequential = sequential is True
+        self.templates = {k: v for k, v in templates.items()
+                          if isinstance(k, str) and isinstance(v, list) and all(isinstance(m, str) for m in v)
+                          } if isinstance(templates, dict) else {}
         self.cdp_host = cdp_host
         self.cdp_port = cdp_port
         self.max_duration_min = max(0, int(max_duration_min))
@@ -319,7 +328,7 @@ def _parse_preset(raw: dict) -> Preset:
     raw_stop_keywords = chat_data.get("stop_keywords")
     stop_keywords = [str(k) for k in raw_stop_keywords][:50] if isinstance(raw_stop_keywords, list) else []
     chat = ChatConfig(
-        rules=rules,
+        rules=rules, sequential=chat_data.get("sequential"), templates=chat_data.get("templates"),
         cdp_host=str(chat_data.get("cdp_host", "127.0.0.1")),
         cdp_port=int(chat_data.get("cdp_port", 9222)),
         messages=[str(m) for m in chat_data.get("messages", ["Xin chào mọi người!"])],

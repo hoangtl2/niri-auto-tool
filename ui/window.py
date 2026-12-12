@@ -10,6 +10,7 @@ from concurrent.futures import Future, TimeoutError
 from copy import deepcopy
 from dataclasses import asdict, replace
 from uuid import uuid4
+from core import chat_plan
 from datetime import datetime
 from pathlib import Path
 
@@ -303,6 +304,7 @@ class MainWindow(Adw.ApplicationWindow):
     def handle(self, raw):
         if self.closing:
             return False
+        data = {}
         try:
             data = raw if isinstance(raw, dict) else json.loads(raw)
             action = data["action"]
@@ -358,6 +360,8 @@ class MainWindow(Adw.ApplicationWindow):
                 return False
             elif action in ("drive", "cancel", "identify", "open", "paste"):
                 self.drive_action(data)
+            elif action == "chat_plan":
+                self.chat_plan_action(data)
             elif action == "rule":
                 self.change_rule(data["op"], data.get("id"))
             elif action == "reroll_preview":
@@ -400,7 +404,10 @@ class MainWindow(Adw.ApplicationWindow):
             elif action == "preset":
                 self.preset(data["op"], data["name"])
             elif action == "toggle":
-                self.toggle(data["key"])
+                if data["key"] == "chat" and not self.workers["chat"].is_running:
+                    self.toggle("chat", data)
+                else:
+                    self.toggle(data["key"])
             elif action == "pause_chat":
                 worker = self.workers["chat"]
                 if worker.is_running:
@@ -443,9 +450,55 @@ class MainWindow(Adw.ApplicationWindow):
                 self.get_application().quit()
             self.publish()
         except Exception as exc:
+            if isinstance(data, dict) and data.get("action") in ("chat_plan", "toggle"):
+                self.emit("notice", str(exc))
             self.log(str(exc), True)
             self.publish()
         return False
+
+    def chat_plan_action(self, data):
+        if self.workers["chat"].is_running:
+            return
+        cfg = self.cfg.chat
+        op = data["op"]
+        if op == "preview":
+            snapshot = deepcopy(cfg)
+            snapshot.start_at, snapshot.stop_at = data["start"], data["end"]
+            self.emit("chat_timeline", chat_plan.simulate(snapshot, self.cfg.lang))
+            return
+        if op == "export":
+            self.emit("chat_json", chat_plan.encode_rules(cfg.rules))
+            return
+        rules = cfg.rules
+        if op == "import":
+            try:
+                rows = chat_plan.decode_rules(data["raw"])
+            except (ValueError, RecursionError) as exc:
+                raise ValueError(self.tr("JSON không hợp lệ", "Invalid JSON") + f" · {exc}") from exc
+            if len(rows) + len(rules) > 200:
+                raise ValueError(self.tr("Tối đa 200 kịch bản", "Maximum 200 rules"))
+            for row in rows:
+                row.enabled = False
+            rules.extend(rows)
+        elif op == "forget":
+            cfg.templates.pop(data["name"], None)
+        else:
+            rule = next(r for r in rules if r.id == data["id"])
+            if op == "move":
+                index = data["index"]
+                if type(index) is not int or not 0 <= index < len(rules):
+                    return
+                rules.remove(rule)
+                rules.insert(index, rule)
+            elif op == "save":
+                name = data["name"].strip()
+                if not name or len(name) > 80 or name in cfg.templates or not rule.lines():
+                    raise ValueError(self.tr("Cần tên mẫu mới và nội dung.", "Enter a unique name and message."))
+                cfg.templates[name] = rule.messages.copy()
+            elif op == "insert":
+                rules.append(ChatRule(name=data["name"], messages=cfg.templates[data["name"]].copy(), enabled=False))
+        save_config(self.cfg)
+        self.form()
 
     def scan_niri_windows(self):
         def deliver(windows):
@@ -648,7 +701,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def toggle(self, key):
+    def toggle(self, key, plan=None):
         worker = self.workers[key]
         if key == "click":
             self.runs.get("click", {}).pop("window_paused", None)
@@ -664,11 +717,17 @@ class MainWindow(Adw.ApplicationWindow):
             raise ValueError(self.tr("Vesktop đang khởi động lại.", "Vesktop is restarting."))
         cfg = deepcopy(getattr(self.cfg, key))
         save_config(self.cfg)
+        if key == "chat" and plan:
+            cfg.start_at, cfg.stop_at = plan.get("start", 0), plan.get("end", 0)
+            chat_plan.validate(cfg, self.cfg.lang)
         worker.start(cfg)
         now = time.monotonic()
         self.runs[key] = dict(start=now, since=now, delay=getattr(cfg, "start_delay_sec", 0),
                               duration=cfg.max_duration_min * 60, limit=getattr(cfg, "max_clicks", 0),
                               error=False)
+        if key == "chat":
+            self.runs[key]["scheduled"] = cfg.start_at
+            self.runs[key]["start"] += max(0, cfg.start_at - time.time())
         self._ensure_tick()
         self.publish()
 
@@ -727,6 +786,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.emit("notice", notice)
             urgent = True
         elif event in ("failure", "error"):
+            run["errors"] = run.get("errors", 0) + 1
             run["error"] = True
             self.emit("unread", True)
             if event == "error":
@@ -783,7 +843,7 @@ class MainWindow(Adw.ApplicationWindow):
                 elif not state[key]["running"]:
                     self._set_chat_paused(run, False, now)
                 paused_at = run.get("paused_at", now)
-                elapsed -= run.get("paused_total", 0) + now - paused_at
+                elapsed = max(0, elapsed - run.get("paused_total", 0) - (now - paused_at))
             wait = now - run["since"]
             left = max(0, run["delay"] - wait)
             duration = run["duration"]
@@ -805,7 +865,11 @@ class MainWindow(Adw.ApplicationWindow):
         countdown_elapsed = max(0, run.get("paused_at", now) - run.get("sampled", now))
         chat["rules"] = [dict(r, next_in_sec=max(0, r["next_in_sec"] - countdown_elapsed))
                          for r in run.get("rules", [])]
-        pending = [r for r in chat["rules"] if not r["done"]]
+        chat["errors"] = run.get("errors", 0)
+        chat["waiting"] = max(0, run.get("scheduled", 0) - time.time()) if chat["running"] else 0
+        pending = [r for r in chat["rules"] if not r["done"] and not r.get("queued")]
+        if chat["waiting"]:
+            chat.update(remaining=chat["waiting"], upcoming=self.tr("Bắt đầu sau", "Starts in"), progress=0)
         if pending and chat["running"]:
             upcoming = min(pending, key=lambda r: r["next_in_sec"])
             left = upcoming["next_in_sec"]

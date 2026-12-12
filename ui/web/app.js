@@ -6,8 +6,18 @@ const setClass = (el, cls) => { if (el.className !== cls) el.className = cls; };
 const setHidden = (el, hidden) => { const next = Boolean(hidden); if (el.hidden !== next) el.hidden = next; };
 const setDisabled = (el, disabled) => { const next = Boolean(disabled); if (el.disabled !== next) el.disabled = next; };
 const heroEls = new Map();
-const send = (action, data = {}) =>
+function send(action, data = {}) {
+  const launching = action === "toggle" && data.key === "chat" && !lastState?.chat.running;
+  if (launching || (action === "chat_plan" && data.op === "preview")) {
+    const invalid = $("#chat input:invalid");
+    if (invalid) {
+      invalid.reportValidity();
+      return;
+    }
+    data = {...data, ...planTimes()};
+  }
   window.webkit.messageHandlers.niriBridge.postMessage(JSON.stringify({action, ...data}));
+}
 const icons = {
   studio: "M5 2h9l5 5v15H5ZM14 2v6h5M8 13h8M8 17h5",
   media: "M3 4h18v16H3ZM3 16l5-5 4 4 3-3 6 6M17 8h.01",
@@ -451,6 +461,82 @@ for (const input of all("[data-field]")) {
     input.onblur = () => input.value = model[section][key];
   }
 }
+function planTimes() {
+  const stamp = id => $(id).value ? new Date($(id).value).getTime() / 1000 : 0;
+  return {start: stamp("#planStart"), end: stamp("#planEnd")};
+}
+const planAction = (op, extra = {}) => send("chat_plan", {op, ...extra});
+function hideTimeline() { $("#planResults").hidden = true; }
+$("#chat").addEventListener("input", hideTimeline);
+$("#planClear").onclick = () => {
+  $("#planStart").value = $("#planEnd").value = "";
+  hideTimeline();
+};
+$("#planCheck").onclick = () => {
+  hideTimeline();
+  planAction("preview");
+};
+$("#planSave").onclick = () => planAction("save", {id: $("#planSource").value, name: $("#planName").value});
+$("#planInsert").onclick = () => planAction("insert", {id: $("#planSource").value, name: $("#planTemplates").value});
+$("#planForget").onclick = () => planAction("forget", {name: $("#planTemplates").value});
+$("#planExport").onclick = () => planAction("export");
+$("#planImport").onclick = () => planAction("import", {raw: $("#planRaw").value});
+function setupPlan(data) {
+  hideTimeline();
+  const source = $("#planSource"), templates = $("#planTemplates");
+  const selected = source.value;
+  source.replaceChildren(...data.chat.rules.map(r => new Option(r.name, r.id)));
+  if (data.chat.rules.some(r => r.id === selected)) source.value = selected;
+  const names = Object.keys(data.chat.templates || {});
+  templates.replaceChildren(...names.map(n => new Option(n, n)));
+  $("#planInsert").disabled = $("#planForget").disabled = !names.length;
+  if (names.includes($("#planName").value.trim())) {
+    templates.value = $("#planName").value.trim();
+    $("#planName").value = "";
+  }
+}
+function showTimeline(rows) {
+  $("#planTimeline").replaceChildren(...rows.map(row => {
+    const li = document.createElement("li");
+    const at = document.createElement("time"), name = document.createElement("strong");
+    at.textContent = new Date(row.at * 1000).toLocaleString();
+    name.textContent = row.name;
+    li.append(at, name, document.createTextNode(row.text));
+    return li;
+  }));
+  $("#planResults").hidden = false;
+}
+let movingRule = null;
+function wireRuleOrder(card, id, index) {
+  const grip = card.querySelector(".ruleGrip");
+  const move = target => {
+    if (target >= 0 && target < cards.size && !lastState?.chat.running)
+      planAction("move", {id, index: target});
+  };
+  card.querySelector(".ruleUp").onclick = () => move(index - 1);
+  card.querySelector(".ruleDown").onclick = () => move(index + 1);
+  grip.ondragstart = e => {
+    if (lastState?.chat.running) return e.preventDefault();
+    movingRule = id;
+    e.dataTransfer.setData("application/x-chat-rule", id);
+  };
+  grip.ondragend = () => { movingRule = null; };
+  card.ondragover = e => {
+    if (movingRule && movingRule !== id) {
+      e.preventDefault();
+      card.classList.add("ruleTarget");
+    }
+  };
+  card.ondragleave = () => card.classList.remove("ruleTarget");
+  card.ondrop = e => {
+    if (!movingRule) return;
+    e.preventDefault();
+    card.classList.remove("ruleTarget");
+    if (movingRule !== id) planAction("move", {id: movingRule, index});
+    movingRule = null;
+  };
+}
+
 const cards = new Map();
 $("#addRule").onclick = () => send("rule", {op: "add"});
 function buildRules(rules) {
@@ -461,6 +547,7 @@ function buildRules(rules) {
     const card = $("#ruleTemplate").content.firstElementChild.cloneNode(true);
     const find = q => card.querySelector(q);
     cards.set(id, card);
+    wireRuleOrder(card, id, cards.size - 1);
     $("#rules").append(card);
     const speeds = [...card.querySelectorAll(".speeds button")];
     const highlight = () => {
@@ -474,6 +561,7 @@ function buildRules(rules) {
         if (!input.validity.valid) return;
         const value = input.type === "checkbox" ? input.checked :
           input.type === "number" ? input.valueAsNumber : input.value;
+        if (key === "name") $("#planSource").options[rules.indexOf(rule)].text = value;
         rule[key] = key === "messages" ? value.split("\n") : value;
         send("edit", {section: "chat", id, key, value});
         highlight();
@@ -601,6 +689,11 @@ function countActiveRules(s) {
 
 function renderRules(s) {
   const chat = s.chat;
+  setDisabled($("#planControls"), chat.running);
+  const rows = chat.rules || [];
+  setText($("#planStats"), chat.waiting > 0 ? I18N.t("planWait", {n: Math.ceil(chat.waiting)}) :
+    I18N.t("planStats", {n: chat.count, done: rows.filter(r => r.done).length,
+      total: rows.length || countActiveRules(s), errors: chat.errors || 0}));
   $("#chat .primary").disabled = s.testing || s.connecting === "restart";
   const live = new Map((chat.rules || []).map(r => [r.id, r]));
   for (const rule of model.chat.rules) {
@@ -611,7 +704,7 @@ function renderRules(s) {
     setText(badge, !rule.enabled ? I18N.t("ruleDisabled") : !ready ? I18N.t("ruleEmpty") :
       item ? I18N.t("ruleCounter", {
         n: item.sent_count,
-        state: item.done ? I18N.t("stateComplete") :
+        state: item.queued && chat.running ? I18N.t("planQueue") : item.done ? I18N.t("stateComplete") :
           paused ? I18N.t("statePaused") : chat.running ? item.next_in_sec.toFixed(1) + " s" : I18N.t("ruleStopped"),
       }) : I18N.t(paused ? "statePaused" : "stateReady"));
     badge.classList.toggle("paused", !!paused);
@@ -714,9 +807,14 @@ function flushDriveDetails() {
   }
 }
 function form(data) {
+  if (model && model.active !== data.active) {
+    $("#planClear").click();
+    $("#planRaw").value = $("#planName").value = "";
+  }
   model = data;
   clearClickKeyError();
   driveRecentDirty = true;
+  setupPlan(data);
   buildRules(data.chat.rules);
   $("#theme").selectedIndex = data.theme;
   $("#background").checked = data.background;
@@ -964,6 +1062,7 @@ function renderHero(key, v) {
   if (refs.pill.className !== pillClass) refs.pill.className = pillClass;
   if (refs.pause) {
     refs.pause.hidden = !v.running;
+    refs.pause.disabled = v.waiting > 0;
     setText(refs.pause, I18N.t(paused ? "resume" : "pause"));
   }
   const width = (v.running ? v.progress * 100 : 0) + "%";
@@ -1114,6 +1213,12 @@ window.receive = (event, data) => {
   if (event === "form") form(data);
   if (event === "state" && model) render(data);
   if (event === "niri_windows" && model) renderNiriWindows(data);
+  if (event === "chat_timeline") return showTimeline(data);
+  if (event === "chat_json") {
+    $("#planRaw").value = data;
+    $("#planRaw").select();
+    return;
+  }
   if (event === "preview" && cards.has(data[0])) cards.get(data[0]).querySelector(".preview span").textContent = data[1];
   if (event === "recent") {
     if (model) model.gdrive.recent_downloads = data;

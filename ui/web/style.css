@@ -1652,3 +1652,20 @@ body.window-blurred dialog { animation: none !important; }
 #previewImage { grid-area: 1 / 1; width: 100cqw; height: 100cqh; object-fit: contain; }
 #previewImage.quarter-turn { width: 100cqh; height: 100cqw; }
 .preview-stage { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+
+/* Auto Chat schedule and offline simulation */
+#planControls { border: 0; margin: 0; padding: 0; min-width: 0; }
+#chatPlan .actions, #chatPlan .section-bar, .rule-top { flex-wrap: wrap; gap: 8px; }
+#chatPlan label, #chatPlan summary, #planStats { font-size: 12px; color: var(--muted); }
+#chatPlan summary, #planCheck { color: var(--accent); cursor: pointer; }
+#chatPlan label span { margin-right: 6px; }
+#chatPlan select, #chatPlan input { max-width: 100%; }
+#chatPlan details .actions { margin: 10px 0; }
+#planTimeline { padding: 0 0 0 16px; list-style: none; margin-bottom: 0; }
+#planTimeline li { border-left: 1px solid var(--border); padding: 6px 14px; position: relative; overflow-wrap: anywhere; }
+#planTimeline li::before { content: ""; position: absolute; left: -4px; top: 12px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+#planTimeline time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+#planTimeline strong { color: var(--accent); margin: 0 10px; }
+.ruleGrip { cursor: grab; user-select: none; -webkit-user-drag: element; color: var(--muted); font-size: 20px; }
+.ruleTarget { outline: 2px solid var(--accent); }
+.rule-top button { padding: 4px 8px; }

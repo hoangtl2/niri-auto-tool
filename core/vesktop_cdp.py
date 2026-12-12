@@ -24,6 +24,7 @@ from time import monotonic
 from typing import Callable
 
 from .duration import Duration
+from .chat_plan import next_item, validate
 from .config import ChatConfig, ChatRule
 
 
@@ -643,8 +644,7 @@ class AutoChatWorker:
     def start(self, cfg: ChatConfig) -> None:
         if self.is_running:
             return
-        if not any(r.enabled and r.lines() for r in cfg.rules):
-            raise ValueError("Hãy bật ít nhất một kịch bản có nội dung.")
+        validate(cfg)
         self._stop_event.clear()
         self._pause_event.clear()
         self._sent_count = 0
@@ -675,7 +675,16 @@ class AutoChatWorker:
             self._run_schedule(cfg, messages)
 
     def _run_schedule(self, cfg, messages):
+        while cfg.start_at and (remaining := cfg.start_at - time.time()) > 0:
+            if self._stop_event.wait(min(.25, remaining)):
+                self._on_status("Đã dừng", self.count)
+                self._on_stopped()
+                return
         duration = Duration(cfg.max_duration_min)
+
+        def ended():
+            return bool(cfg.stop_at and time.time() >= cfg.stop_at)
+
         start = monotonic()
         rules = [replace(cfg.rules[0], messages=messages)] if messages is not None else cfg.rules
         schedules = []
@@ -726,7 +735,7 @@ class AutoChatWorker:
             )
             self._event("guard_stop", hit)
 
-        if stop_keywords:
+        if stop_keywords and not ended():
             check_guard()
             last_guard_check = monotonic()
 
@@ -735,19 +744,21 @@ class AutoChatWorker:
         def publish():
             nonlocal last_publish
             now = last_publish = monotonic()
+            current = next_item(schedules, cfg.sequential)
             self._event("rules", {"total": self.count, "rules": [
-                item.snapshot(now, earliest) for item in schedules
+                dict(item.snapshot(now, earliest), queued=cfg.sequential and item is not current and not item.done)
+                for item in schedules
             ]})
 
         self._on_log(f"[AutoChat] Bắt đầu {len(schedules)} kịch bản.")
         try:
-            while not self._stop_event.is_set():
+            while not self._stop_event.is_set() and not ended():
                 if self._pause_event.is_set():
                     pause_started = monotonic()
                     self._event("paused", True)
                     self._on_status("Tạm dừng", self.count)
                     self._on_log("[AutoChat] Đã tạm dừng.")
-                    while self._pause_event.is_set() and not self._stop_event.is_set():
+                    while self._pause_event.is_set() and not self._stop_event.is_set() and not ended():
                         self._stop_event.wait(.15)
                     if self._stop_event.is_set():
                         break
@@ -762,8 +773,7 @@ class AutoChatWorker:
                     self._on_status("Đang chạy", self.count)
                     self._on_log("[AutoChat] Đã tiếp tục.")
                     continue
-                item = min((s for s in schedules if not s.done),
-                           key=lambda s: s.next_run_at, default=None)
+                item = next_item(schedules, cfg.sequential)
                 if item is None:
                     break
                 wait = max(item.next_run_at, earliest) - monotonic()
@@ -797,6 +807,8 @@ class AutoChatWorker:
                             break
                         if self._pause_event.is_set() or self._stop_event.is_set():
                             continue
+                        if ended() or (stop_keywords and duration.expired()):
+                            break
                         channel = send_vesktop_message(msg, **send_options)
                 except ChannelMismatchError as exc:
                     self._event("channel_locked", {"expected": cfg.target_channel_lock, "detail": str(exc)})

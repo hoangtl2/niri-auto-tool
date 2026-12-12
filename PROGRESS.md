@@ -189,3 +189,12 @@ NEW_TOOLS_CREATED: 4/4
 
 ## Audit 13 (After Round 39)
 - [ ] A13 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Auto Chat v3 — Rounds 40–45 (independent of Rounds 37–39)
+- [x] 40. Offline timeline simulation for up to ten messages with preflight validation.
+- [x] 41. Rule drag-and-drop and keyboard-accessible reorder buttons.
+- [x] 42. Session-only local start and stop times, cancellation and pause handling.
+- [x] 43. Sequential mode, parallel default and session counters.
+- [x] 44. Per-preset message templates and validated append-only JSON exchange.
+- [x] 45. VI/EN controls, documentation and offline scheduler/controller tests.
+- [ ] Verify native WebKit rendering and Vesktop integration manually. Automated checks use simulated endpoints.

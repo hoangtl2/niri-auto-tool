@@ -116,3 +116,11 @@ binds {
 | `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` | Hoàn tác / Làm lại trong PDF Studio |
 | `Ctrl+L` | Mở / quay lại từ Nhật ký hoạt động |
 | `Ctrl+Q` | Dừng toàn bộ tác vụ và thoát hẳn |
+
+### Auto Chat v3
+
+- Trong **Lịch gửi**, để trống giờ bắt đầu để chạy ngay hoặc chọn ngày giờ địa phương rồi bấm **Bắt đầu**. Giữ ứng dụng chạy. Giờ kết thúc vẫn có hiệu lực khi tạm dừng. Hẹn giờ chỉ áp dụng cho lần chạy từ giao diện, không lưu vào hồ sơ và không áp dụng cho lệnh IPC.
+- Mặc định các kịch bản chạy song song. Khi bật **Chạy tuần tự**, đặt giới hạn số tin cho mọi kịch bản đang bật trừ kịch bản cuối. Kéo nút ⠿ hoặc dùng ↑ ↓ để đổi thứ tự.
+- **Kiểm tra & xem trước** mô phỏng tối đa 10 tin từ đầu phiên, không kết nối Discord. Thời gian thực tế phụ thuộc độ lệch, kết nối và khóa kênh. Xem số tin đã gửi, số kịch bản hoàn tất và lỗi gửi trên thanh Lịch gửi.
+- Trong **Thư viện mẫu & JSON**, chọn kịch bản nguồn và đặt tên để lưu nội dung vào hồ sơ hiện tại. Thêm từ mẫu tạo một kịch bản mới đang tắt.
+- **Xuất JSON** tạo văn bản để sao chép. Dán văn bản rồi bấm **Nhập thêm** để thêm các kịch bản ở trạng thái tắt. Định dạng auto-chat/1 chỉ chứa kịch bản, không chứa cổng CDP, khóa kênh, Stop Guard hay lịch hẹn. Giới hạn nhập 1 MiB và tối đa 200 kịch bản sau nhập. Kiểm tra nội dung trước khi bật.

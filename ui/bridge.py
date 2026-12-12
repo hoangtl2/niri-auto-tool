@@ -37,7 +37,7 @@ def edit(cfg, section, key, value, rid=None):
         return
     obj = {"chat": cfg.chat, "click": cfg.click, "app": cfg, "gdrive": cfg.gdrive}[section]
     if section == "chat" and key not in (
-        "cdp_port", "max_duration_min", "stop_guard_enabled", "stop_keywords", "target_channel_lock",
+        "sequential", "cdp_port", "max_duration_min", "stop_guard_enabled", "stop_keywords", "target_channel_lock",
     ):
         obj = next((r for r in cfg.chat.rules if r.id == rid), None) if rid else cfg.chat.rules[0]
         if obj is None:
@@ -48,7 +48,7 @@ def edit(cfg, section, key, value, rid=None):
         value = str(value)
     elif section == "gdrive" and key == "scale_factor" and value in (1, 2):
         value = int(value)
-    elif section == "chat" and key == "stop_guard_enabled":
+    elif section == "chat" and key in ("stop_guard_enabled", "sequential"):
         value = bool(value)
     elif section == "chat" and key == "stop_keywords":
         value = str(value).split("\n")[:50]

@@ -147,6 +147,37 @@
         <div id="guardAlert" class="guard-alert" hidden></div>
       </section>
 
+      <section id="chatPlan" class="glass-panel">
+        <div class="section-bar"><h3><i data-icon="pulse"></i><span data-i18n="planTitle"></span></h3>
+          <small id="planStats" aria-live="polite"></small></div>
+        <fieldset id="planControls">
+          <div class="actions">
+            <label><input type="checkbox" data-field="chat.sequential"><span data-i18n="planSeq"></span></label>
+            <label><span data-i18n="planStart"></span><input type="datetime-local" id="planStart"></label>
+            <label><span data-i18n="planEnd"></span><input type="datetime-local" id="planEnd"></label>
+            <button id="planClear" data-i18n="planClear"></button>
+            <button id="planCheck" data-i18n="planCheck"></button>
+          </div>
+          <p class="muted" data-i18n="planInfo"></p>
+          <details><summary data-i18n="planLibrary"></summary>
+            <div class="actions">
+              <select id="planSource" data-i18n-aria="planSource"></select>
+              <input id="planName" maxlength="80" data-i18n-ph="planName" data-i18n-aria="planName">
+              <button id="planSave" data-i18n="planSave"></button>
+            </div>
+            <div class="actions">
+              <select id="planTemplates" data-i18n-aria="planSelect"></select>
+              <button id="planInsert" data-i18n="planInsert"></button>
+              <button id="planForget" data-i18n="planForget"></button>
+            </div>
+            <label><small data-i18n="planRaw"></small><textarea id="planRaw" rows="3" spellcheck="false"></textarea></label>
+            <div class="actions"><button id="planExport" data-i18n="planExport"></button>
+              <button id="planImport" data-i18n="planImport"></button></div>
+          </details>
+        </fieldset>
+        <div id="planResults" hidden><small data-i18n="planSample"></small><ol id="planTimeline"></ol></div>
+      </section>
+
       <div class="section-bar ruleHeading">
         <h3 data-i18n="rulesHeading">Kịch bản tin nhắn</h3>
         <button id="addRule" data-i18n="addRule">＋ Thêm kịch bản</button>
@@ -156,6 +187,9 @@
       <template id="ruleTemplate">
         <section class="rule glass-panel">
           <div class="actions rule-top">
+            <span draggable="true" class="ruleGrip" data-i18n-title="planDrag">⠿</span>
+            <button class="ruleUp" data-i18n-aria="planUp">↑</button>
+            <button class="ruleDown" data-i18n-aria="planDown">↓</button>
             <input type="checkbox" data-key="enabled" data-i18n-aria="enableRuleAria" aria-label="Bật kịch bản">
             <input class="ruleName" data-key="name" maxlength="80" data-i18n-ph="ruleNamePh" placeholder="Tên kịch bản">
             <span class="pill"></span>
