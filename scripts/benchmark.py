@@ -73,6 +73,15 @@ class Tree:
                         p.num_ctx_switches().voluntary)
             except psutil.NoSuchProcess:
                 continue
+            except psutil.AccessDenied:
+                # During exit Linux can revoke /proc/<pid>/io between reads.
+                # Never silently omit a live, inaccessible process.
+                try:
+                    if not p.is_running() or p.status() == psutil.STATUS_ZOMBIE:
+                        continue
+                except psutil.NoSuchProcess:
+                    continue
+                raise
             sample["processes"] += 1
             sample["fds"] += fds
             sample["threads"] += threads

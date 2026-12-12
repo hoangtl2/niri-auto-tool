@@ -65,32 +65,40 @@ def _image_cost(path):
 def _image(path, rotation=0):
     from PIL import Image, ImageOps
 
-    with closing(Image.open(path)) as source:
-        img = ImageOps.exif_transpose(source)
-        if img.has_transparency_data:
-            rgba = img if img.mode == "RGBA" else img.convert("RGBA")
-            try:
-                rgb = Image.new("RGB", rgba.size, "white")
-                rgb.paste(rgba, mask=rgba.getchannel("A"))
-            finally:
-                if rgba is not img and rgba is not source:
-                    rgba.close()
-            if img is not source:
+    # A decoded RGB page already owns the required pixels. Transfer it to
+    # the caller directly when there is no orientation transform.
+    img = Image.open(path)
+    try:
+        img.load()
+        if img.getexif().get(274, 1) in range(2, 9):
+            oriented = ImageOps.exif_transpose(img)
+            if oriented is not img:
                 img.close()
+                img = oriented
+        if img.has_transparency_data:
+            with ExitStack() as stack:
+                rgba = img if img.mode == "RGBA" else stack.enter_context(closing(img.convert("RGBA")))
+                alpha = stack.enter_context(closing(rgba.getchannel("A")))
+                rgb = Image.new("RGB", rgba.size, "white")
+                try:
+                    rgb.paste(rgba, mask=alpha)
+                except BaseException:
+                    rgb.close()
+                    raise
+            img.close()
             img = rgb
         elif img.mode != "RGB":
             rgb = img.convert("RGB")
-            if img is not source:
-                img.close()
-            img = rgb
-        elif img is source:
-            img = source.copy()
-    if rotation:
-        try:
-            return img.rotate(-rotation, expand=True)
-        finally:
             img.close()
-    return img
+            img = rgb
+        if rotation:
+            rotated = img.rotate(-rotation, expand=True)
+            img.close()
+            img = rotated
+        return img
+    except BaseException:
+        img.close()
+        raise
 
 
 def _blank_image(rotation: int, size=A4_150):
@@ -113,29 +121,26 @@ def _validate_pdf_password(password: str, *, required: bool = False) -> str:
     return password
 
 
-def _apply_scan_filter(img, scan_filter: str):
+def _apply_scan_filter(img, scan_filter: str, *, consume=False):
     from PIL import ImageEnhance, ImageOps
 
     _validate_scan_filter(scan_filter)
     if scan_filter == "none":
         return img if img.mode == "RGB" else img.convert("RGB")
-    gray = ImageOps.grayscale(img)
-    if scan_filter == "grayscale":
-        try:
+    with closing(ImageOps.grayscale(img)) as gray:
+        if consume:
+            img.close()
+        if scan_filter == "grayscale":
             return gray.convert("RGB")
-        finally:
-            gray.close()
-    stretched = enhanced = sharpened = binary = None
-    try:
         stretched = ImageOps.autocontrast(gray, cutoff=2)
+    with closing(stretched):
         enhanced = ImageEnhance.Contrast(stretched).enhance(1.35)
+    with closing(enhanced):
         sharpened = ImageEnhance.Sharpness(enhanced).enhance(1.4)
+    with closing(sharpened):
         binary = sharpened.point(lambda p: 255 if p > 225 else p)
+    with closing(binary):
         return binary.convert("RGB")
-    finally:
-        for stage in (binary, sharpened, enhanced, stretched, gray):
-            if stage is not None:
-                stage.close()
 
 
 def _thumb(data):
@@ -280,7 +285,7 @@ def _image_pdf(item, folder, index, fit, scan_filter="none"):
 
     path = folder / f"image-{index}.pdf"
     with closing(_image(item.source_path, item.rotation)) as source, closing(
-        _apply_scan_filter(source, scan_filter)
+        _apply_scan_filter(source, scan_filter, consume=True)
     ) as img:
         if fit == "a4":
             with closing(Image.new("RGB", A4_150, "white")) as sheet, closing(
@@ -319,7 +324,7 @@ def _render_page_image(item, png, dpi):
 def _clean_scan_pdf_page(item, folder, index):
     path = folder / f"clean-{index}.pdf"
     with closing(_render_page_image(item, path.with_suffix(".png"), 200)) as source:
-        with closing(_apply_scan_filter(source, "clean_scan")) as img:
+        with closing(_apply_scan_filter(source, "clean_scan", consume=True)) as img:
             img.save(path, resolution=200.0, quality=92)
     return path
 
@@ -338,7 +343,7 @@ def _nup_pdf(pages, folder, index, nup, scan_filter):
             with ExitStack() as stack:
                 img = stack.enter_context(closing(_render_page_image(item, path.with_suffix(".png"), 150)))
                 if scan_filter != "none":
-                    img = stack.enter_context(closing(_apply_scan_filter(img, scan_filter)))
+                    img = stack.enter_context(closing(_apply_scan_filter(img, scan_filter, consume=True)))
                 with closing(ImageOps.contain(img, (cell_width, cell_height), Image.Resampling.LANCZOS)) as scaled:
                     x = margin + column * (cell_width + gap) + (cell_width - scaled.width) // 2
                     y = margin + row * (cell_height + gap) + (cell_height - scaled.height) // 2
@@ -597,7 +602,7 @@ def export_pages_to_images(pages: list[PageItem], output_dir: str, fmt="png",
             cost = _image_cost(item.source_path) if item.kind == "image" else page_mib(dpi, scan_filter)
             with (budget.reserve(cost, cancelled, requested=max_workers),
                   closing(_render_page_image(item, png, dpi)) as img,
-                  closing(_apply_scan_filter(img, scan_filter)) as filtered):
+                  closing(_apply_scan_filter(img, scan_filter, consume=True)) as filtered):
                 if cancelled.is_set():
                     raise CancelledError
                 filtered.save(folder / f"page-{i:0{pad}d}.{fmt}", dpi=(dpi, dpi), quality=95)

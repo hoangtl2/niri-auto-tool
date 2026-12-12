@@ -222,3 +222,21 @@ OCR 86.5 MiB, 0.224 s. This trades throughput for lower concurrent memory.
 Reservations approximate live Pillow buffers from dimensions or A4 and
 DPI. Oversize PDF sheets, temporary external processes and codec internals
 can exceed estimates. One large item runs alone even under pressure.
+
+### PDF buffer lifetime
+
+After dropping the redundant decoded RGB copy and releasing each scan
+stage before the next filter, `--mode full --jobs pdf --workers 0 1 4`
+gave the following three-run medians. All nine hashes matched the original.
+An incomplete run encountered an exiting Poppler process during a /proc
+I/O read. The sampler now checks liveness on access loss and propagates
+access errors for live processes. Results below use the fresh complete run.
+
+| Workers | Peak PSS MiB | Change vs original four | Seconds |
+|---|---:|---:|---:|
+| 1 | 69.3 | −84.0% | 3.585 |
+| Auto (2) | 106.9 | −75.3% | 1.910 |
+| 4 | 174.2 | −59.8% | 1.085 |
+
+Existing vector extraction groups adjacent pages. Only explicit Clean Scan
+and N-up rasterize PDF sheets here. Grayscale export keeps selectable text.

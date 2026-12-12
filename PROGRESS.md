@@ -206,10 +206,10 @@ MODE: AUTONOMOUS_PERFORMANCE_ENGINEERING
 TARGET_BRANCH: perf/v2.1-performance-efficiency
 TOTAL_PHASES: 14
 CURRENT_PHASE: 5
-CURRENT_TASK: 5.1
-LAST_COMPLETED_TASK: 4.2
-LAST_VERIFIED_PUSH: 9f467252ea90aae101c4f3d8cc3ca4501edd5ae8
-PENDING_TASKS: 5.1 and remaining unchecked items below
+CURRENT_TASK: 5.2
+LAST_COMPLETED_TASK: 5.1
+LAST_VERIFIED_PUSH: ff8f216f1e2a3357e6cef2718d61c71d2f831376
+PENDING_TASKS: 5.2 and remaining unchecked items below
 KNOWN_BLOCKERS: native GPU qualification pending, see PERFORMANCE.md
 ```
 
@@ -232,8 +232,8 @@ Git history and the remote ref take precedence over the last recorded push.
 - [x] A2 Rendering and lifecycle audit. Reviewed changes since bd255de. niri_auto_tool/rendering.py skips unused graphics initialization only in opt-in mode. Ten alternating trials reduced sleep PSS 167.9→130.6 MiB. scripts/check_ui.py and tests/test_rendering.py cover graphics settings, alpha, sleep and activation. Weston 315/315, syntax, diff, cancellation, VI/EN and compatibility passed. No new dependency or draft persistence. Physical seat and Niri GPU unverified.
 - [x] 4.1 Shared adaptive memory and CPU budget with cancellation and fairness. core/resources.py shares FIFO reservations across tools using CPU count, available RAM, visible cgroup limits and Linux pressure. tests/test_resources.py 5/5 including cancellation, mixed waiters and live changes. Python/JS syntax clean. Estimates are conservative, not hard RSS limits. One large item may proceed alone.
 - [x] 4.2 Integrate bounded heavy work, previews and worker limits. core/{pdf_studio,media_studio,screen_ocr}.py and ui/{ocr,studio}.py share reservations. OCR previews run off GTK. PDF cancellation test limits 500 pages to two submissions. 122 tests passed, syntax clean. Three full trials matched original hashes. Balanced PDF −45.1%, Media −48.0% PSS, 1.79× and 1.83× elapsed.
-- [~] 5.1 Reduce scan buffers, bound PDF work and verify vector and image quality.
-- [ ] 5.2 Profile large imports, thumbnails, undo and interrupted exports.
+- [x] 5.1 Reduce scan buffers, bound PDF work and verify vector and image quality. core/pdf_studio.py releases scan stages promptly and reuses RGB pixels. 39 Studio tests incl. EXIF, alpha, passwords, N-up and vector text plus 4 sampler tests passed. scripts/benchmark.py handles /proc exit races. Nine full exports hash-identical. Balanced peak 106.9 MiB, 1.77× original time.
+- [~] 5.2 Profile large imports, thumbnails, undo and interrupted exports.
 - [ ] A3 Scheduling and PDF audit.
 - [ ] 6.1 Media decode lifetime, subprocess bounds and quality checks.
 - [ ] 6.2 OCR capabilities, preprocessing, subprocess and preview lifetime.

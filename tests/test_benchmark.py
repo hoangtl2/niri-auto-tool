@@ -37,3 +37,18 @@ class BenchmarkTests(unittest.TestCase):
         self.assertAlmostEqual(sample["pss"], sum(sample[k] for k in ("main", "web", "network", "other")))
         self.assertGreaterEqual(sample["rss"], sample["pss"])
         self.assertGreaterEqual(sample["pss"], sample["uss"])
+
+    @unittest.skipUnless(importlib.util.find_spec("psutil"), "optional observer")
+    def test_exit_during_proc_io_read(self):
+        import psutil
+        from unittest.mock import MagicMock, patch
+        tree = benchmark.Tree(os.getpid())
+        child = MagicMock()
+        child.io_counters.side_effect = psutil.AccessDenied()
+        child.is_running.return_value = True
+        with patch.object(tree.root, "children", return_value=[child]):
+            child.status.side_effect = ["running", psutil.NoSuchProcess(1)]
+            self.assertEqual(tree.sample()["processes"], 1)
+            child.status.side_effect = ["running", "running"]
+            with self.assertRaises(psutil.AccessDenied):
+                tree.sample()
