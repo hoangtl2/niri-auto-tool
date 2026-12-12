@@ -699,3 +699,55 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(res["count"], len(self.pages))
         self.assertEqual(len(list(Path(res["dir"]).glob("*.png"))), len(self.pages))
         self.assertGreaterEqual(len(set(closed)), len(self.pages) * 2)
+
+    def test_studio_preview_skips_when_closing(self):
+        win = Mock(web=None, closing=True)
+        studio = Studio(win)
+        page = self.pages[0]
+        studio.sources[page.id] = page
+        studio.preview(page.id, 1)
+        self.assertIsNone(studio._thumbs)
+        self.assertEqual(studio._preview_seq, 0)
+
+    def test_studio_cleanup_waits_for_render_lock_and_handles_oserror(self):
+        win = Mock(web=None, closing=False)
+        studio = Studio(win)
+        released = threading.Event()
+        entered_lock = threading.Event()
+        events = []
+
+        def hold_lock():
+            with studio._render_lock:
+                entered_lock.set()
+                threading.Event().wait(0.04)
+                released.set()
+
+        fake_thumbs = Mock(name="thumbs")
+        fake_thumbs.name = str(self.root)
+
+        def cleanup_thumbs():
+            events.append(released.is_set())
+            raise OSError("busy")
+
+        fake_thumbs.cleanup.side_effect = cleanup_thumbs
+        studio._thumbs = fake_thumbs
+
+        holder = threading.Thread(target=hold_lock)
+        holder.start()
+        self.assertTrue(entered_lock.wait(1.0))
+        studio.cleanup()
+        holder.join(1.0)
+
+        self.assertEqual(events, [True])
+        self.assertIsNone(studio._thumbs)
+
+        # Even if acquire(timeout=...) returns False, cleanup must not release unowned lock.
+        fallback_thumbs = Mock(name="fallback_thumbs")
+        fallback_thumbs.name = str(self.root)
+        studio._thumbs = fallback_thumbs
+        with patch.object(studio, "_render_lock") as lock_mock:
+            lock_mock.acquire.return_value = False
+            studio.cleanup()
+        fallback_thumbs.cleanup.assert_called_once()
+        lock_mock.release.assert_not_called()
+        self.assertIsNone(studio._thumbs)

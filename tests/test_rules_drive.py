@@ -597,3 +597,25 @@ class DriveTests(unittest.TestCase):
                           for v in completed_pages], [(1, 3, 0, 1), (3, 3, 1, 1)])
         self.assertEqual(self.events[-1], ("complete", dict(queue_total=3, saved=2, failed=1,
                                                            items=items, name="2/3 PDF")))
+
+    def test_browser_context_shutdown_resilience(self):
+        self.browser.close.side_effect = RuntimeError("close failed")
+
+        async def run_cases():
+            # Body exception must not be masked by a secondary browser.close failure.
+            with self.assertRaisesRegex(ValueError, "primary boom"):
+                async with self.worker._browser():
+                    raise ValueError("primary boom")
+
+            # Cancelled exit suppresses transient close errors.
+            async with self.worker._browser():
+                self.worker.stop()
+
+            # Clean non-cancelled exit still surfaces unexpected close errors.
+            self.worker._stop.clear()
+            with self.assertRaisesRegex(RuntimeError, "close failed"):
+                async with self.worker._browser():
+                    pass
+
+        asyncio.run(run_cases())
+        self.assertEqual(self.browser.close.await_count, 3)

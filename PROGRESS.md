@@ -113,7 +113,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE A7 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
 
 ## Round 22 — Core Memory, Subprocess & Concurrency Polish
-- [ ] 22.1 Bound PDF Studio preview cache / temp cleanup & Drive downloader browser context shutdown resilience
+- [x] DONE 22.1 Bound PDF Studio preview cache / temp cleanup & Drive downloader browser context shutdown resilience
 - [ ] 22.2 Media Studio `ffprobe` / `ffmpeg` pipe & thread cleanup hardening
 
 ## Round 23 — UI Memory Leak Prevention & Tab Lifecycle Smoothness

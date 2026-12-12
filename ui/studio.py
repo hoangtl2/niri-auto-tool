@@ -61,6 +61,8 @@ class Studio:
         return path if item and item.thumb_path == str(path) and path.is_file() else None
 
     def preview(self, page_id, token):
+        if self.window.closing:
+            return
         source = self.sources.get(page_id)
         if source is None or type(token) is not int:
             return
@@ -78,7 +80,7 @@ class Studio:
 
         def render():
             with self._render_lock:
-                if seq != self._preview_seq:
+                if seq != self._preview_seq or self.window.closing or not target.parent.is_dir():
                     return
                 try:
                     # Keep staging under the owned directory so shutdown can remove
@@ -86,17 +88,19 @@ class Studio:
                     with TemporaryDirectory(dir=target.parent) as tmp:
                         jpeg = render_page_preview(source, Path(tmp) / "preview.jpg")
                         with self._preview_lock:
-                            if seq != self._preview_seq:
+                            if seq != self._preview_seq or self.window.closing:
                                 return
                             jpeg.replace(target)
                 except (OSError, RuntimeError, ValueError):
-                    GLib.idle_add(deliver, "preview_error", {})
+                    if not self.window.closing:
+                        GLib.idle_add(deliver, "preview_error", {})
                     return
-                GLib.idle_add(deliver, "preview", {"url": f"niri-thumb://preview.jpg?v={seq}"})
+                if not self.window.closing:
+                    GLib.idle_add(deliver, "preview", {"url": f"niri-thumb://preview.jpg?v={seq}"})
 
         def render_and_prune():
             render()
-            if seq != self._preview_seq and not self.sources:
+            if seq != self._preview_seq and not self.sources and not self.window.closing:
                 GLib.idle_add(self._prune_thumbs)
 
         threading.Thread(target=render_and_prune, name="studio-preview", daemon=True).start()
@@ -129,9 +133,20 @@ class Studio:
 
     def cleanup(self):
         self.close_preview()
-        if self._thumbs:
-            self._thumbs.cleanup()
-            self._thumbs = None
+        thumbs = self._thumbs
+        if thumbs is None:
+            return
+        acquired = self._render_lock.acquire(timeout=1.5)
+        try:
+            try:
+                thumbs.cleanup()
+            except OSError:
+                pass
+            if self._thumbs is thumbs:
+                self._thumbs = None
+        finally:
+            if acquired:
+                self._render_lock.release()
 
     @staticmethod
     def page_payload(page):

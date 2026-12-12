@@ -183,11 +183,19 @@ class GDriveDownloadWorker:
                 headless=True,
                 args=["--disable-dev-shm-usage", "--disable-gpu", "--disable-extensions"],
             )
+            failed = False
             try:
                 self._check()
                 yield browser, image
+            except BaseException:
+                failed = True
+                raise
             finally:
-                await browser.close()
+                try:
+                    await browser.close()
+                except Exception:
+                    if not (failed or self._stop.is_set()):
+                        raise
 
     @staticmethod
     def _output_folder(cfg):
