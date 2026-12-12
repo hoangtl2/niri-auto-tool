@@ -511,6 +511,64 @@ checkFades();
 """
         subprocess.run(["node", "-"], input=code, text=True, check=True)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_pagehide_and_blur_cleanup_timers_and_dock_raf(self):
+        web = Path(__file__).resolve().parents[1] / "ui" / "web"
+        app = (web / "app.js").read_text()
+        dock_sched = app[app.index("let dockUpdatePending"):app.index("function navigate(")]
+        lifecycle = app[app.index("function setWindowActive"):app.index("window.receive =")]
+        code = """
+const assert = require("node:assert/strict");
+const clearedTimeouts = [], canceledFrames = [], windowEvents = {};
+let rafSeq = 0, blurred = false, stopMotionCalls = 0, disconnected = false, indicatorCalls = 0;
+const dock = {addEventListener() {}};
+function updateDockIndicator() { indicatorCalls++; }
+function updateDockScrollFade() {}
+class ResizeObserver {
+  constructor(cb) { this.cb = cb; }
+  observe() {}
+  disconnect() { disconnected = true; }
+}
+const document = {
+  hidden: false,
+  hasFocus: () => true,
+  addEventListener() {},
+  body: {classList: {
+    contains() { return blurred; },
+    toggle(name, force) { blurred = Boolean(force); return blurred; },
+  }},
+};
+const window = {addEventListener(name, cb) { windowEvents[name] = cb; }};
+const requestAnimationFrame = () => ++rafSeq;
+const cancelAnimationFrame = id => canceledFrames.push(id);
+const clearTimeout = id => clearedTimeouts.push(id);
+const pdfStudio = {stopMotion() { stopMotionCalls++; }};
+let toast = 71, logFilterTimer = 72;
+""" + dock_sched + "\n" + lifecycle + """
+scheduleDockIndicatorUpdate();
+assert.equal(dockUpdateRaf, 1);
+windowEvents.blur();
+assert.deepEqual(canceledFrames, [1]);
+assert.equal(dockUpdateRaf, 0);
+assert.equal(stopMotionCalls, 1);
+
+windowEvents.blur();
+assert.equal(stopMotionCalls, 1);
+
+windowEvents.focus();
+assert.equal(dockUpdateRaf, 2);
+assert.equal(stopMotionCalls, 1);
+
+windowEvents.pagehide();
+assert.deepEqual(clearedTimeouts, [71, 72]);
+assert.deepEqual(canceledFrames, [1, 2]);
+assert.equal(dockUpdateRaf, 0);
+assert.equal(logFilterTimer, null);
+assert.equal(disconnected, true);
+assert.equal(stopMotionCalls, 2);
+"""
+        subprocess.run(["node", "-"], input=code, text=True, check=True)
+
     def test_dock_mask_and_motion_guards(self):
         web = Path(__file__).resolve().parents[1] / "ui" / "web"
         css = (web / "style.css").read_text()

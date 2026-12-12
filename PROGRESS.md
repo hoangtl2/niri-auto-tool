@@ -117,7 +117,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 22.2 Media Studio `ffprobe` / `ffmpeg` pipe & thread cleanup hardening
 
 ## Round 23 — UI Memory Leak Prevention & Tab Lifecycle Smoothness
-- [ ] 23.1 Event listener / timer & lightbox image URL release on WebView cleanup and Studio reset
+- [x] DONE 23.1 Event listener / timer & lightbox image URL release on WebView cleanup and Studio reset
 
 ## Round 24 — Liquid Glass Motion & Visual Consistency Polish
 - [ ] 24.1 Smooth focus/popover elevation & dark-theme hairline border refinements

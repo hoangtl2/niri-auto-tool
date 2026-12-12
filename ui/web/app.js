@@ -167,12 +167,14 @@ function updateDockIndicator(immediate = false) {
 }
 
 let dockUpdatePending = false;
+let dockUpdateRaf = 0;
 let dockIndicatorDirty = false;
 function scheduleDockUpdate() {
   if (dockUpdatePending) return;
   dockUpdatePending = true;
-  requestAnimationFrame(() => {
+  dockUpdateRaf = requestAnimationFrame(() => {
     dockUpdatePending = false;
+    dockUpdateRaf = 0;
     if (dockIndicatorDirty) {
       dockIndicatorDirty = false;
       updateDockIndicator(true);
@@ -187,9 +189,9 @@ function scheduleDockIndicatorUpdate() {
 }
 
 window.addEventListener("resize", scheduleDockIndicatorUpdate);
-if (typeof ResizeObserver !== "undefined") {
-  new ResizeObserver(scheduleDockIndicatorUpdate).observe(dock);
-}
+const dockResizeObserver = typeof ResizeObserver !== "undefined"
+  ? new ResizeObserver(scheduleDockIndicatorUpdate) : null;
+if (dockResizeObserver) dockResizeObserver.observe(dock);
 dock.addEventListener("scroll", scheduleDockUpdate, {passive: true});
 dock.addEventListener("wheel", e => {
   if (e.ctrlKey || e.metaKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
@@ -1052,12 +1054,36 @@ function clearLog() {
 }
 $("#clear").onclick = clearLog;
 function setWindowActive(active) {
-  if (!document.body.classList.toggle("window-blurred", !active)) return;
-  pdfStudio.stopMotion();
+  const blurred = !active;
+  const wasBlurred = document.body.classList.contains("window-blurred");
+  document.body.classList.toggle("window-blurred", blurred);
+  if (blurred) {
+    if (dockUpdateRaf) {
+      cancelAnimationFrame(dockUpdateRaf);
+      dockUpdateRaf = 0;
+      dockUpdatePending = false;
+    }
+    if (!wasBlurred) pdfStudio.stopMotion();
+    return;
+  }
+  if (wasBlurred && dockIndicatorDirty) scheduleDockUpdate();
 }
 window.addEventListener("blur", () => setWindowActive(false));
 window.addEventListener("focus", () => setWindowActive(true));
 document.addEventListener("visibilitychange", () => setWindowActive(!document.hidden && document.hasFocus()));
+window.addEventListener("pagehide", () => {
+  clearTimeout(toast);
+  toast = 0;
+  clearTimeout(logFilterTimer);
+  logFilterTimer = null;
+  if (dockUpdateRaf) {
+    cancelAnimationFrame(dockUpdateRaf);
+    dockUpdateRaf = 0;
+    dockUpdatePending = false;
+  }
+  dockResizeObserver?.disconnect();
+  pdfStudio.stopMotion();
+});
 window.receive = (event, data) => {
   if (event === "active") setWindowActive(data);
   if (event === "studio") pdfStudio.receive(...data);

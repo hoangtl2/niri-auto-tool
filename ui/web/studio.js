@@ -114,6 +114,7 @@ function createStudio(send, navigate) {
 
   function travel(from, to) {
     if (busy || drag || !from.length) return;
+    if (lightbox.open) lightbox.close();
     finishSettle();
     to.push(snapshot());
     const layout = from.pop();
@@ -515,6 +516,7 @@ function createStudio(send, navigate) {
         if (done) return;
         done = true;
         if (settling && settling.finalize === finalize) settling = null;
+        avatar.querySelector("img")?.removeAttribute("src");
         avatar.remove();
         card.classList.remove("placeholder");
         document.body.classList.remove("dragging-page");
@@ -659,6 +661,7 @@ function createStudio(send, navigate) {
   lightbox.onclose = () => {
     if (lightbox.open) return;
     previewPage = null;
+    previewToken++;
     previewImage.removeAttribute("src");
     send("pdf_preview_close");
   };
@@ -758,14 +761,18 @@ function createStudio(send, navigate) {
             syncDomOrder();
             updateBadges();
           }, {duration: 300});
-          if (motionDisabled()) {
+          const cleanupCard = () => {
+            card.querySelector("img")?.removeAttribute("src");
             card.remove();
+          };
+          if (motionDisabled()) {
+            cleanupCard();
           } else {
             const out = card.animate(
               [{opacity: 1, transform: "scale(1)"}, {opacity: 0, transform: "scale(.92)"}],
               {duration: 180, easing: EASE_OUT, fill: "forwards"}
             );
-            out.finished.then(() => card.remove(), () => card.remove());
+            out.finished.then(cleanupCard, cleanupCard);
           }
           summary();
           syncLayout();
@@ -783,6 +790,7 @@ function createStudio(send, navigate) {
     for (const [k, el] of [...cards.entries()]) {
       if (!activeKeys.has(k)) {
         el._flip?.cancel();
+        el.querySelector("img")?.removeAttribute("src");
         el.remove();
         cards.delete(k);
       }
@@ -834,9 +842,16 @@ function createStudio(send, navigate) {
   byId("clearPages").onclick = () => {
     if (drag) drag.cancelDrag?.();
     finishSettle();
+    if (lightbox.open) lightbox.close();
+    previewPage = null;
+    previewToken++;
+    previewImage.removeAttribute("src");
     record();
     pages.length = 0;
-    for (const el of cards.values()) el._flip?.cancel();
+    for (const el of cards.values()) {
+      el._flip?.cancel();
+      el.querySelector("img")?.removeAttribute("src");
+    }
     cards.clear();
     grid.replaceChildren();
     lastEvent = "idle";
