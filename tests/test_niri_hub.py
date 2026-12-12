@@ -60,6 +60,28 @@ class NiriHubSnapshotAndActionsTests(unittest.TestCase):
         self.assertFalse(offline["available"])
         self.assertIn("not found", offline["error"])
 
+    def test_snapshot_handles_malformed_modes_and_workspace_idx(self):
+        payloads = {
+            "workspaces": [
+                {"id": 1, "idx": None, "name": "main", "output": "eDP-1"},
+                {"id": 2, "idx": True, "name": "sec", "output": "eDP-1"},
+            ],
+            "windows": [],
+            "outputs": {
+                "eDP-1": {"name": "eDP-1", "current_mode": True, "modes": "bad"},
+            },
+        }
+
+        def fake_run(cmd, **_kwargs):
+            return Mock(returncode=0, stdout=json.dumps(payloads[cmd[3]]), stderr="")
+
+        with patch.object(niri_hub.subprocess, "run", side_effect=fake_run):
+            snap = query_niri_snapshot()
+
+        self.assertTrue(snap["available"])
+        self.assertEqual([w["idx"] for w in snap["workspaces"]], [0, 0])
+        self.assertEqual(snap["outputs"][0]["mode"], "")
+
     def test_safe_action_wrappers_and_validation(self):
         with patch.object(niri_hub.subprocess, "run", return_value=Mock(returncode=0, stdout="", stderr="")) as run:
             focus_window(12)
@@ -162,6 +184,14 @@ class NiriMacroStoreTests(unittest.TestCase):
         self.assertTrue(popen.call_args.kwargs["start_new_session"])
         self.assertNotIn("shell", popen.call_args.kwargs)
 
+        bad_macro = NiriMacro(id="3", name="Broken", workspace="", app_id="", command='echo "unclosed')
+        with self.assertRaisesRegex(ValueError, "Invalid macro command"):
+            execute_macro(bad_macro, snapshot=snap)
+        blank_macro = NiriMacro(id="4", name="BlankCmd", workspace="chat", app_id="", command="   ")
+        with patch("core.niri_hub.focus_workspace") as f_ws:
+            self.assertEqual(execute_macro(blank_macro, snapshot=snap), {"action": "workspace", "workspace": "chat"})
+            f_ws.assert_called_once_with("chat")
+
 
 class NiriHubControllerTests(unittest.TestCase):
     def setUp(self):
@@ -215,6 +245,16 @@ class NiriHubControllerTests(unittest.TestCase):
 
         controller.cleanup()
         self.assertTrue(controller._closed)
+        win.emit.reset_mock()
+        controller.notice("niriMacroSaved")
+        controller.handle({})
+        controller.handle({"action": "niri_refresh"})
+        win.emit.assert_not_called()
+
+        fresh = NiriHubController(win, macros_path=self.macros_path)
+        fresh.handle({})
+        fresh.handle({"action": 123})
+        win.emit.assert_not_called()
 
 
 if __name__ == "__main__":

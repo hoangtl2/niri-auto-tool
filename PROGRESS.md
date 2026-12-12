@@ -127,7 +127,7 @@ NEW_TOOLS_CREATED: 4/4
 
 ## Round 25 — Controller Lifecycle, Watcher & Resource Cleanup
 - [x] DONE 25.1 Harden `ClipboardWatcher` early-stop pipe/wait cleanup & controller `GLib.idle_add` lifecycle guards (`ui/ocr.py`, `ui/media.py`)
-- [ ] 25.2 Harden `NiriMacroStore` atomic `0600` persistence & IPC cleanup (`core/niri_hub.py`, `ui/niri_hub.py`)
+- [x] DONE 25.2 Harden `NiriMacroStore` atomic `0600` persistence & IPC cleanup (`core/niri_hub.py`, `ui/niri_hub.py`)
 
 ## Round 26 — Frontend State Diffing & Media/OCR Smoothness
 - [ ] 26.1 Eliminate `JSON.stringify` diffing in `ui/web/media.js` & tighten `ui/web/ocr.js` preview/history DOM updates

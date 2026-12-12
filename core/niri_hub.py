@@ -130,9 +130,14 @@ def query_niri_snapshot(timeout: float = 2.0) -> dict:
             if not isinstance(info, dict):
                 continue
             current_mode = info.get("current_mode")
-            modes = info.get("modes") or []
+            raw_modes = info.get("modes")
+            modes = raw_modes if isinstance(raw_modes, list) else []
             mode_label = ""
-            if isinstance(current_mode, int) and 0 <= current_mode < len(modes):
+            if (
+                isinstance(current_mode, int)
+                and not isinstance(current_mode, bool)
+                and 0 <= current_mode < len(modes)
+            ):
                 m = modes[current_mode]
                 if isinstance(m, dict):
                     mode_label = f"{m.get('width', '')}x{m.get('height', '')}"
@@ -156,9 +161,11 @@ def query_niri_snapshot(timeout: float = 2.0) -> dict:
         if not isinstance(ws, dict):
             continue
         ws_id = ws.get("id")
+        raw_idx = ws.get("idx")
+        idx = raw_idx if isinstance(raw_idx, int) and not isinstance(raw_idx, bool) else 0
         item = {
             "id": ws_id,
-            "idx": ws.get("idx", 0),
+            "idx": idx,
             "name": str(ws.get("name") or ""),
             "output": str(ws.get("output") or ""),
             "is_active": bool(ws.get("is_active")),
@@ -439,7 +446,12 @@ def execute_macro(macro: NiriMacro, snapshot: dict | None = None) -> dict:
             focus_window(target["id"])
             return {"action": "focused", "window_id": target["id"], "title": target["title"]}
     if macro.command:
-        argv = shlex.split(macro.command)
+        try:
+            argv = shlex.split(macro.command)
+        except ValueError as exc:
+            raise ValueError(f"Invalid macro command: {exc}") from exc
+        if not argv:
+            return {"action": "workspace", "workspace": macro.workspace}
         try:
             proc = subprocess.Popen(
                 argv,

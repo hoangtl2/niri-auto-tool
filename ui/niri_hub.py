@@ -59,6 +59,8 @@ class NiriHubController:
         )
 
     def notice(self, key: str) -> None:
+        if self._closed:
+            return
         self.window.emit("niri_notice", key)
 
     def refresh_async(self) -> None:
@@ -68,7 +70,8 @@ class NiriHubController:
 
         def poll():
             snap = query_niri_snapshot()
-            GLib.idle_add(self._on_refreshed, snap)
+            if not self._closed:
+                GLib.idle_add(self._on_refreshed, snap)
 
         threading.Thread(target=poll, name="niri-hub-poll", daemon=True).start()
 
@@ -81,9 +84,11 @@ class NiriHubController:
         return False
 
     def handle(self, data: dict) -> None:
-        if self._closed:
+        if self._closed or not isinstance(data, dict):
             return
-        action = data["action"]
+        action = data.get("action")
+        if not isinstance(action, str):
+            return
         try:
             if action == "niri_refresh":
                 self.error = ""
