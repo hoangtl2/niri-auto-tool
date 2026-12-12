@@ -206,10 +206,10 @@ MODE: AUTONOMOUS_PERFORMANCE_ENGINEERING
 TARGET_BRANCH: perf/v2.1-performance-efficiency
 TOTAL_PHASES: 14
 CURRENT_PHASE: 1
-CURRENT_TASK: 1.1
-LAST_COMPLETED_TASK: 0.2
-LAST_VERIFIED_PUSH: 365e2d5793267fa7a2991c290b1de2c65fe9f052
-PENDING_TASKS: 1.1 and remaining unchecked items below
+CURRENT_TASK: 1.2
+LAST_COMPLETED_TASK: 1.1
+LAST_VERIFIED_PUSH: fcd5146d85e506a0847cb8125a5dae0b9840a2d6
+PENDING_TASKS: 1.2 and remaining unchecked items below
 KNOWN_BLOCKERS: native GPU qualification pending, see PERFORMANCE.md
 ```
 
@@ -222,8 +222,8 @@ Git history and the remote ref take precedence over the last recorded push.
 
 - [x] 0.1 Verify base, inventory tools, run baseline and record roadmap in PROGRESS.md and PERFORMANCE.md. Clean 637169e, Python and JS syntax clean, Weston 301/302 passed. One known Hub failure.
 - [x] 0.2 Isolate Niri macro test and verify the complete baseline suite. tests/test_niri_hub.py now waits for delivery and asserts both mocked macro targets. Private Weston 302/302 passed, Node and compileall clean.
-- [~] 1.1 Isolated process-tree sampler, job fixtures, JSON statistics and comparison.
-- [ ] 1.2 WebKit timing, renderer matrix and repeatable stress workloads.
+- [x] 1.1 Isolated process-tree sampler, job fixtures, JSON statistics and comparison. scripts/benchmark.py, bench_jobs.py and tests/test_benchmark.py. Three tests, smoke comparison and 3 full trials passed. PDF 433.3 MiB, Media 382.8, OCR 86.3, large Vault p95 65.704 ms. Sampling limits in PERFORMANCE.md.
+- [~] 1.2 WebKit timing, renderer matrix and repeatable stress workloads.
 - [ ] A1 Baseline and measurement audit.
 - [ ] 2.1 Compare native GTK renderers and WebKit acceleration over alternating runs.
 - [ ] 2.2 Opt-in pre-GTK selection, environment precedence, fallback and visual checks.

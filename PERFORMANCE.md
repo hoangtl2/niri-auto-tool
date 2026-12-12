@@ -35,3 +35,53 @@ syntax and whitespace checks passed.
 After isolating the macro's actual call sites and awaiting the async response,
 302/302 passed in 25.769 s under the same private Weston setup. This is a
 test isolation fix. No production behavior changed.
+
+## Reproducing job measurements
+
+Run from the source tree with the system Python and optional observer
+dependency psutil. Keep reports outside the repository. Use a clean machine
+and run one command at a time. `--root` can point to a different trusted
+checkout with the same tool APIs. The default is one smoke run. Full mode
+reverses case order on alternate trials. Stress runs ten processing loops
+including PDF import, disk thumbnails and preview. Vault checks restart
+after 100 alternating new and duplicate updates per size (3 in smoke).
+
+```sh
+python3 scripts/benchmark.py --out /tmp/smoke.json
+python3 scripts/benchmark.py --mode full --out /tmp/original.json
+python3 scripts/benchmark.py --mode full --jobs pdf media --workers 1 2 4 --out /tmp/workers.json
+python3 scripts/benchmark.py --mode stress --out /tmp/stress.json
+python3 scripts/benchmark.py --mode full --compare /tmp/original.json --out /tmp/after.json
+```
+
+Each job runs in a fresh temporary HOME and process. Fixture generation and
+the sampler are outside the measured tree. Approximate 20 ms sampling plus
+observer cost. Sum Linux PSS for the root and descendants, RSS may double
+count. CPU is percent of one core over the sampled interval including job
+setup and output verification. Short-lived children, memory peaks and final
+writes can escape sampling. The kernel's write_bytes can be zero on tmpfs.
+Disk delta measures logical temporary and output sizes above fixtures.
+Voluntary context switches are a proxy, not an exact wakeup count.
+Reports retain individual runs, medians, nearest-rank p95 and peaks.
+Change is signed percent relative to nonzero matching medians.
+
+### Original job medians, 3 runs
+
+| Synthetic workload | Peak tree PSS MiB | Worker s | CPU % |
+|---|---:|---:|---:|
+| 8 A4 text pages, JPEG 300 DPI Clean Scan, 4 workers | 433.3 | 1.081 | 317.5 |
+| 8 RGB PNG 4000×3000, WebP width 1920, 4 workers | 382.8 | 0.491 | 376.5 |
+| 3840×2160, preprocessing and English OCR, PSM 6 | 86.3 | 0.217 | 95.1 |
+| Vault, four sizes with reload | 70.5 | 7.428 | 99.6 |
+
+PDF, Media and OCR results hashed identically across trials per tool.
+Vault includes the synchronous controller and actual bridge serialization,
+excluding JS execution and the OS clipboard. Each row uses the median of
+three per-run p95 values. Logical file sizes are after the last update.
+
+| Items × chars | p95 ms | JS bytes/update | File bytes |
+|---|---:|---:|---:|
+| 80 × 250 | 0.469 | 30,724 | 35,885 |
+| 80 × 4096 | 1.729 | 338,484 | 343,645 |
+| 500 × 4096 | 9.028 | 2,108,321 | 2,135,295 |
+| 500 × 32760 | 65.704 | 16,440,821 | 16,467,795 |
