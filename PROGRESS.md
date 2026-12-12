@@ -198,3 +198,61 @@ NEW_TOOLS_CREATED: 4/4
 - [x] 44. Per-preset message templates and validated append-only JSON exchange.
 - [x] 45. VI/EN controls, documentation and offline scheduler/controller tests.
 - [ ] Verify native WebKit rendering and Vesktop integration manually. Automated checks use simulated endpoints.
+
+# Niri Auto Tool v2.1 — Performance & Efficiency
+
+```
+MODE: AUTONOMOUS_PERFORMANCE_ENGINEERING
+TARGET_BRANCH: perf/v2.1-performance-efficiency
+TOTAL_PHASES: 14
+CURRENT_PHASE: 0
+CURRENT_TASK: 0.2
+LAST_COMPLETED_TASK: 0.1
+LAST_VERIFIED_PUSH: none
+PENDING_TASKS: 0.2 through 13.2 and audits A1–A7 below
+KNOWN_BLOCKERS: native GPU qualification pending, see PERFORMANCE.md
+```
+
+States are [ ] pending, [~] active, [x] verified and [!] blocked.
+Historical rounds above refer to v2. Audit IDs below are local to v2.1.
+Each audit covers the preceding pair's diff, acceptance evidence, regression
+and integration tests, Python/JS syntax, whitespace, resource ownership,
+cancellation, privacy, compatibility, bilingual UI, dependencies and measurements.
+Git history and the remote ref take precedence over the last recorded push.
+
+- [x] 0.1 Verify base, inventory tools, run baseline and record roadmap in PROGRESS.md and PERFORMANCE.md. Clean 637169e, Python and JS syntax clean, Weston 301/302 passed. One known Hub failure.
+- [~] 0.2 Isolate Niri macro test and verify the complete baseline suite.
+- [ ] 1.1 Isolated process-tree sampler, job fixtures, JSON statistics and comparison.
+- [ ] 1.2 WebKit timing, renderer matrix and repeatable stress workloads.
+- [ ] A1 Baseline and measurement audit.
+- [ ] 2.1 Compare native GTK renderers and WebKit acceleration over alternating runs.
+- [ ] 2.2 Opt-in pre-GTK selection, environment precedence, fallback and visual checks.
+- [ ] 3.1 Preserve drafts, navigation and Studio history across safe suspension.
+- [ ] 3.2 Verify automatic and explicit transitions, teardown, callbacks and workers.
+- [ ] A2 Rendering and lifecycle audit.
+- [ ] 4.1 Shared adaptive memory and CPU budget with cancellation and fairness.
+- [ ] 4.2 Integrate bounded heavy work, previews and worker limits.
+- [ ] 5.1 Reduce scan buffers, bound PDF work and verify vector and image quality.
+- [ ] 5.2 Profile large imports, thumbnails, undo and interrupted exports.
+- [ ] A3 Scheduling and PDF audit.
+- [ ] 6.1 Media decode lifetime, subprocess bounds and quality checks.
+- [ ] 6.2 OCR capabilities, preprocessing, subprocess and preview lifetime.
+- [ ] 7.1 Interruptible Chat scheduling and adaptive connection discovery.
+- [ ] 7.2 Fail-closed Click focus monitoring and Hub IPC, refresh and recovery.
+- [ ] A4 Media, OCR and background audit.
+- [ ] 8.1 Vault persistence, durability and revision ordering.
+- [ ] 8.2 Incremental previews, ID retrieval, full search and latency measurements.
+- [ ] 8.3 Coalesce configuration writes and flush safely.
+- [ ] 9.1 Reduce bridge, Chat rule, Studio and hidden DOM work.
+- [ ] 9.2 Check Drop streaming, caches, SSE and Drive queue teardown.
+- [ ] A5 Storage, IPC and frontend audit.
+- [ ] 10.1 Apply Eco, Balanced and Performance policies with compatible defaults.
+- [ ] 10.2 Bilingual accessible controls, restart guidance, reset and persistence.
+- [ ] 11.1 Mixed workflows, pressure, cancellation, retry and shutdown stress.
+- [ ] 11.2 Run 500 switches, 20 cycles and 30 minutes idle, analyze retained resources.
+- [ ] A6 Profiles and stress audit.
+- [ ] 12.1 Inspect nine tools, themes, glass modes, widths, scale and profiles.
+- [ ] 12.2 Exercise keyboard, pointer, dialogs, motion, localization and accessibility.
+- [ ] 13.1 Repeat controlled comparisons against original and investigate gaps.
+- [ ] 13.2 Publish measurements, installation, profiles, limitations and rollback.
+- [ ] A7 Final UI, evidence, regression and synchronization audit.
