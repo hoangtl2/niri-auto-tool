@@ -13,7 +13,7 @@ import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
-JOBS = ("pdf", "media", "ocr", "vault")
+JOBS = ("pdf", "media", "ocr", "vault", "lifecycle")
 MIB = 1024 ** 2
 
 
@@ -153,7 +153,7 @@ def compare(before, after):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=["smoke", "full", "stress"], default="smoke")
-    parser.add_argument("--jobs", nargs="+", choices=JOBS, default=JOBS)
+    parser.add_argument("--jobs", nargs="+", choices=JOBS, default=JOBS[:-1])
     parser.add_argument("--workers", type=int, nargs="+", choices=[0, 1, 2, 4], default=[0])
     parser.add_argument("--root", type=Path, default=HERE.parent, help="source checkout under test")
     parser.add_argument("--out", type=Path, required=True)

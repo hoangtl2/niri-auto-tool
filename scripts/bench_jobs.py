@@ -16,7 +16,7 @@ def fixtures(home, job, env):
                         "/Helvetica findfont 28 scalefont setfont 1 1 8 {72 540 moveto "
                         "(Niri Auto Tool ) show 8 string cvs show showpage} for"],
                        cwd=home, env=env, check=True)
-    if job in ("media", "ocr"):
+    if job in ("media", "ocr", "lifecycle"):
         from PIL import Image, ImageDraw
         size = (4000, 3000) if job == "media" else (3840, 2160)
         with Image.new("RGB", size, "white") as img:
@@ -68,15 +68,66 @@ def vault(mode):
     return metrics
 
 
+def lifecycle(mode):
+    """Loopback Drop plus actual OCR cancellation with a stand-in child."""
+    import threading
+    from unittest.mock import patch
+    from core.config import AppConfig
+    from core.local_drop import LocalDropServer
+    from ui.ocr import ScreenOcrController
+
+    real_popen = subprocess.Popen
+    launched = threading.Event()
+    children = []
+
+    def launch(cmd, **kwargs):
+        if cmd[0] != "tesseract":
+            raise RuntimeError("unexpected child")
+        child = real_popen([sys.executable, "-c", "import time; time.sleep(15)"], **kwargs)
+        children.append(child)
+        launched.set()
+        return child
+
+    loops = 20 if mode == "stress" else 2
+    server = LocalDropServer(Path("received"), require_pin=True)
+    for _ in range(loops):
+        try:
+            server.start("127.0.0.1")
+            thread = server._thread
+        finally:
+            server.stop()
+        if thread.is_alive() or server.token:
+            raise RuntimeError("Drop did not stop")
+        controller = ScreenOcrController(SimpleNamespace(cfg=AppConfig()))
+        worker = controller.worker
+        for shutdown in (False, True):
+            launched.clear()
+            with patch("core.screen_ocr.subprocess.Popen", side_effect=launch):
+                worker.start("file", src_path="0.png")
+                try:
+                    if not launched.wait(5):
+                        raise TimeoutError("OCR launch")
+                finally:
+                    if shutdown:
+                        controller.cleanup()
+                    else:
+                        worker.cancel()
+                    worker.thread.join(timeout=5)
+            if worker.is_running or children[-1].poll() is None:
+                raise RuntimeError("OCR worker leaked")
+    return dict(loops=loops, children_reaped=len(children))
+
+
 def run(job, mode, workers):
     from core import media_studio, pdf_studio, screen_ocr
     from tempfile import TemporaryDirectory
     print("ready", flush=True)
     if input() != "go":
         raise RuntimeError("observer disconnected")
-    if job == "vault":
+    if job in ("vault", "lifecycle"):
         start = time.monotonic()
-        return dict(**vault(mode), seconds=time.monotonic() - start)
+        result = vault(mode) if job == "vault" else lifecycle(mode)
+        return dict(**result, seconds=time.monotonic() - start)
     digest = hashlib.sha256()
     elapsed = 0
     loops = 10 if mode == "stress" else 1

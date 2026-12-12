@@ -85,3 +85,38 @@ three per-run p95 values. Logical file sizes are after the last update.
 | 80 × 4096 | 1.729 | 338,484 | 343,645 |
 | 500 × 4096 | 9.028 | 2,108,321 | 2,135,295 |
 | 500 × 32760 | 65.704 | 16,440,821 | 16,467,795 |
+
+### Native GTK and WebKit harness
+
+Requires Weston, dbus-daemon, Linux local sockets and psutil. This harness
+starts a fresh compositor, application, session bus and isolated profile each
+time. No existing Wayland socket, clipboard, Niri instance or CDP endpoint
+is used. Only the Python app tree counts toward RAM. Use trusted checkouts.
+
+```sh
+python3 scripts/bench_ui.py --out /tmp/gui-smoke.json
+python3 scripts/bench_ui.py --mode full --renderers default cairo gl vulkan never cairo-never --out /tmp/gui.json
+python3 scripts/bench_ui.py --mode stress --out /tmp/gui-stress.json
+python3 scripts/benchmark.py --mode stress --jobs lifecycle --out /tmp/stop.json
+```
+
+Full mode runs each selection five times, reversing order on alternate
+trials. Check the actual renderer name for GTK fallback. Interactive time
+starts before launching Python and ends after ready and two animation frames.
+Tab time spans a real DOM dock click through a double requestAnimationFrame
+acknowledgement and a check of both the visible article and native view.
+This approximates presentation latency. It excludes physical input latency.
+Measure startup PSS five seconds after interactive, 27 switches at 200 ms
+spacing, settle 4.5 s, idle 5 s, then explicit hidden sleep and activation.
+An observer handshake freezes each boundary until the PSS read completes.
+Active/idle JS counts cover native evaluate calls, excluding harness calls.
+
+Smoke shortens settle times and uses nine switches. Initial smoke passed
+on default, Cairo and WebKit NEVER, including wake. An earlier sample that
+raced teardown was discarded. The private headless session reports missing
+seat, portal and Vulkan surface warnings. These limit hardware conclusions.
+Stress uses 500 switches, 30 one-minute idle periods, then 20 sleep cycles
+with samples at 3, 12 and 30 s and five seconds of settling after each wake.
+The separate lifecycle workload exercises 20 loopback Drop server lifetimes,
+OCR cancel and controller shutdown against live stand-in processes. Smoke
+verified two server lifetimes and reaping all four children.
