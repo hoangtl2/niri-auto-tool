@@ -17,7 +17,9 @@ function createNiriHub(send, navigate, isVisible) {
   let snapshot = null;
   let dirty = false;
   let editingMacroId = "";
-  let renderedSig = "";
+  let renderedSnap = null;
+  let renderedQuery = "";
+  let renderedLang = "";
 
   function makeButton(label, onClick, isI18n = true) {
     const btn = document.createElement("button");
@@ -204,10 +206,13 @@ function createNiriHub(send, navigate, isVisible) {
       available = false, workspaces = [], windows = [], macros = [],
       refreshing = false, error = "",
     } = snapshot;
-    const terms = foldSearch(searchInput.value).trim().split(/\s+/).filter(Boolean);
-    const sig = JSON.stringify([workspaces, windows, macros, terms, I18N.getLang()]);
-    if (force || sig !== renderedSig) {
-      renderedSig = sig;
+    const rawQuery = searchInput.value;
+    const lang = I18N.getLang();
+    if (force || snapshot !== renderedSnap || rawQuery !== renderedQuery || lang !== renderedLang) {
+      renderedSnap = snapshot;
+      renderedQuery = rawQuery;
+      renderedLang = lang;
+      const terms = foldSearch(rawQuery).trim().split(/\s+/).filter(Boolean);
       renderWorkspaces(workspaces);
       renderWindows(windows, workspaces, terms);
       renderMacros(macros, terms);
@@ -229,6 +234,12 @@ function createNiriHub(send, navigate, isVisible) {
 
   byId("niriRefresh").onclick = () => send("niri_refresh");
   searchInput.oninput = () => flush(true);
+  wsNameInput.onkeydown = e => {
+    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      byId("niriWsRename").click();
+    }
+  };
   for (const btn of document.querySelectorAll("[data-niri-action]")) {
     btn.onclick = () => send("niri_action", {name: btn.dataset.niriAction});
   }
@@ -260,7 +271,7 @@ function createNiriHub(send, navigate, isVisible) {
       flush();
     },
     refreshI18n() {
-      renderedSig = "";
+      renderedSnap = null;
       byId("niriMacroSave").textContent = I18N.t(editingMacroId ? "niriMacroUpdate" : "niriMacroSave");
       dirty = !!snapshot;
       flush(true);

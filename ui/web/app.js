@@ -1066,10 +1066,11 @@ window.receive = (event, data) => {
     toast = setTimeout(() => $("output").hidden = true, 4000);
   }
 };
+const SEARCH_INPUTS = {vault: "#vaultSearch", niri: "#niriSearch", log: "#filter", studio: "#pageRange"};
 document.addEventListener("keydown", e => {
-  if (e.defaultPrevented || e.isComposing || !e.ctrlKey || dialog.open || $("#studioLightbox").open) return;
+  if (e.defaultPrevented || e.isComposing || dialog.open || $("#studioLightbox").open) return;
   const key = e.key.toLowerCase();
-  if (key === "k" && !e.altKey && !e.metaKey) {
+  if (e.ctrlKey && !e.altKey && !e.metaKey && key === "k") {
     e.preventDefault();
     if (!e.repeat) {
       if (cmdPalette.open) closePalette();
@@ -1077,9 +1078,39 @@ document.addEventListener("keydown", e => {
     }
     return;
   }
-  if (cmdPalette.open || e.repeat) return;
+  if (cmdPalette.open) return;
+  const inEditable = !!e.target.closest("input,textarea,select");
+  if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === "Escape" && ["vaultSearch", "niriSearch", "filter"].includes(e.target.id)) {
+      if (e.target.value) {
+        e.target.value = "";
+        e.target.oninput?.();
+      } else {
+        e.target.blur();
+      }
+      e.preventDefault();
+      return;
+    }
+    if (e.repeat || inEditable) return;
+    if (e.key === "/" && SEARCH_INPUTS[current]) {
+      const target = $(SEARCH_INPUTS[current]);
+      if (target && !target.disabled) {
+        target.focus();
+        if (target.value) target.select();
+        e.preventDefault();
+      }
+      return;
+    }
+    if (current === "studio" && (e.key === "Delete" || e.key === "Backspace") && pdfStudio.hasSelection()) {
+      pdfStudio.deleteSelected();
+      e.preventDefault();
+    }
+    return;
+  }
+  if (!e.ctrlKey || e.repeat) return;
   if (key === "q") send("quit");
-  else if (current === "studio" && ["z", "y"].includes(key) && !e.target.closest("input,textarea,select")) {
+  else if (current === "studio" && !e.altKey && !e.metaKey && key === "a" && !inEditable && !$("#selectAll").disabled) $("#selectAll").click();
+  else if (current === "studio" && ["z", "y"].includes(key) && !inEditable) {
     if (key === "z" && !e.shiftKey) pdfStudio.undo();
     else pdfStudio.redo();
   }
@@ -1094,9 +1125,11 @@ document.addEventListener("keydown", e => {
   else if (key === "enter" && current === "studio") $("#makePdf").click();
   else if (key === "l") navigate(current === "log" ? previous : "log");
   else if (key === "enter" && current === "drive") $("#download").click();
+  else if (key === "enter" && current === "drop" && e.target.id === "dropTextInput") $("#dropSendText").click();
   else if (key === "enter" && current === "drop") $("#dropToggle").click();
   else if (key === "enter" && current === "media") $(`#media${$("#mediaCancel").disabled ? "Run" : "Cancel"}`).click();
   else if (key === "enter" && current === "ocr") $(`#ocr${$("#ocrCancel").disabled ? "Snip" : "Cancel"}`).click();
+  else if (key === "enter" && current === "vault" && e.target.id === "vaultSnippetBody") $("#vaultSnippetSave").click();
   else if (key === "enter" && current === "vault") $("#vaultCapture").click();
   else if (key === "enter" && current === "niri") $("#niriRefresh").click();
   else if (key === "enter" && ["chat", "click"].includes(current)) send("toggle", {key: current});

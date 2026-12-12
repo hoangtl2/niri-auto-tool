@@ -275,6 +275,22 @@ assert.equal(writes, 5);
         self.assertIn('actions("cmdNiriRefresh", () => niriHub.open("niriRefresh"))', app)
         self.assertIn('actions("cmdNiriOverview", () => send("niri_action", {name: "toggle-overview"}))', app)
 
+    def test_keyboard_workflows_wiring(self):
+        web = Path(__file__).resolve().parents[1] / "ui" / "web"
+        html = (web / "index.html").read_text()
+        app = (web / "app.js").read_text()
+        studio = (web / "studio.js").read_text()
+        for key in ("scQuickSearch", "scStudioSelect", "scStudioDelete"):
+            self.assertIn(f'data-i18n="{key}"', html)
+        self.assertIn("deleteSelected:", studio)
+        self.assertIn("hasSelection:", studio)
+        self.assertIn("const SEARCH_INPUTS =", app)
+        self.assertIn('["vaultSearch", "niriSearch", "filter"]', app)
+        self.assertIn("pdfStudio.hasSelection()", app)
+        self.assertIn('key === "a"', app)
+        self.assertIn('e.target.id === "dropTextInput"', app)
+        self.assertIn('e.target.id === "vaultSnippetBody"', app)
+
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_niri_defers_render_filters_and_sends_actions(self):
         web = Path(__file__).resolve().parents[1] / "ui" / "web"
@@ -337,6 +353,9 @@ get("niriMacroName").value = "Shell";
 get("niriMacroCmd").value = "foot";
 get("niriMacroSave").click();
 assert.deepEqual(sent.pop(), ["niri_save_macro", {id: undefined, name: "Shell", workspace: "", app_id: "", command: "foot"}]);
+get("niriWsName").value = "dev";
+get("niriWsName").onkeydown({key: "Enter", preventDefault() {}});
+assert.deepEqual(sent.pop(), ["niri_set_workspace_name", {name: "dev"}]);
 """
         subprocess.run(["node", "-"], input=code, text=True, check=True)
 

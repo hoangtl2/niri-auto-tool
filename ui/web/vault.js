@@ -18,7 +18,10 @@ function createClipboardVault(send, navigate, isVisible) {
   let dirty = false;
   let filterMode = "all";
   let editingSnippetId = "";
-  let renderedSignature = "";
+  let renderedSnap = null;
+  let renderedFilter = "";
+  let renderedQuery = "";
+  let renderedLang = "";
 
   function matchesTerms(terms, ...fields) {
     if (!terms.length) return true;
@@ -187,10 +190,20 @@ function createClipboardVault(send, navigate, isVisible) {
       history = [], snippets = [], settings: config = {}, watching = false, error = "",
       total_history = 0, pinned_count = 0, total_snippets = 0,
     } = snapshot;
-    const queryTerms = foldSearch(searchInput.value).trim().split(/\s+/).filter(Boolean);
-    const sig = JSON.stringify([history, snippets, filterMode, queryTerms, I18N.getLang()]);
-    if (force || sig !== renderedSignature) {
-      renderedSignature = sig;
+    const rawQuery = searchInput.value;
+    const lang = I18N.getLang();
+    if (
+      force ||
+      snapshot !== renderedSnap ||
+      filterMode !== renderedFilter ||
+      rawQuery !== renderedQuery ||
+      lang !== renderedLang
+    ) {
+      renderedSnap = snapshot;
+      renderedFilter = filterMode;
+      renderedQuery = rawQuery;
+      renderedLang = lang;
+      const queryTerms = foldSearch(rawQuery).trim().split(/\s+/).filter(Boolean);
       renderFilterChips();
       renderHistory(history, queryTerms);
       renderSnippets(snippets, queryTerms);
@@ -260,7 +273,7 @@ function createClipboardVault(send, navigate, isVisible) {
       flush();
     },
     refreshI18n() {
-      renderedSignature = "";
+      renderedSnap = null;
       byId("vaultSnippetSave").textContent = I18N.t(editingSnippetId ? "vaultUpdateSnippet" : "vaultAddSnippet");
       dirty = !!snapshot;
       flush(true);

@@ -883,8 +883,9 @@ function createStudio(send, navigate) {
   byId("redoPages").onclick = byId("emptyRedo").onclick = redo;
   function batch(operation) {
     if (busy || drag) return;
-    finishSettle();
     const selected = pages.filter(p => p.selected);
+    if (operation !== "reverse" && !selected.length) return;
+    finishSettle();
     record();
     flip(() => {
       if (operation === "reverse") {
@@ -1049,5 +1050,13 @@ function createStudio(send, navigate) {
     }
   }
 
-  return {receive, refreshI18n, undo, redo, stopMotion};
+  return {
+    receive,
+    refreshI18n,
+    undo,
+    redo,
+    stopMotion,
+    deleteSelected: () => batch("delete"),
+    hasSelection: () => pages.some(p => p.selected),
+  };
 }

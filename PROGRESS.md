@@ -64,7 +64,7 @@ NEW_TOOLS_CREATED: 4/4
 
 ## Round 11 — Deep RAM Optimization & Existing Tool Depth
 - [x] DONE 11.1 WebView & background timer/state diffing RAM reductions + Local Drop/Media edge-case polish
-- [ ] 11.2 PDF Studio / Screen OCR / Clipboard Vault depth & keyboard workflow upgrades
+- [x] DONE 11.2 PDF Studio / Screen OCR / Clipboard Vault depth & keyboard workflow upgrades
 
 ## Round 12 — Liquid Glass Motion, Contrast & Accessibility Polish
 - [ ] 12.1 Micro-interactions, theme contrast audit (Matcha Light + dark themes) & reduced-motion polish
