@@ -86,7 +86,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE A5 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
 
 ## Round 16 — Core Robustness, Drive & Network/CDP Memory Depth
-- [ ] 16.1 Harden Drive PDF page-image handling & PDF Studio corrupted-input/unlock feedback
+- [x] DONE 16.1 Harden Drive PDF page-image handling & PDF Studio corrupted-input/unlock feedback
 - [ ] 16.2 Harden Local Drop HTTP payload bounds & Vesktop CDP reconnect/resource cleanup
 
 ## Round 17 — UI Smoothness, State Diffing & Keyboard Ergonomics

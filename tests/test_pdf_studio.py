@@ -682,3 +682,20 @@ class StudioTests(unittest.TestCase):
                         self.assertEqual((filtered.mode, filtered.size), ("RGB", (80, 160)))
         # Expect intermediate source, RGBA, RGB, copy/rotation, gray, autocontrast, enhanced, sharpened, point, plus final images closed
         self.assertGreaterEqual(len(closed), 8)
+
+    def test_export_pages_to_images_closes_pil_buffers(self):
+        closed = []
+        orig_close = Image.Image.close
+
+        def spy_close(img):
+            closed.append(id(img))
+            return orig_close(img)
+
+        out = self.root / "img_export"
+        with patch.object(Image.Image, "close", autospec=True, side_effect=spy_close):
+            res = export_pages_to_images(
+                self.pages, str(out), fmt="png", dpi=150, scan_filter="clean_scan", max_workers=2,
+            )
+        self.assertEqual(res["count"], len(self.pages))
+        self.assertEqual(len(list(Path(res["dir"]).glob("*.png"))), len(self.pages))
+        self.assertGreaterEqual(len(set(closed)), len(self.pages) * 2)

@@ -504,6 +504,10 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
                 os.link(result, split_dir / name)
                 names.append(name)
                 total_bytes += result.stat().st_size
+                if result != merged:
+                    result.unlink(missing_ok=True)
+                if len(chunk) > 1:
+                    merged.unlink(missing_ok=True)
         if split_every:
             published = _publish_directory(split_dir, target.parent / target.stem)
             return dict(dir=str(published), paths=[str(published / name) for name in names],
@@ -573,7 +577,9 @@ def export_pages_to_images(pages: list[PageItem], output_dir: str, fmt="png",
 
         def _render_one(i, item):
             png = Path(tmp) / f"render-{i:0{pad}d}.png"
-            with _render_page_image(item, png, dpi) as img, _apply_scan_filter(img, scan_filter) as filtered:
+            with closing(_render_page_image(item, png, dpi)) as img, closing(
+                _apply_scan_filter(img, scan_filter)
+            ) as filtered:
                 filtered.save(folder / f"page-{i:0{pad}d}.{fmt}", dpi=(dpi, dpi), quality=95)
 
         with ThreadPoolExecutor(max_workers=workers) as executor:
