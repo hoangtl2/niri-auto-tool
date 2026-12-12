@@ -23,6 +23,10 @@ function createClipboardVault(send, navigate, isVisible) {
   let renderedQuery = "";
   let renderedLang = "";
 
+  const setText = (el, val) => { if (el.textContent !== val) el.textContent = val; };
+  const setHidden = (el, val) => { if (el.hidden !== val) el.hidden = val; };
+  const setClass = (el, cls) => { if (el.className !== cls) el.className = cls; };
+
   function matchesTerms(terms, ...fields) {
     if (!terms.length) return true;
     const haystack = foldSearch(fields.filter(Boolean).join(" "));
@@ -53,8 +57,8 @@ function createClipboardVault(send, navigate, isVisible) {
     titleInput.value = snippet.title || "";
     tagInput.value = snippet.tag || "";
     bodyInput.value = snippet.body || "";
-    byId("vaultSnippetSave").textContent = I18N.t("vaultUpdateSnippet");
-    byId("vaultSnippetCancel").hidden = false;
+    setText(byId("vaultSnippetSave"), I18N.t("vaultUpdateSnippet"));
+    setHidden(byId("vaultSnippetCancel"), false);
     titleInput.focus();
   }
 
@@ -63,13 +67,13 @@ function createClipboardVault(send, navigate, isVisible) {
     titleInput.value = "";
     tagInput.value = "";
     bodyInput.value = "";
-    byId("vaultSnippetSave").textContent = I18N.t("vaultAddSnippet");
-    byId("vaultSnippetCancel").hidden = true;
+    setText(byId("vaultSnippetSave"), I18N.t("vaultAddSnippet"));
+    setHidden(byId("vaultSnippetCancel"), true);
   }
 
   function renderHistory(items, queryTerms) {
     const show = filterMode !== "snippets";
-    byId("vaultHistoryPanel").hidden = !show;
+    setHidden(byId("vaultHistoryPanel"), !show);
     if (!show) return;
 
     const filtered = items.filter(item =>
@@ -120,13 +124,13 @@ function createClipboardVault(send, navigate, isVisible) {
     }));
 
     const empty = byId("vaultHistoryEmpty");
-    empty.hidden = !!filtered.length;
-    empty.textContent = I18N.t(items.length ? "vaultNoMatches" : "vaultEmptyHistory");
+    setHidden(empty, !!filtered.length);
+    setText(empty, I18N.t(items.length ? "vaultNoMatches" : "vaultEmptyHistory"));
   }
 
   function renderSnippets(snippets, queryTerms) {
     const show = filterMode === "all" || filterMode === "snippets";
-    byId("vaultSnippetsPanel").hidden = !show;
+    setHidden(byId("vaultSnippetsPanel"), !show);
     if (!show) return;
 
     const filtered = snippets.filter(s => matchesTerms(queryTerms, s.title, s.tag, s.body));
@@ -171,15 +175,16 @@ function createClipboardVault(send, navigate, isVisible) {
     }));
 
     const empty = byId("vaultSnippetsEmpty");
-    empty.hidden = !!filtered.length;
-    empty.textContent = I18N.t(snippets.length ? "vaultNoMatches" : "vaultEmptySnippets");
+    setHidden(empty, !!filtered.length);
+    setText(empty, I18N.t(snippets.length ? "vaultNoMatches" : "vaultEmptySnippets"));
   }
 
   function renderFilterChips() {
     for (const btn of filterButtons) {
       const active = btn.dataset.vaultFilter === filterMode;
       btn.classList.toggle("active", active);
-      btn.setAttribute("aria-pressed", String(active));
+      const pressed = String(active);
+      if (btn.getAttribute?.("aria-pressed") !== pressed) btn.setAttribute("aria-pressed", pressed);
     }
   }
 
@@ -211,21 +216,29 @@ function createClipboardVault(send, navigate, isVisible) {
     for (const input of settings) {
       const key = input.dataset.vaultSetting;
       if (config[key] === undefined) continue;
-      if (input.type === "checkbox") input.checked = !!config[key];
-      else if (document.activeElement !== input) input.value = String(config[key]);
+      if (input.type === "checkbox") {
+        const checked = !!config[key];
+        if (input.checked !== checked) input.checked = checked;
+      } else if (document.activeElement !== input) {
+        const nextVal = String(config[key]);
+        if (input.value !== nextVal) input.value = nextVal;
+      }
     }
     const pill = byId("vaultStatus");
-    pill.textContent = watching
+    setText(pill, watching
       ? I18N.t("vaultWatching", {n: formatNumber(total_history)})
       : I18N.t("vaultStats", {
           items: formatNumber(total_history),
           pinned: formatNumber(pinned_count),
           snippets: formatNumber(total_snippets),
-        });
-    pill.className = "pill" + (watching ? " ok" : "");
-    byId("vaultClearUnpinned").disabled = total_history <= pinned_count;
-    byId("vaultError").hidden = !error;
-    byId("vaultError").textContent = error;
+        }));
+    setClass(pill, "pill" + (watching ? " ok" : ""));
+    const clearBtn = byId("vaultClearUnpinned");
+    const clearDisabled = total_history <= pinned_count;
+    if (clearBtn.disabled !== clearDisabled) clearBtn.disabled = clearDisabled;
+    const errEl = byId("vaultError");
+    setHidden(errEl, !error);
+    setText(errEl, error);
   }
 
   for (const btn of filterButtons) {
@@ -274,7 +287,7 @@ function createClipboardVault(send, navigate, isVisible) {
     },
     refreshI18n() {
       renderedSnap = null;
-      byId("vaultSnippetSave").textContent = I18N.t(editingSnippetId ? "vaultUpdateSnippet" : "vaultAddSnippet");
+      setText(byId("vaultSnippetSave"), I18N.t(editingSnippetId ? "vaultUpdateSnippet" : "vaultAddSnippet"));
       dirty = !!snapshot;
       flush(true);
     },

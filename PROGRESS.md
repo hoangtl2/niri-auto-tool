@@ -156,7 +156,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 31.2 Harden `ui/window.py` hibernation/shutdown edge cases & controller teardown order
 
 ## Round 32 — Frontend Accessibility, Keyboard Navigation & Render Efficiency
-- [ ] 32.1 Audit `ui/web/vault.js` and `ui/web/niri_hub.js` DOM write guards, focus preservation & empty-state ergonomics
+- [x] DONE 32.1 Audit `ui/web/vault.js` and `ui/web/niri_hub.js` DOM write guards, focus preservation & empty-state ergonomics
 
 ## Round 33 — Liquid Glass Motion, Print/Scroll & Theme Contrast Polish
 - [ ] 33.1 Polish Matcha Light & dark-theme hairline contrast, scrollbars and interactive states across remaining controls

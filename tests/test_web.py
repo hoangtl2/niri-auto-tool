@@ -369,6 +369,14 @@ assert.deepEqual(sent.pop(), ["niri_save_macro", {id: undefined, name: "Shell", 
 get("niriWsName").value = "dev";
 get("niriWsName").onkeydown({key: "Enter", preventDefault() {}});
 assert.deepEqual(sent.pop(), ["niri_set_workspace_name", {name: "dev"}]);
+let statusWrites = 0;
+let statusText = get("niriStatus").textContent;
+Object.defineProperty(get("niriStatus"), "textContent", {
+  get() { return statusText; },
+  set(v) { statusWrites++; statusText = v; },
+});
+hub.receive({...snap});
+assert.equal(statusWrites, 0);
 """
         subprocess.run(["node", "-"], input=code, text=True, check=True)
 
@@ -438,6 +446,14 @@ assert.deepEqual(sent.pop(), ["vault_save_snippet", {id: undefined, title: "Stan
 watchToggle.checked = true;
 watchToggle.onchange();
 assert.deepEqual(sent.pop(), ["edit", {section: "vault", key: "watch_clipboard", value: true}]);
+let vaultStatusWrites = 0;
+let vaultStatusText = get("vaultStatus").textContent;
+Object.defineProperty(get("vaultStatus"), "textContent", {
+  get() { return vaultStatusText; },
+  set(v) { vaultStatusWrites++; vaultStatusText = v; },
+});
+vault.receive({...snap});
+assert.equal(vaultStatusWrites, 0);
 """
         subprocess.run(["node", "-"], input=code, text=True, check=True)
 

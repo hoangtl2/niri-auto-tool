@@ -21,6 +21,10 @@ function createNiriHub(send, navigate, isVisible) {
   let renderedQuery = "";
   let renderedLang = "";
 
+  const setText = (el, val) => { if (el.textContent !== val) el.textContent = val; };
+  const setHidden = (el, val) => { if (el.hidden !== val) el.hidden = val; };
+  const setClass = (el, cls) => { if (el.className !== cls) el.className = cls; };
+
   function makeButton(label, onClick, isI18n = true) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -35,8 +39,8 @@ function createNiriHub(send, navigate, isVisible) {
     mWsInput.value = "";
     mAppInput.value = "";
     mCmdInput.value = "";
-    byId("niriMacroSave").textContent = I18N.t("niriMacroSave");
-    byId("niriMacroCancel").hidden = true;
+    setText(byId("niriMacroSave"), I18N.t("niriMacroSave"));
+    setHidden(byId("niriMacroCancel"), true);
   }
 
   function startEditMacro(macro) {
@@ -45,8 +49,8 @@ function createNiriHub(send, navigate, isVisible) {
     mWsInput.value = macro.workspace || "";
     mAppInput.value = macro.app_id || "";
     mCmdInput.value = macro.command || "";
-    byId("niriMacroSave").textContent = I18N.t("niriMacroUpdate");
-    byId("niriMacroCancel").hidden = false;
+    setText(byId("niriMacroSave"), I18N.t("niriMacroUpdate"));
+    setHidden(byId("niriMacroCancel"), false);
     mNameInput.focus();
   }
 
@@ -62,7 +66,7 @@ function createNiriHub(send, navigate, isVisible) {
       btn.onclick = () => send("niri_focus_workspace", {ref: ws.name || ws.idx});
       return btn;
     }));
-    byId("niriWsEmpty").hidden = !!workspaces.length;
+    setHidden(byId("niriWsEmpty"), !!workspaces.length);
   }
 
   function renderWindows(windows, workspaces, queryTerms) {
@@ -141,8 +145,8 @@ function createNiriHub(send, navigate, isVisible) {
       return card;
     }));
     const empty = byId("niriWindowsEmpty");
-    empty.hidden = !!filtered.length;
-    empty.textContent = I18N.t(windows.length ? "niriNoMatch" : "niriNoWindows");
+    setHidden(empty, !!filtered.length);
+    setText(empty, I18N.t(windows.length ? "niriNoMatch" : "niriNoWindows"));
   }
 
   function renderMacros(macros, queryTerms) {
@@ -196,7 +200,7 @@ function createNiriHub(send, navigate, isVisible) {
       }
       return card;
     }));
-    byId("niriMacrosEmpty").hidden = !!filtered.length;
+    setHidden(byId("niriMacrosEmpty"), !!filtered.length);
   }
 
   function flush(force = false) {
@@ -219,17 +223,19 @@ function createNiriHub(send, navigate, isVisible) {
     }
     const status = byId("niriStatus");
     if (available) {
-      status.textContent = I18N.t("niriStatusReady", {
+      setText(status, I18N.t("niriStatusReady", {
         ws: workspaces.length, win: windows.length,
-      });
-      status.className = "pill ok";
+      }));
+      setClass(status, "pill ok");
     } else {
-      status.textContent = I18N.t("niriOffline");
-      status.className = "pill paused";
+      setText(status, I18N.t("niriOffline"));
+      setClass(status, "pill paused");
     }
-    byId("niriRefresh").disabled = !!refreshing;
-    byId("niriError").hidden = !error;
-    byId("niriError").textContent = error;
+    const refreshBtn = byId("niriRefresh");
+    if (refreshBtn.disabled !== !!refreshing) refreshBtn.disabled = !!refreshing;
+    const errEl = byId("niriError");
+    setHidden(errEl, !error);
+    setText(errEl, error);
   }
 
   byId("niriRefresh").onclick = () => send("niri_refresh");
@@ -272,7 +278,7 @@ function createNiriHub(send, navigate, isVisible) {
     },
     refreshI18n() {
       renderedSnap = null;
-      byId("niriMacroSave").textContent = I18N.t(editingMacroId ? "niriMacroUpdate" : "niriMacroSave");
+      setText(byId("niriMacroSave"), I18N.t(editingMacroId ? "niriMacroUpdate" : "niriMacroSave"));
       dirty = !!snapshot;
       flush(true);
     },
