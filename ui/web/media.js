@@ -123,12 +123,28 @@ function createMediaStudio(send, navigate, isVisible) {
     byId("mediaMute").disabled = !video;
   }
 
+  function queueSignature(items) {
+    return items.map(item => [
+      item.id, item.path ?? "", item.name ?? "", item.kind ?? "", item.width ?? "", item.height ?? "",
+      item.duration_s ?? "", item.size_bytes ?? "", item.probing ? 1 : 0, item.probe_error ?? "",
+    ].join("\x1f")).join("\0");
+  }
+
+  function resultSignature(result) {
+    if (!result) return "";
+    const items = (result.items || []).map(item => [
+      item.output ?? "", item.name ?? "", item.before_bytes ?? "", item.after_bytes ?? "", item.saved_pct ?? "",
+    ].join("\x1f")).join("\x1e");
+    const errors = (result.errors || []).map(item => `${item.source ?? ""}\x1f${item.error ?? ""}`).join("\x1e");
+    return `${result.saved_pct ?? ""}\0${items}\0${errors}`;
+  }
+
   function flush() {
     if (!dirty || !isVisible()) return;
     dirty = false;
     const {queue, settings: config, status, progress, result, error} = snapshot;
-    const nextQueue = JSON.stringify(queue);
-    const nextResult = JSON.stringify(result);
+    const nextQueue = queueSignature(queue);
+    const nextResult = resultSignature(result);
     if (nextQueue !== renderedQueue) renderQueue(queue);
     if (nextResult !== renderedResult) renderOutputs(result);
     renderedQueue = nextQueue;
@@ -140,7 +156,8 @@ function createMediaStudio(send, navigate, isVisible) {
       else input.value = config[key];
     }
     renderedSettings = config;
-    byId("mediaDir").value = config.output_dir;
+    const dirEl = byId("mediaDir");
+    if (dirEl.value !== config.output_dir) dirEl.value = config.output_dir;
     const [done, total] = progress;
     const pct = total ? Math.round(100 * done / total) : 0;
     const statusLabel = byId("mediaStatus");
@@ -150,10 +167,13 @@ function createMediaStudio(send, navigate, isVisible) {
     const tone = status === "mediaDone" ? " ok" : status === "mediaFailed" ? " error" :
       ["mediaWorking", "mediaPartial", "mediaCancelling"].includes(status) ? " paused" : "";
     if (statusLabel.className !== `pill${tone}`) statusLabel.className = `pill${tone}`;
-    byId("mediaProgress").setAttribute("aria-valuenow", pct);
-    byId("mediaProgress").firstElementChild.style.width = `${pct}%`;
-    byId("mediaError").hidden = !error;
-    byId("mediaError").textContent = error;
+    const progressEl = byId("mediaProgress");
+    const pctText = `${pct}%`;
+    if (progressEl.getAttribute?.("aria-valuenow") !== String(pct)) progressEl.setAttribute("aria-valuenow", pct);
+    if (progressEl.firstElementChild.style.width !== pctText) progressEl.firstElementChild.style.width = pctText;
+    const errEl = byId("mediaError");
+    if (errEl.hidden !== !error) errEl.hidden = !error;
+    if (errEl.textContent !== error) errEl.textContent = error;
     renderControls();
   }
 

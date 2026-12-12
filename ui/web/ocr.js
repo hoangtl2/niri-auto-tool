@@ -48,7 +48,9 @@ function createScreenOcr(send, navigate, isVisible) {
   }
 
   function renderHistory(items, activeId) {
-    byId("ocrHistory").replaceChildren(...items.map(item => {
+    const historyEl = byId("ocrHistory");
+    for (const img of historyEl.querySelectorAll?.("img") || []) img.removeAttribute("src");
+    historyEl.replaceChildren(...items.map(item => {
       const row = document.createElement("li");
       const button = document.createElement("button");
       button.type = "button";
@@ -77,7 +79,7 @@ function createScreenOcr(send, navigate, isVisible) {
 
   function renderSettings(config, detected) {
     const choices = [...new Set([...Object.keys(languageLabels), ...detected, config.lang])];
-    const signature = JSON.stringify(choices);
+    const signature = choices.join("\0");
     if (signature !== renderedLanguages) {
       selectLanguage.replaceChildren(...choices.map(lang => {
         const option = document.createElement("option");
@@ -100,12 +102,21 @@ function createScreenOcr(send, navigate, isVisible) {
     if (dirEl.value !== config.save_dir) dirEl.value = config.save_dir;
   }
 
+  function historySignature(activeId, items) {
+    return [
+      activeId ?? "",
+      ...items.map(item => [
+        item.id, item.name ?? "", item.capture ?? "", item.preview ?? "", item.time ?? "", item.chars ?? "",
+      ].join("\x1f")),
+    ].join("\0");
+  }
+
   function flush() {
     if (!dirty || !isVisible()) return;
     dirty = false;
     const {result, history, settings: config, languages, operation, status, error} = snapshot;
     const id = result?.id;
-    const signature = JSON.stringify([id, history]);
+    const signature = historySignature(id, history);
     if (signature !== renderedHistory) {
       renderHistory(history, id);
       renderedHistory = signature;
@@ -140,8 +151,9 @@ function createScreenOcr(send, navigate, isVisible) {
       ["ocrSelecting", "ocrCapturing", "ocrReading", "ocrRecognizing", "ocrCancelling", "ocrNoText"]
         .includes(status) ? " paused" : "";
     if (statusLabel.className !== `pill${tone}`) statusLabel.className = `pill${tone}`;
-    byId("ocrError").hidden = !error;
-    byId("ocrError").textContent = error;
+    const errEl = byId("ocrError");
+    if (errEl.hidden !== !error) errEl.hidden = !error;
+    if (errEl.textContent !== error) errEl.textContent = error;
   }
 
   for (const [id, action] of Object.entries(actions)) byId(id).onclick = () => send(action);

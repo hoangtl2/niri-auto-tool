@@ -632,12 +632,23 @@ assert.equal(stopMotionCalls, 2);
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_ocr_defers_render_preserves_edits_and_sends_actions(self):
         web = Path(__file__).resolve().parents[1] / "ui" / "web"
-        code = (web / "ocr.js").read_text() + """
+        ocr_source = (web / "ocr.js").read_text()
+        self.assertNotIn("JSON.stringify", ocr_source)
+        code = ocr_source + """
 const assert = require("node:assert/strict");
 const element = () => ({
   children: [], dataset: {}, textContent: "", value: "", className: "", attributes: {},
   append(...nodes) { this.children.push(...nodes); },
-  replaceChildren(...nodes) { this.children = nodes; },
+  replaceChildren(...nodes) { this.rebuilds = (this.rebuilds || 0) + 1; this.children = nodes; },
+  querySelectorAll() {
+    const imgs = [];
+    const walk = node => {
+      if (Object.hasOwn(node, "src")) imgs.push(node);
+      for (const child of node.children || []) walk(child);
+    };
+    for (const child of this.children) walk(child);
+    return imgs;
+  },
   setAttribute(name, value) { this.attributes[name] = value; },
   removeAttribute(name) { delete this[name]; },
   click() { if (!this.disabled) this.onclick?.(); },
@@ -736,13 +747,23 @@ for (const [status, className] of [
   ocr.receive({...snap, status});
   assert.equal(get("ocrStatus").className, className, status);
 }
+const rebuildsBefore = get("ocrHistory").rebuilds;
+ocr.receive({...snap, status: "ocrDone"});
+assert.equal(get("ocrHistory").rebuilds, rebuildsBefore);
+const oldThumb = get("ocrHistory").children[0].children[0].children[0];
+assert.equal(oldThumb.src, result.preview);
+ocr.receive({...snap, history: [{...result, id: "b"}]});
+assert.equal(get("ocrHistory").rebuilds, rebuildsBefore + 1);
+assert.equal(oldThumb.src, undefined);
 """
         subprocess.run(["node", "-"], input=code, text=True, check=True)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_media_defers_render_and_sends_actions(self):
         web = Path(__file__).resolve().parents[1] / "ui" / "web"
-        code = (web / "media.js").read_text() + """
+        media_source = (web / "media.js").read_text()
+        self.assertNotIn("JSON.stringify", media_source)
+        code = media_source + """
 const assert = require("node:assert/strict");
 const elements = new Map();
 function element() {
@@ -751,6 +772,7 @@ function element() {
     reportValidity: () => true, querySelectorAll: () => [], options: [],
     append(...children) { this.children = (this.children || []).concat(children); },
     replaceChildren(...children) {
+      this.rebuilds = (this.rebuilds || 0) + 1;
       this.children = this.options = children;
       this.value = children[0]?.value || "";
     },
@@ -816,6 +838,11 @@ for (const [status, className] of [
   media.receive({...snap, status});
   assert.equal(get("mediaStatus").className, className, status);
 }
+const queueRebuilds = get("mediaQueue").rebuilds;
+media.receive({...snap, progress: [3, 4]});
+assert.equal(get("mediaQueue").rebuilds, queueRebuilds);
+media.receive({...snap, queue: [{...snap.queue[0], duration_s: 12}]});
+assert.equal(get("mediaQueue").rebuilds, queueRebuilds + 1);
 """
         subprocess.run(["node", "-"], input=code, text=True, check=True)
 
