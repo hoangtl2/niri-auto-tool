@@ -25,7 +25,9 @@ const context = vm.createContext({
   document: {getElementById: byId, createElement: element},
   I18N: {t: (key, vars) => [lang, key, ...Object.values(vars || {})].join(":")},
 });
-vm.runInContext(fs.readFileSync(path.join(__dirname, "../ui/web/drop.js"), "utf8"), context);
+const dropSource = fs.readFileSync(path.join(__dirname, "../ui/web/drop.js"), "utf8");
+assert.equal(dropSource.includes("JSON.stringify"), false);
+vm.runInContext(dropSource, context);
 const drop = context.createLocalDrop(() => {}, view => {
   assert.equal(view, "drop");
   visible = true;
@@ -70,3 +72,21 @@ assert.equal(byId("dropPill").hidden, false);
 assert.equal(listRenders, 2);
 drop.refreshI18n();
 assert.equal(listRenders, 3);
+
+// Unchanged shared/received/notes snapshots skip rebuilds, while changed shared releases old thumbs.
+const sharedNode = byId("dropSharedList");
+let children = [];
+let releasedSrc = false;
+sharedNode.replaceChildren = (...nodes) => {
+  listRenders++;
+  children = nodes;
+};
+sharedNode.querySelectorAll = () => [{removeAttribute(attr) { if (attr === "src") releasedSrc = true; }}];
+drop.receive({...snapshot, shared: [{id: "a", name: "a.pdf", size_bytes: 100, added_at: "12:00", has_preview: true}]});
+assert.equal(listRenders, 4);
+assert.equal(releasedSrc, true);
+assert.equal(children.length, 1);
+drop.receive({...snapshot, shared: [{id: "a", name: "a.pdf", size_bytes: 100, added_at: "12:00", has_preview: true}]});
+assert.equal(listRenders, 4);
+drop.receive({...snapshot, shared: [{id: "b", name: "b.pdf", size_bytes: 200, added_at: "12:01", has_preview: true}]});
+assert.equal(listRenders, 5);

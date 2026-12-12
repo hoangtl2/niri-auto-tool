@@ -11,7 +11,16 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
     return (bytes / 1048576).toFixed(2) + " MB";
   }
 
+  function setText(el, val) {
+    if (el.textContent !== val) el.textContent = val;
+  }
+
+  function releaseThumbs(el) {
+    for (const img of el.querySelectorAll?.("img") || []) img.removeAttribute("src");
+  }
+
   function clearEl(el, text) {
+    releaseThumbs(el);
     el.replaceChildren();
     const p = document.createElement("p");
     p.className = "muted empty-note";
@@ -36,6 +45,7 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
       clearEl(box, I18N.t("dropEmptyShared"));
       return;
     }
+    releaseThumbs(box);
     box.replaceChildren(...items.map(item => {
       const row = document.createElement("div");
       row.className = "actions drop-row";
@@ -71,6 +81,7 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
       clearEl(box, I18N.t("dropEmptyReceived"));
       return;
     }
+    releaseThumbs(box);
     box.replaceChildren(...items.map(item => {
       const row = document.createElement("div");
       row.className = "actions drop-row";
@@ -150,37 +161,44 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
     const text = clip?.text || "";
     const preview = byId("dropClipPreview");
     if (preview) {
-      preview.textContent = text.length > 360 ? text.slice(0, 360) + "…" : text || I18N.t("dropClipEmpty");
+      setText(preview, text.length > 360 ? text.slice(0, 360) + "…" : text || I18N.t("dropClipEmpty"));
       preview.classList.toggle("muted", !text);
     }
     const meta = byId("dropClipMeta");
-    if (meta) meta.hidden = !text;
+    if (meta && meta.hidden !== !text) meta.hidden = !text;
     const sender = byId("dropClipSender");
     if (sender && text) {
       const fromPhone = clip.sender === "phone";
       sender.classList.toggle("ok", fromPhone);
-      sender.textContent = fromPhone ? I18N.t("dropFromPhone") : I18N.t("dropFromLaptop");
+      setText(sender, fromPhone ? I18N.t("dropFromPhone") : I18N.t("dropFromLaptop"));
     }
     const time = byId("dropClipTime");
-    if (time) time.textContent = clip?.updated_at || "";
-    if (clipCopy) clipCopy.disabled = !text;
-    if (clipAuto) clipAuto.checked = !!autoCopy;
+    if (time) setText(time, clip?.updated_at || "");
+    if (clipCopy && clipCopy.disabled !== !text) clipCopy.disabled = !text;
+    if (clipAuto && clipAuto.checked !== !!autoCopy) clipAuto.checked = !!autoCopy;
   }
 
   function renderTransfer(transfer) {
-    byId("dropTransfer").hidden = !transfer?.active;
-    if (!transfer?.active) return;
+    const transferEl = byId("dropTransfer");
+    const active = !!transfer?.active;
+    if (transferEl.hidden !== !active) transferEl.hidden = !active;
+    if (!active) return;
     const direction = transfer.direction === "upload" ? "dropReceiving" : "dropSending";
-    byId("dropTransferName").textContent = I18N.t(direction, {name: transfer.name});
-    byId("dropTransferStats").textContent =
-      `${fmtSize(transfer.speed_bps)}/s · ${fmtSize(transfer.transferred)} / ${fmtSize(transfer.total)}`;
-    byId("dropTransferBar").style.width = (transfer.total ? 100 * transfer.transferred / transfer.total : 0) + "%";
+    setText(byId("dropTransferName"), I18N.t(direction, {name: transfer.name}));
+    setText(
+      byId("dropTransferStats"),
+      `${fmtSize(transfer.speed_bps)}/s · ${fmtSize(transfer.transferred)} / ${fmtSize(transfer.total)}`
+    );
+    const bar = byId("dropTransferBar");
+    const pct = (transfer.total ? 100 * transfer.transferred / transfer.total : 0) + "%";
+    if (bar.style.width !== pct) bar.style.width = pct;
   }
 
   function updateHeaderPill(s) {
     const pill = byId("dropPill");
-    pill.hidden = !s?.running;
-    pill.textContent = I18N.t("dropHeaderPill", {n: s?.received.length ?? 0});
+    const hidden = !s?.running;
+    if (pill.hidden !== hidden) pill.hidden = hidden;
+    setText(pill, I18N.t("dropHeaderPill", {n: s?.received.length ?? 0}));
   }
 
   function renderClients(listId, clients, pending) {
@@ -214,16 +232,49 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
     }));
   }
 
+  function clientsSignature(items) {
+    return items.map(c => `${c.id ?? ""}\x1f${c.ip ?? ""}\x1f${c.agent ?? ""}`).join("\0");
+  }
+
+  function ipsSignature(items) {
+    return items.map(entry => `${entry.ip ?? ""}\x1f${entry.iface ?? ""}`).join("\0");
+  }
+
+  function sharedSignature(items) {
+    return items.map(item => [
+      item.id ?? "", item.name ?? "", item.path ?? "", item.size_bytes ?? "",
+      item.added_at ?? "", item.has_preview ? 1 : 0,
+    ].join("\x1f")).join("\0");
+  }
+
+  function receivedSignature(items) {
+    return items.map(item => [
+      item.id ?? "", item.name ?? "", item.path ?? "", item.size_bytes ?? "",
+      item.received_at ?? "", item.has_preview ? 1 : 0, item.is_studio_compatible ? 1 : 0,
+    ].join("\x1f")).join("\0");
+  }
+
+  function notesSignature(items) {
+    return items.map(n => [
+      n.id ?? "", n.sender ?? "", n.created_at ?? "", n.text ?? "", n.url ?? "",
+    ].join("\x1f")).join("\0");
+  }
+
   function renderSecurity(s) {
-    byId("dropRequirePin").checked = !!s.require_pin;
-    byId("dropApproveClients").checked = !!s.approve_clients;
-    byId("dropPinRow").hidden = !s.require_pin || !s.pin_code;
-    byId("dropPinCode").textContent = s.require_pin ? s.pin_code || "" : "";
-    byId("dropClientLists").hidden = !s.approve_clients;
+    const pinCheck = byId("dropRequirePin");
+    const approveCheck = byId("dropApproveClients");
+    if (pinCheck.checked !== !!s.require_pin) pinCheck.checked = !!s.require_pin;
+    if (approveCheck.checked !== !!s.approve_clients) approveCheck.checked = !!s.approve_clients;
+    const pinRow = byId("dropPinRow");
+    const pinHidden = !s.require_pin || !s.pin_code;
+    if (pinRow.hidden !== pinHidden) pinRow.hidden = pinHidden;
+    setText(byId("dropPinCode"), s.require_pin ? s.pin_code || "" : "");
+    const clientLists = byId("dropClientLists");
+    if (clientLists.hidden !== !s.approve_clients) clientLists.hidden = !s.approve_clients;
     const pending = s.pending_clients || [];
     const approved = s.approved_clients || [];
-    const pendingSig = JSON.stringify(pending);
-    const approvedSig = JSON.stringify(approved);
+    const pendingSig = clientsSignature(pending);
+    const approvedSig = clientsSignature(approved);
     if (pendingSig !== renderedPending) {
       renderClients("dropPendingList", pending, true);
       renderedPending = pendingSig;
@@ -241,19 +292,20 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
     };
     const running = !!s.running;
     const status = byId("dropStatus");
-    status.textContent = I18N.t(running ? "dropRunning" : "stateIdle");
-    status.className = "pill " + (running ? "ok" : "");
+    setText(status, I18N.t(running ? "dropRunning" : "stateIdle"));
+    const statusClass = "pill " + (running ? "ok" : "");
+    if (status.className !== statusClass) status.className = statusClass;
 
-    byId("dropRecvCount").textContent = String(s.received.length);
-    byId("dropShareCount").textContent = String(s.shared.length);
+    setText(byId("dropRecvCount"), String(s.received.length));
+    setText(byId("dropShareCount"), String(s.shared.length));
 
     const toggle = byId("dropToggle");
-    toggle.textContent = I18N.t(running ? "stop" : "start");
+    setText(toggle, I18N.t(running ? "stop" : "start"));
     toggle.classList.toggle("stop", running);
 
     const urlBar = byId("dropUrlBar");
-    urlBar.hidden = !running;
-    byId("dropUrl").textContent = s.url || "";
+    if (urlBar.hidden !== !running) urlBar.hidden = !running;
+    setText(byId("dropUrl"), s.url || "");
 
     const qr = byId("dropQr");
     const emptyQr = byId("dropEmptyQr");
@@ -262,43 +314,50 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
         qr.src = s.qr_data_url;
         renderedQr = s.qr_data_url;
       }
-      qr.hidden = false;
-      emptyQr.hidden = true;
+      if (qr.hidden !== false) qr.hidden = false;
+      if (emptyQr.hidden !== true) emptyQr.hidden = true;
     } else {
       if (renderedQr !== "") {
         qr.removeAttribute("src");
         renderedQr = "";
       }
-      qr.hidden = true;
-      emptyQr.hidden = false;
+      if (qr.hidden !== true) qr.hidden = true;
+      if (emptyQr.hidden !== false) emptyQr.hidden = false;
     }
     const ips = s.lan_ips || [];
     const selector = byId("dropIpSelect");
-    byId("dropIpLabel").hidden = !running || ips.length < 2;
-    if (!byId("dropIpLabel").hidden) {
-      const ipsSig = JSON.stringify(ips);
+    const ipHidden = !running || ips.length < 2;
+    const ipLabel = byId("dropIpLabel");
+    if (ipLabel.hidden !== ipHidden) ipLabel.hidden = ipHidden;
+    if (!ipHidden) {
+      const ipsSig = ipsSignature(ips);
       if (ipsSig !== renderedIps) {
         selector.replaceChildren(...ips.map(({ip, iface}) => new Option(iface ? iface + " · " + ip : ip, ip)));
         renderedIps = ipsSig;
       }
-      selector.value = s.lan_ip;
+      if (selector.value !== s.lan_ip) selector.value = s.lan_ip;
     }
-    byId("dropQrHint").textContent = running
+    setText(byId("dropQrHint"), running
       ? I18N.t("dropQrScanHint", {ip: s.lan_ip, port: s.port})
-      : I18N.t("dropQrIdleHint");
+      : I18N.t("dropQrIdleHint"));
 
-    byId("dropDir").value = s.save_dir || "";
+    const dirEl = byId("dropDir");
+    const nextDir = s.save_dir || "";
+    if (dirEl.value !== nextDir) dirEl.value = nextDir;
     const shared = s.shared || [];
     const received = s.received || [];
     const notes = s.notes || [];
-    byId("dropClear").disabled = !received.length && !notes.length && !s.clipboard?.text;
+    const clearBtn = byId("dropClear");
+    const clearDisabled = !received.length && !notes.length && !s.clipboard?.text;
+    if (clearBtn.disabled !== clearDisabled) clearBtn.disabled = clearDisabled;
 
     renderTransfer(s.transfer);
     renderSecurity(s);
-    byId("dropClearShared").disabled = !shared.length;
-    const sharedSig = JSON.stringify(shared);
-    const receivedSig = JSON.stringify(received);
-    const notesSig = JSON.stringify(notes);
+    const clearSharedBtn = byId("dropClearShared");
+    if (clearSharedBtn.disabled !== !shared.length) clearSharedBtn.disabled = !shared.length;
+    const sharedSig = sharedSignature(shared);
+    const receivedSig = receivedSignature(received);
+    const notesSig = notesSignature(notes);
     if (sharedSig !== renderedShared) {
       renderShared(shared);
       renderedShared = sharedSig;
