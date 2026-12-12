@@ -162,4 +162,17 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 33.1 Polish Matcha Light & dark-theme hairline contrast, scrollbars and interactive states across remaining controls
 
 ## Audit 11 (After Round 33)
-- [ ] A11 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+- [x] DONE A11 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 34 — Studio & Local Drop Controller Lifecycle Polish
+- [ ] 34.1 Close blank-page PIL buffer with `closing()` in `ui/studio.py`, add `Gio.Cancellable` dialog cancellation & localize picker titles
+- [ ] 34.2 Return `False` from `LocalDropController._on_server_event`, guard `push_state` on closing & cancel open file dialogs on `stop()`
+
+## Round 35 — Studio & Core UI Zero-Churn DOM Write Guards
+- [ ] 35.1 Guard redundant DOM writes in `ui/web/studio.js` `summary()` / `renderPasswordControls()` and `ui/web/app.js` `renderStats()`
+
+## Round 36 — Liquid Glass Input, Switch & Scrollbar Contrast Polish
+- [ ] 36.1 Refine custom switches, inputs, disabled states & Matcha Light contrast in `ui/web/style.css`
+
+## Audit 12 (After Round 36)
+- [ ] A12 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
