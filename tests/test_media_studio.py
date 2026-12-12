@@ -1,6 +1,7 @@
 """Image and media conversion, metadata, progress, and cancellation tests."""
 
 import json
+import os
 import subprocess
 import tempfile
 import threading
@@ -698,6 +699,58 @@ class MediaTranscodeTests(unittest.TestCase):
         self.assertFalse(worker.is_running)
         self.assertEqual(events[-1][0], "error")
         self.assertIn("video stream", events[-1][1])
+
+    def test_probe_rejects_malformed_json_structures(self):
+        for payload in ("[]", "null"):
+            with self.subTest(payload=payload), patch.object(
+                media_studio.subprocess, "run", return_value=Mock(stdout=payload),
+            ), self.assertRaises(ValueError):
+                probe_media_info(self.video)
+
+        malformed = json.dumps({
+            "streams": [
+                None,
+                {"codec_type": "video", "disposition": None, "width": 640, "height": 360, "codec_name": "h264"},
+            ],
+            "format": None,
+        })
+        with patch.object(media_studio.subprocess, "run", return_value=Mock(stdout=malformed)):
+            info = probe_media_info(self.video)
+        self.assertEqual(info["kind"], "video")
+        self.assertEqual((info["width"], info["height"]), (640, 360))
+        self.assertIsNone(info["duration_s"])
+
+    def test_progress_reader_bounds_long_lines_and_keeps_tail(self):
+        r_fd, w_fd = os.pipe()
+        progress = []
+
+        def writer():
+            with os.fdopen(w_fd, "wb") as stream:
+                stream.write(b"x" * 20480 + b"\nout_time_us=5000000\n")
+
+        thread = threading.Thread(target=writer)
+        thread.start()
+        try:
+            with os.fdopen(r_fd, "rb") as stdout:
+                process = Mock(stdout=stdout)
+                media_studio._read_transcode_progress(process, 10.0, lambda d, t: progress.append((d, t)), None)
+        finally:
+            thread.join(1.0)
+        self.assertEqual(progress, [(0, 1000), (500, 1000)])
+
+    def test_run_transcode_cleans_up_when_stdout_close_raises(self):
+        proc = Mock()
+        proc.poll.return_value = 0
+        proc.returncode = 0
+        proc.stdout.close.side_effect = OSError("bad fd")
+        tracked = []
+        with (
+            patch.object(media_studio.subprocess, "Popen", return_value=proc),
+            patch.object(media_studio, "_read_transcode_progress"),
+        ):
+            media_studio._run_transcode(["ffmpeg", "-i", "in.mp4", "out.mp4"], None, None, None, tracked.append)
+        self.assertEqual(tracked, [proc, None])
+        proc.stdout.close.assert_called_once()
 
 
 if __name__ == "__main__":

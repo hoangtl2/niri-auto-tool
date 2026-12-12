@@ -114,7 +114,7 @@ NEW_TOOLS_CREATED: 4/4
 
 ## Round 22 — Core Memory, Subprocess & Concurrency Polish
 - [x] DONE 22.1 Bound PDF Studio preview cache / temp cleanup & Drive downloader browser context shutdown resilience
-- [ ] 22.2 Media Studio `ffprobe` / `ffmpeg` pipe & thread cleanup hardening
+- [x] DONE 22.2 Media Studio `ffprobe` / `ffmpeg` pipe & thread cleanup hardening
 
 ## Round 23 — UI Memory Leak Prevention & Tab Lifecycle Smoothness
 - [ ] 23.1 Event listener / timer & lightbox image URL release on WebView cleanup and Studio reset

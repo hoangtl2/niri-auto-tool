@@ -313,15 +313,26 @@ def probe_media_info(src_path: str | Path) -> dict:
         size = source.stat().st_size
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"Could not probe media file: {source}") from exc
+    if not isinstance(metadata, dict):
+        raise ValueError(f"Could not probe media file: {source}")
 
-    streams = metadata.get("streams", [])
-    video = next((stream for stream in streams if stream.get("codec_type") == "video"
-                  and not stream.get("disposition", {}).get("attached_pic")), {})
+    raw_streams = metadata.get("streams", [])
+    streams = [s for s in raw_streams if isinstance(s, dict)] if isinstance(raw_streams, list) else []
+    video = next(
+        (
+            stream for stream in streams
+            if stream.get("codec_type") == "video"
+            and not (isinstance(stream.get("disposition"), dict)
+                     and stream["disposition"].get("attached_pic"))
+        ),
+        {},
+    )
     audio = next((stream for stream in streams if stream.get("codec_type") == "audio"), {})
     if not (video or audio):
         raise ValueError(f"No video or audio stream in {source}")
     kind = "video" if video else "audio"
-    duration = _probe_duration(metadata.get("format", {}).get("duration"))
+    fmt = metadata.get("format")
+    duration = _probe_duration(fmt.get("duration") if isinstance(fmt, dict) else None)
     if duration is None:
         duration = max(filter(None, (_probe_duration(s.get("duration")) for s in (video, audio))),
                        default=None)
@@ -425,6 +436,8 @@ def _read_transcode_progress(process, duration, emit, cancel_event):
             if not chunk:
                 break
             *lines, pending = (pending + chunk).split(b"\n")
+            if len(pending) > 8192:
+                pending = pending[-4096:]
             if emit is None or duration is None:
                 continue
             for line in lines:
@@ -472,7 +485,11 @@ def _run_transcode(command, duration, emit, cancel_event, on_process):
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
-            process.stdout.close()
+            if process.stdout is not None:
+                try:
+                    process.stdout.close()
+                except OSError:
+                    pass
             if on_process is not None:
                 on_process(None)
 
