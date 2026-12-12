@@ -80,7 +80,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 14.1 Clear Local Drop thumb cache on stop, close thumbnail intermediates & harden Vault recovery/templates
 
 ## Round 15 — Auto Chat / Drive / Niri Hub Depth & Liquid Glass Polish
-- [ ] 15.1 Edge-case & ergonomics polish across Auto Chat, Drive, Niri Hub & Liquid Glass micro-interactions
+- [x] DONE 15.1 Edge-case & ergonomics polish across Auto Chat, Drive, Niri Hub & Liquid Glass micro-interactions
 
 ## Audit 5 (After Round 15)
 - [ ] A5 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update

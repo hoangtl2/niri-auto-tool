@@ -123,6 +123,13 @@ class NiriMacroStoreTests(unittest.TestCase):
         self.assertTrue(reloaded.remove_macro(m.id))
         self.assertFalse(reloaded.remove_macro(m.id))
 
+    def test_macro_store_recovers_from_corrupt_json_shapes(self):
+        for payload in ("{broken", "[1, 2]", '{"macros": null}', '{"macros": 123}'):
+            with self.subTest(payload=payload):
+                self.path.write_text(payload, encoding="utf-8")
+                recovered = NiriMacroStore(self.path)
+                self.assertEqual(recovered.list_macros(), [])
+
     def test_execute_macro_focuses_existing_or_launches_without_shell(self):
         snap = {
             "available": True,

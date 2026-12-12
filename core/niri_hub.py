@@ -291,7 +291,10 @@ class NiriMacroStore:
                 return
             if not isinstance(raw, dict):
                 return
-            for entry in raw.get("macros", []):
+            macros_entries = raw.get("macros")
+            if not isinstance(macros_entries, list):
+                return
+            for entry in macros_entries:
                 parsed = self._parse(entry)
                 if parsed and len(self.macros) < MAX_MACROS:
                     self.macros.append(parsed)

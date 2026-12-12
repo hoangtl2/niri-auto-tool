@@ -290,6 +290,8 @@ assert.equal(writes, 5);
         self.assertIn('key === "a"', app)
         self.assertIn('e.target.id === "dropTextInput"', app)
         self.assertIn('e.target.id === "vaultSnippetBody"', app)
+        for cmd in ("cmdOcrFullscreen", "cmdNiriCenterCol", "cmdNiriMaxCol"):
+            self.assertIn(cmd, app)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_niri_defers_render_filters_and_sends_actions(self):
@@ -522,6 +524,7 @@ checkFades();
         self.assertIn("var(--dock-shadow)", rule((".glass-dock",)))
         self.assertIn("will-change: transform;", rule((".dock-indicator",)))
         self.assertIn("contain: layout style;", rule((".glass-panel",)))
+        self.assertIn("transition:", rule((".cmd-option",)))
         self.assertIn("rgba(24, 35, 28,", rule(('body[data-theme="4"] dialog::backdrop',)))
 
         reduced_motion = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]

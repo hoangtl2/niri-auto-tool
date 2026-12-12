@@ -777,10 +777,13 @@ function buildCommands() {
     actions("mediaToDrop", () => mediaStudio.open("mediaToDrop")),
     actions("mediaToStudio", () => mediaStudio.open("mediaToStudio")),
     actions("cmdOcrSnip", () => screenOcr.open("ocrSnip")),
+    actions("cmdOcrFullscreen", () => screenOcr.open("ocrFullscreen")),
     actions("cmdOcrClipboard", () => screenOcr.open("ocrClipboard")),
     actions("cmdVaultCapture", () => clipboardVault.open("vaultCapture")),
     actions("cmdNiriRefresh", () => niriHub.open("niriRefresh")),
     actions("cmdNiriOverview", () => send("niri_action", {name: "toggle-overview"})),
+    actions("cmdNiriCenterCol", () => send("niri_action", {name: "center-column"})),
+    actions("cmdNiriMaxCol", () => send("niri_action", {name: "maximize-column"})),
   );
   if (model) {
     commands.push(
