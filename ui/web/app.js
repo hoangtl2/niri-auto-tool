@@ -1,6 +1,8 @@
 "use strict";
 const $ = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
+const setText = (el, val) => { if (el.textContent !== val) el.textContent = val; };
+const heroEls = new Map();
 const send = (action, data = {}) =>
   window.webkit.messageHandlers.niriBridge.postMessage(JSON.stringify({action, ...data}));
 const icons = {
@@ -596,12 +598,12 @@ function renderRules(s) {
     const ready = rule.enabled && rule.messages.some(m => m.trim());
     const badge = card.querySelector(".pill");
     const paused = ready && chat.running && chat.paused && !item?.done;
-    badge.textContent = !rule.enabled ? I18N.t("ruleDisabled") : !ready ? I18N.t("ruleEmpty") :
+    setText(badge, !rule.enabled ? I18N.t("ruleDisabled") : !ready ? I18N.t("ruleEmpty") :
       item ? I18N.t("ruleCounter", {
         n: item.sent_count,
         state: item.done ? I18N.t("stateComplete") :
           paused ? I18N.t("statePaused") : chat.running ? item.next_in_sec.toFixed(1) + " s" : I18N.t("ruleStopped"),
-      }) : I18N.t(paused ? "statePaused" : "stateReady");
+      }) : I18N.t(paused ? "statePaused" : "stateReady"));
     badge.classList.toggle("paused", !!paused);
     badge.classList.toggle("ok", !!(chat.running && !paused && item && !item.done));
     const locks = [chat.running, !!s.testing, !!s.connecting, ready, cards.size === 1].join(",");
@@ -613,8 +615,10 @@ function renderRules(s) {
   }
   $("#addRule").disabled = chat.running;
   $("#chat .hero input[data-field='chat.max_duration_min']").disabled = chat.running;
-  $("#activeRules").textContent = I18N.t("activeRulesCount", {n: countActiveRules(s)});
-  $("#chat .hero .caption").title = chat.upcoming || "";
+  setText($("#activeRules"), I18N.t("activeRulesCount", {n: countActiveRules(s)}));
+  const upcoming = chat.upcoming || "";
+  const chatCaption = $("#chat .hero .caption");
+  if (chatCaption.title !== upcoming) chatCaption.title = upcoming;
 }
 let downloading = false;
 $("#url").oninput = () => send("identify", {raw: $("#url").value});
@@ -900,25 +904,38 @@ cmdPalette.addEventListener("keydown", e => {
 });
 
 function renderHero(key, v) {
-  const hero = $("#" + key + " .hero");
-  const find = q => hero.querySelector(q);
+  let refs = heroEls.get(key);
+  if (!refs) {
+    const hero = $("#" + key + " .hero");
+    refs = {
+      count: hero.querySelector(".metrics b"),
+      timer: hero.querySelector(".timer"),
+      caption: hero.querySelector(".caption"),
+      pill: hero.querySelector(".pill"),
+      pause: key === "chat" ? hero.querySelector("#chatPause") : null,
+      track: hero.querySelector(".track div"),
+      primary: hero.querySelector("button.primary"),
+    };
+    heroEls.set(key, refs);
+  }
   const waiting = v.running && v.remaining > 0;
   const paused = v.running && v.paused;
   const windowPaused = key === "click" && v.running && v.window_paused;
-  find(".metrics b").textContent = v.count;
-  find(".timer").textContent = !v.running ? "00:00" : waiting ? v.remaining.toFixed(1) + " s" : v.timer;
-  find(".caption").textContent = waiting ? (key === "chat" ? v.upcoming || I18N.t("nextMsgLabel") : I18N.t("startInLabel")) : I18N.t("timeLabel");
-  find(".pill").textContent = I18N.t(windowPaused ? "stateWindowPaused" : paused ? "statePaused" : v.error ? "stateError" :
-    !v.running ? "stateIdle" : waiting ? "stateCountdown" : "stateRunning");
-  find(".pill").className = "pill " + (paused || windowPaused ? "paused" : v.error ? "error" : v.running ? "ok" : "");
-  if (key === "chat") {
-    const button = find("#chatPause");
-    button.hidden = !v.running;
-    button.textContent = I18N.t(paused ? "resume" : "pause");
+  setText(refs.count, String(v.count));
+  setText(refs.timer, !v.running ? "00:00" : waiting ? v.remaining.toFixed(1) + " s" : v.timer);
+  setText(refs.caption, waiting ? (key === "chat" ? v.upcoming || I18N.t("nextMsgLabel") : I18N.t("startInLabel")) : I18N.t("timeLabel"));
+  setText(refs.pill, I18N.t(windowPaused ? "stateWindowPaused" : paused ? "statePaused" : v.error ? "stateError" :
+    !v.running ? "stateIdle" : waiting ? "stateCountdown" : "stateRunning"));
+  const pillClass = "pill " + (paused || windowPaused ? "paused" : v.error ? "error" : v.running ? "ok" : "");
+  if (refs.pill.className !== pillClass) refs.pill.className = pillClass;
+  if (refs.pause) {
+    refs.pause.hidden = !v.running;
+    setText(refs.pause, I18N.t(paused ? "resume" : "pause"));
   }
-  find(".track div").style.width = (v.running ? v.progress * 100 : 0) + "%";
-  find("button.primary").textContent = I18N.t(v.running ? "stop" : "start");
-  find("button.primary").classList.toggle("stop", v.running);
+  const width = (v.running ? v.progress * 100 : 0) + "%";
+  if (refs.track.style.width !== width) refs.track.style.width = width;
+  setText(refs.primary, I18N.t(v.running ? "stop" : "start"));
+  refs.primary.classList.toggle("stop", v.running);
 }
 function render(s) {
   const chatChanged = lastState?.chat.running !== s.chat.running || lastState?.chat.paused !== s.chat.paused;

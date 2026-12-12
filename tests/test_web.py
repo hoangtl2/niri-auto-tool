@@ -292,6 +292,10 @@ assert.equal(writes, 5);
         self.assertIn('e.target.id === "vaultSnippetBody"', app)
         for cmd in ("cmdOcrFullscreen", "cmdNiriCenterCol", "cmdNiriMaxCol"):
             self.assertIn(cmd, app)
+        ocr = (web / "ocr.js").read_text()
+        self.assertIn("const setText =", app)
+        self.assertIn("const heroEls = new Map();", app)
+        self.assertIn("if (dirEl.value !== config.save_dir)", ocr)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_niri_defers_render_filters_and_sends_actions(self):

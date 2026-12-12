@@ -89,10 +89,15 @@ function createScreenOcr(send, navigate, isVisible) {
     }
     for (const input of settings) {
       const value = config[input.dataset.ocrSetting];
-      if (input.type === "checkbox") input.checked = value;
-      else input.value = String(value);
+      if (input.type === "checkbox") {
+        if (input.checked !== Boolean(value)) input.checked = Boolean(value);
+      } else {
+        const next = String(value);
+        if (input.value !== next) input.value = next;
+      }
     }
-    byId("ocrDir").value = config.save_dir;
+    const dirEl = byId("ocrDir");
+    if (dirEl.value !== config.save_dir) dirEl.value = config.save_dir;
   }
 
   function flush() {
