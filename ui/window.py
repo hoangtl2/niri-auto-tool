@@ -258,6 +258,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._session = session
         self._last_state = None
         self.studio.close_preview()
+        if self.connecting == "poll":
+            self.probe += 1
+            self.connecting = False
         self.hibernated = True
         self.ready = False
         for attr in ("timer", "poll"):
@@ -329,11 +332,14 @@ class MainWindow(Adw.ApplicationWindow):
             self.web.evaluate_javascript(script(name, payload), -1, None, None, None, None, None)
 
     def log(self, text, error=False):
+        if getattr(self, "closing", False):
+            return False
         item = [datetime.now().strftime("%H:%M:%S"), text, error]
         self.logs.append(item)
         self.emit("log", item)
         if error:
             self.emit("notice", text)
+        return False
 
     def form(self):
         self.emit("form", form_state(self.cfg))
@@ -626,6 +632,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.download = dict(running=True, stage=self.tr("Mở liên kết…", "Opening link…"))
 
     def pasted(self, clipboard, result):
+        if self.closing or self.hibernated:
+            return
         try:
             self.emit("paste", clipboard.read_text_finish(result) or "")
         except GLib.Error as exc:
@@ -633,7 +641,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def drive_event(self, event, value):
         if self.closing:
-            return
+            return False
         saved_text = ""
         if event == "item_complete" or (event == "complete" and "path" in value):
             recent = self.cfg.gdrive.recent_downloads
@@ -671,10 +679,12 @@ class MainWindow(Adw.ApplicationWindow):
                     notification_id="drive",
                 )
         self.publish()
+        return False
 
     def save(self):
         self.pending = 0
         save_config(self.cfg)
+        return False
 
     def busy(self):
         return self.testing or any(w.is_running for w in self.workers.values())
@@ -703,6 +713,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.refresh()
 
     def refresh(self):
+        if getattr(self, "closing", False) or getattr(self, "hibernated", False):
+            return False
         if not getattr(self, "_window_active", True) and not (
             self.workers["chat"].is_running or self.connecting or self.testing
         ):
@@ -803,7 +815,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def event(self, key, event, value):
         if self.closing:
-            return
+            return False
         run = self.runs.setdefault(
             key, dict(start=time.monotonic(), since=time.monotonic(), delay=0, duration=0, limit=0, error=False)
         )
@@ -871,6 +883,7 @@ class MainWindow(Adw.ApplicationWindow):
                 title, desktop_body, urgent=urgent, app=self.get_application(), notification_id=key
             )
         self.publish()
+        return False
 
     def tick(self):
         if self.hibernated or self.closing:
@@ -885,6 +898,8 @@ class MainWindow(Adw.ApplicationWindow):
         return True
 
     def publish(self):
+        if getattr(self, "closing", False):
+            return False
         self.was_busy = self.busy()
         if not (
             getattr(self, "ready", False)
@@ -892,7 +907,7 @@ class MainWindow(Adw.ApplicationWindow):
             and not getattr(self, "hibernated", False)
             and getattr(self, "web", None) is not None
         ):
-            return
+            return False
         state = status(self.workers["chat"], self.workers["click"], self.drop)
         state.update(channel=self.channel, backend=asdict(self.backend), ipc=bool(self.ipc),
                      testing=self.testing, connecting=False if self.connecting == "poll" else self.connecting, busy=self.was_busy)
@@ -943,6 +958,7 @@ class MainWindow(Adw.ApplicationWindow):
             if payload != self._last_state:
                 self.web.evaluate_javascript(payload, -1, None, None, None, None, None)
                 self._last_state = payload
+        return False
 
     def _dispatch(self, command: str, args=None) -> dict:
         result = Future()

@@ -44,7 +44,7 @@ class MediaStudioController:
         return Path(self.config.output_dir).expanduser()
 
     def push_state(self):
-        if self._closed:
+        if self._closed or getattr(self.window, "hibernated", False) is True:
             return
         self.window.emit("media", dict(
             queue=[item.copy() for item in self.queue.values()], settings=asdict(self.config),

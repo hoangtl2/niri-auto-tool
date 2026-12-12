@@ -65,7 +65,7 @@ class ClipboardVaultController:
         self.push_state()
 
     def push_state(self) -> None:
-        if self._closed:
+        if self._closed or getattr(self.window, "hibernated", False) is True:
             return
         payload = self.vault.snapshot()
         payload.update(

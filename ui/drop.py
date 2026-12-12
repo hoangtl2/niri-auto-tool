@@ -49,7 +49,7 @@ class LocalDropController:
         self.push_state()
 
     def push_state(self, *, show: bool = False) -> None:
-        if self.window.closing:
+        if self.window.closing or getattr(self.window, "hibernated", False) is True:
             return
         snap = self.server.snapshot()
         snap["auto_copy_clipboard"] = self.auto_copy_clipboard

@@ -115,12 +115,12 @@ class Studio:
 
     def _prune_thumbs(self):
         if self._thumbs is None:
-            return
+            return False
         if not self.sources:
             self.close_preview()
         # A load writes thumbnails before its sources are registered.
         if self.operation == "load":
-            return
+            return False
         keep = {item.thumb_path for item in self.sources.values()}
         for path in Path(self._thumbs.name).glob("*.jpg"):
             if (path.name != "preview.jpg" and str(path) not in keep
@@ -132,6 +132,7 @@ class Studio:
                 self._thumbs = None
             finally:
                 self._render_lock.release()
+        return False
 
     def _tr(self, vi: str, en: str) -> str:
         translate = getattr(self.window, "tr", None)

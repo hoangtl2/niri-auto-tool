@@ -77,7 +77,7 @@ class ScreenOcrController:
         ).start()
 
     def push_state(self):
-        if self._closed:
+        if self._closed or getattr(self.window, "hibernated", False) is True:
             return
         if not self._checking_languages:
             self._load_languages()

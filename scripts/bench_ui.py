@@ -97,7 +97,7 @@ def observe(home, root, renderer, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("smoke", "full", "stress"), default="smoke")
+    parser.add_argument("--mode", choices=("smoke", "full", "settle", "stress"), default="smoke")
     parser.add_argument("--renderers", nargs="+", choices=RENDERERS, default=["default"])
     parser.add_argument("--root", type=Path, default=HERE.parent)
     parser.add_argument("--out", required=True, type=Path)

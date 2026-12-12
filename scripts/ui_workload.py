@@ -118,7 +118,7 @@ def run(root, renderer, mode):
             win.hibernate_ui()
             wait(10, lambda: win.hibernated and win.web is None)
             sleeps.append(1000 * (time.monotonic() - start))
-            for delay in ((3, 12, 30) if stress else (3,)):
+            for delay in ((3, 12, 30) if stress or mode == "settle" else (3,)):
                 wait(max(.001, start + delay - time.monotonic()))
                 point(f"sleep{cycle}_{delay}")
             start = time.monotonic()

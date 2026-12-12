@@ -163,3 +163,30 @@ themes and both Glass and Matte produced 20 WebKit snapshots. Alpha ranges
 matched by theme, Matte was fully opaque and the maximum per-channel mean
 absolute RGB difference across pairs was 0.081 on a 0–255 scale. This
 checks page contents, not physical display composition or input devices.
+
+### Session retention and automatic sleep
+
+The document acknowledges a short-lived sleep request before teardown.
+Focus, reactivation or shutdown cancels an outstanding request. Draft form
+values, scroll offsets and up to 30 Studio history steps remain in process
+memory. No clipboard history, worker objects or password values are copied
+into the suspension message. Shared source thumbnails stay on disk while
+reachable from Undo or Redo. A dialog, password, unfinished edit, Studio
+import, drag or missing response keeps the live view for safety. Native
+jobs continue, and their current state is sent on wake. Crash recovery and
+quitting the process do not provide draft persistence.
+
+`python3 scripts/check_ui.py --natural --renderer low-memory --out /tmp/ui-sleep`
+exercised the original 180 s GLib timeout after dispatching the inactive
+handler on a hidden private window. Headless Weston lacks a physical seat.
+The view slept after 180.71 s, the scheduled mock Chat worker survived two
+activations without replacement, and stop joined it with zero sends.
+The explicit cycle restored the selected Studio tab, selection, rotation,
+deleted page via Undo, Redo, local plan times, JSON draft and template name.
+A nonempty password prevented the next sleep.
+
+`python3 scripts/bench_ui.py --mode settle --renderers cairo-never --out /tmp/settle.json`
+is a single diagnostic cycle. Tree PSS was 167.6, 167.2 and 167.1 MiB
+after 3, 12 and 30 s respectively. At 30 s the main process accounted for
+144.6 MiB and the network process for 21.6 MiB. Web content was gone.
+The app did not meet the sleep target in this diagnostic.

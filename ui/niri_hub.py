@@ -45,7 +45,7 @@ class NiriHubController:
         self.store = NiriMacroStore(macros_path)
 
     def push_state(self) -> None:
-        if self._closed:
+        if self._closed or getattr(self.window, "hibernated", False) is True:
             return
         error = self.error or self.snapshot.get("error", "")
         self.window.emit(

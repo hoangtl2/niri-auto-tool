@@ -13,7 +13,7 @@ from bench_ui import display
 from benchmark import HERE
 
 
-def check(home, output):
+def check(home, output, natural):
     if (home != Path.home() or home != Path.cwd() or not (home / "wayland-bench").is_socket()
             or os.getenv("WAYLAND_DISPLAY") != "wayland-bench"):
         raise RuntimeError("private display required")
@@ -22,6 +22,8 @@ def check(home, output):
     from core import vesktop_cdp
     from niri_auto_tool import cli
     vesktop_cdp.discover_vesktop_target = lambda *args, **kwargs: SimpleNamespace(title="Synthetic")
+    sends = []
+    vesktop_cdp.send_vesktop_message = lambda *args, **kwargs: sends.append(True)
     failures = []
     checked = []
 
@@ -130,6 +132,33 @@ def check(home, output):
         if win.hibernated or js("document.getElementById('pdfPassword').value") != "synthetic":
             raise AssertionError("unsafe suspension")
 
+        # No physical seat on headless Weston. Dispatch the inactive signal
+        # handler, then let the real GLib timeout and JS handshake do the work.
+        from ui import window
+        js("document.getElementById('pdfPassword').value = ''")
+        if not natural:
+            window.IDLE_HIBERNATE_SECONDS = 1
+        win.cfg.background = True
+        win.toggle("chat", {"start": time.time() + 3600})
+        worker = win.workers["chat"]
+        thread = worker._thread
+        win._on_active_changed()
+        started = time.monotonic()
+        wait(window.IDLE_HIBERNATE_SECONDS + 10, lambda: win.hibernated)
+        print("inactive seconds", round(time.monotonic() - started, 2))
+        if win.timer or win.poll or win.web is not None:
+            raise AssertionError("background timers or view retained")
+        app = win.get_application()
+        app.activate()
+        app.activate()
+        wait(10, lambda: win.ready and win._session is None)
+        if not thread.is_alive() or worker._thread is not thread or sends or not win.poll:
+            raise AssertionError("scheduled worker disrupted")
+        worker.stop()
+        thread.join(2)
+        if thread.is_alive() or sends:
+            raise AssertionError("scheduled worker failed to stop")
+
     def start():
         app = Gio.Application.get_default()
         win = getattr(app, "win", None)
@@ -157,16 +186,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--renderer", choices=("system", "low-memory"), default="system")
+    parser.add_argument("--natural", action="store_true", help="use the full background timer")
     parser.add_argument("--child", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.child:
-        check(args.child, args.out)
+        check(args.child, args.out, args.natural)
         return
     args.out.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="niri-check-") as tmp, display(Path(tmp)) as env:
         env["NIRI_AUTO_RENDERER"] = args.renderer
         subprocess.run([sys.executable, str(Path(__file__).resolve()), "--out", str(args.out.resolve()),
-                        "--child", tmp], cwd=tmp, env=env, check=True, timeout=120)
+                        "--child", tmp] + (["--natural"] if args.natural else []),
+                       cwd=tmp, env=env, check=True, timeout=350 if args.natural else 120)
 
 
 if __name__ == "__main__":
