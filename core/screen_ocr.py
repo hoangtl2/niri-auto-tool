@@ -4,11 +4,12 @@ import re
 import subprocess
 import threading
 from concurrent.futures import CancelledError
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
+from .resources import budget, decoded_mib
 
 OCR_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 OCR_PSM_CHOICES = {3, 6, 7, 11}
@@ -249,10 +250,11 @@ def run_ocr_image(src_path: str | Path, options: OcrOptions, *, cancel_event=Non
     if not source.is_file() or source.suffix.lower() not in OCR_IMAGE_EXTENSIONS:
         raise ValueError(f"Unsupported OCR image file: {source}")
 
-    with TemporaryDirectory() as folder:
+    with TemporaryDirectory() as folder, ExitStack() as resources:
         staged = Path(folder) / "image.png"
         with closing(Image.open(source)) as image:
             width, height = image.size
+            resources.enter_context(budget.reserve(decoded_mib(image.size, 16), cancel_event))
             if options.preprocess:
                 prepared = preprocess_for_ocr(image)
             else:
@@ -320,7 +322,8 @@ class ScreenOcrWorker:
     def is_running(self):
         return self.thread is not None and self.thread.is_alive()
 
-    def start(self, operation, options: OcrOptions | None = None, *, capture_dst=None, src_path=None):
+    def start(self, operation, options: OcrOptions | None = None, *,
+              capture_dst=None, src_path=None, preview_path=None):
         captures = {
             "snip": (capture_screen_region, "Select a screen region…"),
             "fullscreen": (capture_fullscreen, "Capturing the screen…"),
@@ -349,7 +352,18 @@ class ScreenOcrWorker:
                 result = run_ocr_image(image_path, options, **process_hooks)
                 _check_cancelled(self._cancel_event)
                 result["image_path"] = str(Path(image_path).expanduser().resolve())
+                if preview_path is not None:
+                    result["preview_path"] = preview_path
+                    try:
+                        with budget.reserve(decoded_mib((result["width"], result["height"])), self._cancel_event):
+                            make_ocr_preview(image_path, preview_path)
+                    except (OSError, ValueError) as exc:
+                        preview_path.unlink(missing_ok=True)
+                        result["preview_error"] = str(exc)
+                    _check_cancelled(self._cancel_event)
             except CancelledError:
+                if preview_path is not None:
+                    preview_path.unlink(missing_ok=True)
                 self.emit("cancelled", None)
             except Exception as exc:
                 if self._cancel_event.is_set():

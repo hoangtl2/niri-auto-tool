@@ -141,6 +141,7 @@ class Studio:
 
     def cleanup(self):
         self._dialogs.cancel()
+        self.worker.cancel()
         self.close_preview()
         thumbs = self._thumbs
         if thumbs is None:

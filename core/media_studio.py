@@ -8,12 +8,13 @@ import selectors
 import subprocess
 import threading
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
 from .pdf_studio import _candidates
+from .resources import budget, decoded_mib
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif", ".avif"}
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".ts", ".flv"}
@@ -147,7 +148,7 @@ def _savings(before: int, after: int) -> dict:
 
 
 def process_image(src_path: str | Path, output_dir: str | Path, options: ImageOptions, *,
-                  cancel_event: threading.Event | None = None) -> dict:
+                  cancel_event: threading.Event | None = None, worker_limit=None) -> dict:
     """Convert a still image and raise CancelledError if cancelled before publication."""
     _check_cancelled(cancel_event)
     options.validate()
@@ -161,10 +162,11 @@ def process_image(src_path: str | Path, output_dir: str | Path, options: ImageOp
     target = (root / source.name).with_name(f"{source.stem}{options.suffix}.{options.fmt}")
     root.mkdir(parents=True, exist_ok=True)
 
-    with TemporaryDirectory(dir=root) as tmp:
+    with TemporaryDirectory(dir=root) as tmp, ExitStack() as resources:
         folder = Path(tmp)
         encoded = folder / f"encoded.{options.fmt}"
         with closing(_open_image(source, folder)) as original:
+            resources.enter_context(budget.reserve(decoded_mib(original.size), cancel_event, requested=worker_limit))
             image = ImageOps.exif_transpose(original)
             if image is original:
                 image = original.copy()
@@ -206,7 +208,7 @@ def batch_process_images(paths: list[str | Path], output_dir: str | Path, option
     event = cancel_event if cancel_event is not None else threading.Event()
     total = len(paths)
     root = Path(output_dir).expanduser().resolve()
-    workers = min(total, max_workers or min(4, os.cpu_count() or 2))
+    workers = budget.workers(total, max_workers)
     items = {}
     errors = {}
     done = 0
@@ -221,7 +223,8 @@ def batch_process_images(paths: list[str | Path], output_dir: str | Path, option
                     if entry is None:
                         break
                     index, path = entry
-                    future = executor.submit(process_image, path, root, options, cancel_event=event)
+                    future = executor.submit(process_image, path, root, options, cancel_event=event,
+                                             worker_limit=max_workers)
                     pending[future] = index, path
 
             fill_workers()

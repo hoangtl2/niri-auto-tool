@@ -17,7 +17,7 @@ from gi.repository import Gio, GLib, Gtk
 
 from core.config import save_config
 from core.screen_ocr import (
-    OCR_IMAGE_EXTENSIONS, OcrOptions, ScreenOcrWorker, list_ocr_languages, make_ocr_preview,
+    OCR_IMAGE_EXTENSIONS, OcrOptions, ScreenOcrWorker, list_ocr_languages,
 )
 
 CAPTURE_STATUS = {"snip": "ocrSelecting", "fullscreen": "ocrCapturing", "clipboard": "ocrReading"}
@@ -100,7 +100,8 @@ class ScreenOcrController:
         options = OcrOptions(cfg.lang, cfg.psm, cfg.preprocess, cfg.join_lines)
         capture_path = self._directory() / f"{uuid4().hex}.png" if mode in CAPTURE_STATUS else None
         source_path = str(Path(path).resolve()) if path is not None else None
-        self.worker.start(mode, options, capture_dst=capture_path, src_path=path)
+        self.worker.start(mode, options, capture_dst=capture_path, src_path=path,
+                          preview_path=self._directory() / f"{uuid4().hex}.jpg")
         self._capture_path = capture_path
         self._source_path = source_path
         self.operation = mode
@@ -202,16 +203,14 @@ class ScreenOcrController:
 
     def _complete(self, value, mode):
         image = Path(value["image_path"])
-        entry_id = uuid4().hex
+        preview = value.pop("preview_path")
+        entry_id = preview.stem
         now = datetime.now()
-        preview = self._directory() / f"{entry_id}.jpg"
-        try:
-            make_ocr_preview(image, preview)
-            url = f"niri-thumb://ocr/{preview.name}"
-        except (OSError, ValueError) as exc:
-            preview.unlink(missing_ok=True)
-            self.window.log(str(exc), True)
+        if error := value.pop("preview_error", ""):
+            self.window.log(error, True)
             url = ""
+        else:
+            url = f"niri-thumb://ocr/{preview.name}"
         captured = mode in CAPTURE_STATUS
         label = mode if captured else None
         if not captured and self.current and str(image) == self.last_image_path:

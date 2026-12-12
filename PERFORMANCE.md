@@ -211,3 +211,14 @@ GDK_DISABLE is unset. The ten theme comparisons against system rendering
 retained their alpha ranges and maximum channel mean error under 0.081.
 This is an opt-in software rendering tradeoff. Dynamic graphics behavior
 on native Niri remains unqualified.
+
+### Shared admission control
+
+With automatic Balanced limits in 4.2, three full runs of the original
+PDF, Media and OCR fixtures gave identical per-tool SHA-256 outputs to
+the original in every trial. Median PDF peak 237.8 MiB (−45.1%), 1.938 s
+(1.79× original). Media 199.2 MiB (−48.0%), 0.899 s (1.83×).
+OCR 86.5 MiB, 0.224 s. This trades throughput for lower concurrent memory.
+Reservations approximate live Pillow buffers from dimensions or A4 and
+DPI. Oversize PDF sheets, temporary external processes and codec internals
+can exceed estimates. One large item runs alone even under pressure.

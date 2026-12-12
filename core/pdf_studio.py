@@ -8,13 +8,15 @@ import shutil
 import subprocess
 import threading
 import unicodedata
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
+
+from .resources import budget, decoded_mib, page_mib
 
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 COMPRESS = {"none", "screen", "ebook", "printer"}
@@ -51,6 +53,13 @@ def _source(raw):
     if not path.is_file() or path.suffix.lower() not in IMAGE_TYPES | {".pdf"}:
         raise ValueError(f"Tệp không được hỗ trợ: {path.name}")
     return path
+
+
+def _image_cost(path):
+    from PIL import Image
+
+    with closing(Image.open(path)) as source:
+        return decoded_mib(source.size, 16)
 
 
 def _image(path, rotation=0):
@@ -171,7 +180,7 @@ def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | Non
                             shutil.copyfile(thumb, disk_target(item))
                         items.append(item)
             else:
-                with closing(_image(path)) as img:
+                with budget.reserve(_image_cost(path)), closing(_image(path)) as img:
                     img.thumbnail((180, 180))
                     item = PageItem(uuid4().hex, "image", str(path), 1, 0, path.name)
                     if thumb_dir is None:
@@ -189,7 +198,8 @@ def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | Non
 def render_page_preview(page: PageItem, output_path: Path, max_dim: int = 1400) -> Path:
     if max_dim <= 0:
         raise ValueError("Kích thước xem trước không hợp lệ.")
-    with TemporaryDirectory(dir=output_path.parent) as tmp:
+    cost = _image_cost(page.source_path) if page.kind == "image" else decoded_mib((max_dim, max_dim))
+    with budget.reserve(cost), TemporaryDirectory(dir=output_path.parent) as tmp:
         jpeg = Path(tmp) / "page.jpg"
         if page.kind == "pdf":
             source = _source(page.source_path)
@@ -457,9 +467,11 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
                 if page.kind == "blank":
                     part = _blank_pdf(folder, i, page.rotation)
                 elif page.kind == "image":
-                    part = _image_pdf(page, folder, i, page_fit, scan_filter)
+                    with budget.reserve(_image_cost(page.source_path)):
+                        part = _image_pdf(page, folder, i, page_fit, scan_filter)
                 elif clean_scan:
-                    part = _clean_scan_pdf_page(page, folder, i)
+                    with budget.reserve(page_mib(200, scan_filter)):
+                        part = _clean_scan_pdf_page(page, folder, i)
                 else:
                     part = extracted[page.source_path, page.source_page]
                     if page.rotation:
@@ -471,7 +483,11 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
                 _notify(emit, i, total)
         else:
             for i, start in enumerate(range(0, len(pages), nup), 1):
-                parts.append(_nup_pdf(pages[start:start + nup], folder, i, nup, scan_filter))
+                sheet = pages[start:start + nup]
+                cost = max(_image_cost(p.source_path) if p.kind == "image" else page_mib(150, scan_filter)
+                           for p in sheet)
+                with budget.reserve(cost + decoded_mib(A4_150, 4)):
+                    parts.append(_nup_pdf(sheet, folder, i, nup, scan_filter))
                 _notify(emit, i, total)
         if emit:
             emit("stage", "Đang ghép PDF…")
@@ -559,14 +575,15 @@ def unlock_pdf(input_path: str, output_dir: str, password: str, *, emit=None) ->
 
 def export_pages_to_images(pages: list[PageItem], output_dir: str, fmt="png",
                            dpi=150, *, scan_filter: str = "none", emit=None,
-                           max_workers: int | None = None) -> dict:
+                           max_workers: int | None = None, cancel_event=None) -> dict:
     _validate(pages)
     _validate_scan_filter(scan_filter)
     if fmt not in ("png", "jpg") or dpi not in (150, 200, 300) or not str(output_dir).strip():
         raise ValueError("Tùy chọn xuất ảnh không hợp lệ.")
     if max_workers is not None and (type(max_workers) is not int or max_workers < 1):
         raise ValueError("Tùy chọn xuất ảnh không hợp lệ.")
-    workers = max(1, min(len(pages), max_workers or min(4, os.cpu_count() or 2)))
+    workers = budget.workers(len(pages), max_workers)
+    cancelled = cancel_event or threading.Event()
     pad = max(3, len(str(len(pages))))
     root = Path(output_dir).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -577,25 +594,36 @@ def export_pages_to_images(pages: list[PageItem], output_dir: str, fmt="png",
 
         def _render_one(i, item):
             png = Path(tmp) / f"render-{i:0{pad}d}.png"
-            with closing(_render_page_image(item, png, dpi)) as img, closing(
-                _apply_scan_filter(img, scan_filter)
-            ) as filtered:
+            cost = _image_cost(item.source_path) if item.kind == "image" else page_mib(dpi, scan_filter)
+            with (budget.reserve(cost, cancelled, requested=max_workers),
+                  closing(_render_page_image(item, png, dpi)) as img,
+                  closing(_apply_scan_filter(img, scan_filter)) as filtered):
+                if cancelled.is_set():
+                    raise CancelledError
                 filtered.save(folder / f"page-{i:0{pad}d}.{fmt}", dpi=(dpi, dpi), quality=95)
 
         with ThreadPoolExecutor(max_workers=workers) as executor:
-            futures = []
+            remaining = iter(enumerate(pages, 1))
+            pending = set()
             completed = 0
             try:
-                for i, item in enumerate(pages, 1):
-                    futures.append(executor.submit(_render_one, i, item))
-                for future in as_completed(futures):
-                    future.result()
-                    completed += 1
-                    _notify(emit, completed, len(pages))
+                while completed < len(pages):
+                    if cancelled.is_set():
+                        raise CancelledError
+                    while len(pending) < workers and (entry := next(remaining, None)):
+                        pending.add(executor.submit(_render_one, *entry))
+                    finished, pending = wait(pending, return_when=FIRST_COMPLETED)
+                    for future in finished:
+                        future.result()
+                        completed += 1
+                        _notify(emit, completed, len(pages))
             except BaseException:
-                for future in futures:
+                cancelled.set()
+                for future in pending:
                     future.cancel()
                 raise
+        if cancelled.is_set():
+            raise CancelledError
         target = _publish_directory(folder, root / name)
         return dict(dir=str(target), count=len(pages), format=fmt)
 
@@ -607,6 +635,10 @@ class PdfStudioWorker:
     def __init__(self, on_event):
         self.emit = on_event
         self.thread = None
+        self._cancel = threading.Event()
+
+    def cancel(self):
+        self._cancel.set()
 
     @property
     def is_running(self):
@@ -616,6 +648,9 @@ class PdfStudioWorker:
         if self.is_running:
             raise ValueError("PDF Studio đang xử lý.")
         work = self.operations[operation]
+        self._cancel.clear()
+        if operation == "images":
+            kwargs["cancel_event"] = self._cancel
 
         def run():
             try:
