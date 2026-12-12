@@ -1,6 +1,7 @@
 """Native queue, file dialogs and worker events for Image / Media Studio."""
 
 import threading
+from concurrent.futures import CancelledError
 from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
@@ -33,6 +34,7 @@ class MediaStudioController:
         self.error = ""
         self._probing = False
         self._closed = False
+        self._probe_stop = threading.Event()
         self._dialogs = Gio.Cancellable()
 
     @property
@@ -88,12 +90,14 @@ class MediaStudioController:
 
         def probe():
             try:
-                info = probe_media_info(path)
+                info = probe_media_info(path, cancel_event=self._probe_stop)
+            except CancelledError:
+                return
             except (OSError, RuntimeError, ValueError) as exc:
                 info = {"probe_error": str(exc)}
             GLib.idle_add(self._probed, item_id, info)
 
-        threading.Thread(target=probe, name="media-probe", daemon=True).start()
+        threading.Thread(target=probe, name="media-probe", daemon=False).start()
 
     def _probed(self, item_id, info):
         self._probing = False
@@ -250,5 +254,6 @@ class MediaStudioController:
 
     def cleanup(self):
         self._closed = True
+        self._probe_stop.set()
         self._dialogs.cancel()
         self.worker.cancel()

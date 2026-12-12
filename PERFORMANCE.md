@@ -250,3 +250,14 @@ and 572,986 bytes respectively. Each trial checked order, JPEG validity,
 a single replaceable preview and complete directory removal. Timings exclude
 DOM work. A blocked mock decode followed by 500 preview requests ran just
 the first and last render and delivered only the latest token.
+
+### Media images and codecs
+
+With `--mode full --jobs media --workers 0 1 4` all nine batches produced
+the original SHA-256. One worker took 1.637 s at 95.1 MiB, automatic two
+0.862 s at 174.1 MiB (−54.5%), four 0.481 s at 331.8 MiB (−13.3%).
+Four favors throughput and still exceeds the efficient memory target.
+FFprobe requests selected fields, with 1 MiB of metadata and 8 KiB of
+diagnostics read into Python at most. Temporary files can still consume
+disk. Tests cover 16-bit TIFF, transparency, EXIF retention and removal,
+AVIF fallback, real synthetic audio/video trims and live cancellation.

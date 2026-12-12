@@ -206,10 +206,10 @@ MODE: AUTONOMOUS_PERFORMANCE_ENGINEERING
 TARGET_BRANCH: perf/v2.1-performance-efficiency
 TOTAL_PHASES: 14
 CURRENT_PHASE: 6
-CURRENT_TASK: 6.1
-LAST_COMPLETED_TASK: A3
-LAST_VERIFIED_PUSH: 59eeb9ba47869591c466f4813ce93b0b1169b146
-PENDING_TASKS: 6.1 and remaining unchecked items below
+CURRENT_TASK: 6.2
+LAST_COMPLETED_TASK: 6.1
+LAST_VERIFIED_PUSH: 2360357df88d5f3f301046481c250b40a9fd8427
+PENDING_TASKS: 6.2 and remaining unchecked items below
 KNOWN_BLOCKERS: native GPU qualification pending, see PERFORMANCE.md
 ```
 
@@ -235,8 +235,8 @@ Git history and the remote ref take precedence over the last recorded push.
 - [x] 5.1 Reduce scan buffers, bound PDF work and verify vector and image quality. core/pdf_studio.py releases scan stages promptly and reuses RGB pixels. 39 Studio tests incl. EXIF, alpha, passwords, N-up and vector text plus 4 sampler tests passed. scripts/benchmark.py handles /proc exit races. Nine full exports hash-identical. Balanced peak 106.9 MiB, 1.77× original time.
 - [x] 5.2 Profile large imports, thumbnails, undo and interrupted exports. ui/studio.py coalesces preview requests and waits for writers off GTK. core/pdf_studio.py renames staged thumbs. scripts/large_pdf.py verified 100/500-page import (22.7/62.1 ms), preview and cleanup. 45 Python tests, Node Studio history and syntax passed. DOM profiling follows in 9.1.
 - [x] A3 Scheduling and PDF audit. Reviewed 45d734f..59eeb9b and cancellation boundaries. core/pdf_studio.py cancels all job types before publication on shutdown, tests/test_pdf_studio.py checks split rollback. ui/studio.py drops forced collection. Weston 324/324, Node history, syntax and whitespace passed. No dependency, configuration, UI label or password handling changes. Balanced PDF 106.9 MiB, Media 199.2. Running Poppler/GS commands finish or time out before cooperative exit.
-- [~] 6.1 Media decode lifetime, subprocess bounds and quality checks.
-- [ ] 6.2 OCR capabilities, preprocessing, subprocess and preview lifetime.
+- [x] 6.1 Media decode lifetime, subprocess bounds and quality checks. core/media_studio.py avoids unneeded transpose copies, limits codec reads and reaps helpers. ui/media.py cancels probes on close. 43 tests passed incl. synthetic video/audio, EXIF, alpha, TIFF and cancellation. Three trials per limit hash-identical. Balanced 174.1 MiB, four workers 331.8 MiB.
+- [~] 6.2 OCR capabilities, preprocessing, subprocess and preview lifetime.
 - [ ] 7.1 Interruptible Chat scheduling and adaptive connection discovery.
 - [ ] 7.2 Fail-closed Click focus monitoring and Hub IPC, refresh and recovery.
 - [ ] A4 Media, OCR and background audit.

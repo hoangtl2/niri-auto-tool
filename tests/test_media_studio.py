@@ -136,7 +136,8 @@ class MediaControllerTests(unittest.TestCase):
             threads.append(result)
             return result
 
-        def probe(path):
+        def probe(path, *, cancel_event):
+            self.assertFalse(cancel_event.is_set())
             self.assertNotEqual(threading.current_thread(), caller)
             return info
 
@@ -146,10 +147,10 @@ class MediaControllerTests(unittest.TestCase):
             patch("ui.media.threading.Thread", side_effect=thread),
         ):
             type(self.ctrl)._probe_next(self.ctrl)
-            self.assertTrue(threads[0].daemon)
+            self.assertFalse(threads[0].daemon)
             threads[0].join(timeout=3)
             self.assertFalse(threads[0].is_alive())
-            ffprobe.assert_called_once_with(clip)
+            ffprobe.assert_called_once_with(clip, cancel_event=self.ctrl._probe_stop)
             deliver, item_id, value = idle.call_args.args
             self.ctrl.handle({"action": "media_remove", "id": item_id})
             deliver(item_id, value)
@@ -716,10 +717,27 @@ class MediaTranscodeTests(unittest.TestCase):
         self.assertEqual(events[-1][0], "error")
         self.assertIn("video stream", events[-1][1])
 
+    def test_auxiliary_limits_output_and_reaps_on_cancel(self):
+        import sys
+        with self.assertRaisesRegex(ValueError, "1 MiB"):
+            media_studio._run_auxiliary([sys.executable, "-c", "print('z'*1100000)"], 5)
+        cancel = threading.Event()
+        launched = []
+        popen = subprocess.Popen
+
+        def start(*args, **kwargs):
+            launched.append(popen(*args, **kwargs))
+            cancel.set()
+            return launched[-1]
+
+        with patch.object(subprocess, "Popen", side_effect=start), self.assertRaises(CancelledError):
+            media_studio._run_auxiliary([sys.executable, "-c", "import time; time.sleep(10)"], 5, cancel)
+        self.assertIsNotNone(launched[0].poll())
+
     def test_probe_rejects_malformed_json_structures(self):
         for payload in ("[]", "null"):
             with self.subTest(payload=payload), patch.object(
-                media_studio.subprocess, "run", return_value=Mock(stdout=payload),
+                media_studio, "_run_auxiliary", return_value=payload,
             ), self.assertRaises(ValueError):
                 probe_media_info(self.video)
 
@@ -730,7 +748,7 @@ class MediaTranscodeTests(unittest.TestCase):
             ],
             "format": None,
         })
-        with patch.object(media_studio.subprocess, "run", return_value=Mock(stdout=malformed)):
+        with patch.object(media_studio, "_run_auxiliary", return_value=malformed):
             info = probe_media_info(self.video)
         self.assertEqual(info["kind"], "video")
         self.assertEqual((info["width"], info["height"]), (640, 360))
