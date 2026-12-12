@@ -684,7 +684,7 @@
       </section>
 
       <section class="glass-panel vault-toolbar">
-        <input id="vaultSearch" type="search" data-i18n-ph="vaultSearchPh">
+        <input id="vaultSearch" type="search" data-i18n-ph="vaultSearchPh" data-i18n-aria="vaultSearchPh">
         <div class="choices" role="group">
           <button type="button" class="active" data-vault-filter="all" data-i18n="vaultFilterAll" aria-pressed="true"></button>
           <button type="button" data-vault-filter="pinned" data-i18n="vaultFilterPinned" aria-pressed="false"></button>
@@ -750,7 +750,7 @@
       <div class="niri-grid">
         <section id="niriWindowsPanel" class="glass-panel">
           <h3><i data-icon="layers"></i><span data-i18n="niriWindowsHeading"></span></h3>
-          <input id="niriSearch" type="search" data-i18n-ph="niriSearchPh">
+          <input id="niriSearch" type="search" data-i18n-ph="niriSearchPh" data-i18n-aria="niriSearchPh">
           <div id="niriWindowsList" class="niri-list"></div>
           <p id="niriWindowsEmpty" class="muted" data-i18n="niriNoWindows"></p>
         </section>
@@ -776,7 +776,7 @@
     </article>
 
     <article id="log" hidden><section class="glass-panel"><h3><i data-icon="log"></i><span data-i18n="logTitle">Nhật ký hoạt động</span><button id="clear" data-i18n="clear">Xóa</button></h3>
-      <input type="search" id="filter" data-i18n-ph="filterPh" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
+      <input type="search" id="filter" data-i18n-ph="filterPh" data-i18n-aria="filterPh" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
 
     <article id="help" hidden>
       <section class="glass-panel"><h3 data-i18n="shortcutsTitle">Phím tắt</h3>
@@ -849,5 +849,5 @@
     <span><kbd>Esc</kbd> <span data-i18n="cmdFooterClose"></span></span>
   </footer>
 </dialog>
-<output hidden></output>
+<output role="status" aria-live="polite" hidden></output>
 </body></html>

@@ -91,7 +91,7 @@ NEW_TOOLS_CREATED: 4/4
 
 ## Round 17 — UI Smoothness, State Diffing & Keyboard Ergonomics
 - [x] DONE 17.1 Zero-churn state diffing & cached DOM updates in `renderHero`, `renderRules` & `ocr` settings
-- [ ] 17.2 Accessibility cues, Help shortcut clarity & Command Palette keyword polish
+- [x] DONE 17.2 Accessibility cues, Help shortcut clarity & Command Palette keyword polish
 
 ## Round 18 — Liquid Glass Elevation, Dark-Theme Contrast & Motion Polish
 - [ ] 18.1 Unified Liquid Glass border/elevation contrast across dark themes & reduced-motion polish

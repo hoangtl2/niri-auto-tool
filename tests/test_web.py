@@ -296,6 +296,10 @@ assert.equal(writes, 5);
         self.assertIn("const setText =", app)
         self.assertIn("const heroEls = new Map();", app)
         self.assertIn("if (dirEl.value !== config.save_dir)", ocr)
+        for ph in ("vaultSearchPh", "niriSearchPh", "filterPh"):
+            self.assertIn(f'data-i18n-aria="{ph}"', html)
+        self.assertIn('<output role="status" aria-live="polite" hidden></output>', html)
+        self.assertIn("const CMD_ALIASES =", app)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_niri_defers_render_filters_and_sends_actions(self):

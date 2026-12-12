@@ -753,12 +753,27 @@ const cmdEmpty = $("#cmdEmpty");
 let paletteResults = [];
 let paletteSelection = -1;
 
+const CMD_ALIASES = {
+  navDrive: "pdf google drive download",
+  navStudio: "pdf merge split rotate watermark password",
+  dropNavTitle: "qr wifi lan share phone",
+  navMedia: "image photo video audio ffmpeg compress",
+  cmdGoOcr: "snip screenshot capture tesseract text",
+  navVault: "clipboard history snippet pin",
+  navNiriHub: "workspace window macro wayland compositor",
+  cmdOcrSnip: "screenshot region snip capture",
+  cmdOcrFullscreen: "screenshot monitor screen capture",
+  cmdToggleDrop: "qr wifi share",
+  cmdToggleGlass: "blur matte transparency appearance",
+  cmdThemePrefix: "color dark light matcha nordic",
+};
+
 function buildCommands() {
   const alternateLang = I18N.getLang() === "vi" ? "en" : "vi";
   const command = (group, key, run, vars) => ({
     group,
     label: I18N.t(key, vars),
-    keywords: I18N.t(key, vars, alternateLang),
+    keywords: [I18N.t(key, vars, alternateLang), CMD_ALIASES[key] || ""].filter(Boolean).join(" "),
     run,
   });
   const actions = (key, run) => command("cmdGroupActions", key, run);
