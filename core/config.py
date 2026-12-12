@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 
 from .autoclick import normalize_key_name
 from .clipboard_vault import DEFAULT_MAX_ITEMS, MAX_ITEMS_LIMIT, MIN_MAX_ITEMS
@@ -398,9 +400,13 @@ def load_config(path: Path = CONFIG_FILE) -> AppConfig:
 
 
 def save_config(cfg: AppConfig, path: Path = CONFIG_FILE) -> None:
-    """Persist configuration to disk."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps({"version": 2, **asdict(cfg)}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    """Persist configuration atomically to disk with owner-only permissions."""
+    parent = path.parent
+    if not parent.exists():
+        parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    encoded = json.dumps({"version": 2, **asdict(cfg)}, ensure_ascii=False, indent=2)
+    with TemporaryDirectory(dir=parent) as tmp:
+        staged = Path(tmp) / path.name
+        staged.write_text(encoded, encoding="utf-8")
+        os.chmod(staged, 0o600)
+        staged.replace(path)

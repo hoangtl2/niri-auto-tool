@@ -59,6 +59,27 @@ class TestConfig(unittest.TestCase):
             self.assertEqual((loaded.click.mode, loaded.click.key_name, loaded.click.hold_duration_ms),
                              ("hold", "enter", 850))
 
+    def test_save_config_is_atomic_with_0600_permissions(self) -> None:
+        import stat
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "nested" / "config.json"
+            first = AppConfig()
+            first.lang = "en"
+            first.theme = 2
+            save_config(first, cfg_path)
+            self.assertEqual(stat.S_IMODE(cfg_path.stat().st_mode), 0o600)
+            self.assertEqual(load_config(cfg_path).lang, "en")
+
+            second = AppConfig()
+            second.lang = "vi"
+            second.theme = 4
+            with patch.object(Path, "write_text", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    save_config(second, cfg_path)
+            reloaded = load_config(cfg_path)
+            self.assertEqual((reloaded.lang, reloaded.theme), ("en", 2))
+
     def test_click_config_defaults_and_validation(self):
         click = ClickConfig()
         self.assertEqual((click.mode, click.key_name, click.hold_duration_ms), ("single", "space", 200))
