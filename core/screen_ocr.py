@@ -4,6 +4,7 @@ import re
 import subprocess
 import threading
 from concurrent.futures import CancelledError
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
@@ -60,23 +61,41 @@ def _flatten_on_white(image):
     from PIL import Image
 
     if image.has_transparency_data:
-        rgba = image.convert("RGBA")
-        background = Image.new("RGB", rgba.size, "white")
-        background.paste(rgba, mask=rgba.getchannel("A"))
-        return background
+        rgba = image if image.mode == "RGBA" else image.convert("RGBA")
+        try:
+            background = Image.new("RGB", rgba.size, "white")
+            background.paste(rgba, mask=rgba.getchannel("A"))
+            return background
+        finally:
+            if rgba is not image:
+                rgba.close()
     return image
 
 
 def preprocess_for_ocr(image):
     from PIL import Image, ImageOps
 
-    gray = _flatten_on_white(ImageOps.exif_transpose(image)).convert("L")
-    gray = ImageOps.autocontrast(gray, cutoff=1)
-    width, height = gray.size
-    if (min(width, height) < 900 and max(width, height) * 2 <= _UPSCALE_MAX_SIDE
-            and width * height * 4 <= _UPSCALE_MAX_PIXELS):
-        gray = gray.resize((width * 2, height * 2), Image.Resampling.LANCZOS)
-    return gray
+    caller = image
+    transposed = flattened = gray = autocontrasted = None
+    try:
+        transposed = ImageOps.exif_transpose(image)
+        flattened = _flatten_on_white(transposed)
+        gray = flattened.convert("L")
+        autocontrasted = ImageOps.autocontrast(gray, cutoff=1)
+        width, height = autocontrasted.size
+        if (min(width, height) < 900 and max(width, height) * 2 <= _UPSCALE_MAX_SIDE
+                and width * height * 4 <= _UPSCALE_MAX_PIXELS):
+            result = autocontrasted.resize((width * 2, height * 2), Image.Resampling.LANCZOS)
+        else:
+            result = autocontrasted
+            autocontrasted = None
+        return result
+    finally:
+        seen = {id(caller)}
+        for stage in (autocontrasted, gray, flattened, transposed):
+            if stage is not None and id(stage) not in seen:
+                seen.add(id(stage))
+                stage.close()
 
 
 def clean_ocr_text(text: str, *, join_lines: bool = False) -> str:
@@ -186,21 +205,28 @@ def read_clipboard_image(dst_path: str | Path, *, cancel_event=None, on_process=
             raise ValueError("Clipboard does not contain an image.")
         data.seek(0)
         try:
-            with Image.open(data) as image:
+            with closing(Image.open(data)) as image:
                 png = ImageOps.exif_transpose(image)
+                if png is image:
+                    png = image.copy()
                 if png.mode == "CMYK":
-                    png = png.convert("RGB")
+                    rgb = png.convert("RGB")
+                    png.close()
+                    png = rgb
         except (OSError, SyntaxError) as exc:
             raise ValueError("Clipboard image could not be decoded.") from exc
 
-    _check_cancelled(cancel_event)
-    target = _destination(dst_path)
-    with TemporaryDirectory(dir=target.parent) as folder:
-        staged = Path(folder) / "clipboard.png"
-        png.save(staged, format="PNG")
+    try:
         _check_cancelled(cancel_event)
-        staged.replace(target)
-    return target
+        target = _destination(dst_path)
+        with TemporaryDirectory(dir=target.parent) as folder:
+            staged = Path(folder) / "clipboard.png"
+            png.save(staged, format="PNG")
+            _check_cancelled(cancel_event)
+            staged.replace(target)
+        return target
+    finally:
+        png.close()
 
 
 def run_ocr_image(src_path: str | Path, options: OcrOptions, *, cancel_event=None, on_process=None) -> dict:
@@ -214,10 +240,21 @@ def run_ocr_image(src_path: str | Path, options: OcrOptions, *, cancel_event=Non
 
     with TemporaryDirectory() as folder:
         staged = Path(folder) / "image.png"
-        with Image.open(source) as image:
+        with closing(Image.open(source)) as image:
             width, height = image.size
-            prepared = (preprocess_for_ocr(image) if options.preprocess
-                        else _flatten_on_white(ImageOps.exif_transpose(image)).convert("RGB"))
+            if options.preprocess:
+                prepared = preprocess_for_ocr(image)
+            else:
+                transposed = ImageOps.exif_transpose(image)
+                flattened = _flatten_on_white(transposed)
+                try:
+                    prepared = flattened.convert("RGB")
+                finally:
+                    if flattened is not transposed and flattened is not image:
+                        flattened.close()
+                    if transposed is not image:
+                        transposed.close()
+        with closing(prepared):
             _check_cancelled(cancel_event)
             prepared.save(staged, format="PNG")
         result = _run_command(
@@ -237,13 +274,25 @@ def make_ocr_preview(src_path: str | Path, dst_path: str | Path, *, max_side: in
 
     if type(max_side) is not int or max_side < 1:
         raise ValueError("Preview max_side must be a positive integer.")
-    with Image.open(Path(src_path).expanduser()) as image:
+    with closing(Image.open(Path(src_path).expanduser())) as image:
         preview = ImageOps.exif_transpose(image)
+        if preview is image:
+            preview = image.copy()
+    try:
         preview.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
-        preview = _flatten_on_white(preview).convert("RGB")
-    target = _destination(dst_path)
-    preview.save(target, format="JPEG", quality=82)
-    return target
+        flattened = _flatten_on_white(preview)
+        if flattened is not preview:
+            preview.close()
+            preview = flattened
+        if preview.mode != "RGB":
+            rgb = preview.convert("RGB")
+            preview.close()
+            preview = rgb
+        target = _destination(dst_path)
+        preview.save(target, format="JPEG", quality=82)
+        return target
+    finally:
+        preview.close()
 
 
 class ScreenOcrWorker:

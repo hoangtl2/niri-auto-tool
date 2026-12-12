@@ -8,6 +8,7 @@ import selectors
 import subprocess
 import threading
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
@@ -76,34 +77,49 @@ def _open_image(source: Path, folder: Path):
 def _prepare_image(image, options: ImageOptions):
     from PIL import Image
 
-    # Turn color-key and palette transparency into alpha before removing metadata.
-    if image.mode != "RGBA" and image.has_transparency_data:
-        image = image.convert("RGBA")
+    caller = image
 
-    high_depth = image.mode.startswith("I;16")
-    bounds = (options.max_width or image.width, options.max_height or image.height)
-    if image.width > bounds[0] or image.height > bounds[1]:
-        if image.mode in {"1", "P"}:
-            image = image.convert("L" if image.mode == "1" else "RGB")
-        elif high_depth:
-            # Pillow's integer reduction needs a mode wider than unsigned 16-bit.
-            image = image.convert("I")
-        image.thumbnail(bounds, resample=Image.Resampling.LANCZOS)
+    def swap(nxt):
+        nonlocal image
+        if nxt is not image and image is not caller:
+            image.close()
+        image = nxt
 
-    if high_depth:
-        if options.fmt in {"jpg", "webp"}:
-            image = image.convert("I").point(lambda value: value / 257).convert("L")
-        else:
-            image = image.convert("I;16")
-    if options.fmt == "jpg":
-        if image.mode == "RGBA":
-            background = Image.new("RGB", image.size, "white")
-            background.paste(image, mask=image.getchannel("A"))
-            image = background
-        elif image.mode != "RGB":
-            image = image.convert("RGB")
-    elif options.fmt in {"png", "avif"} and image.mode not in _PNG_MODES:
-        image = image.convert("RGB")
+    try:
+        # Turn color-key and palette transparency into alpha before removing metadata.
+        if image.mode != "RGBA" and image.has_transparency_data:
+            swap(image.convert("RGBA"))
+
+        high_depth = image.mode.startswith("I;16")
+        bounds = (options.max_width or image.width, options.max_height or image.height)
+        if image.width > bounds[0] or image.height > bounds[1]:
+            if image.mode in {"1", "P"}:
+                swap(image.convert("L" if image.mode == "1" else "RGB"))
+            elif high_depth:
+                # Pillow's integer reduction needs a mode wider than unsigned 16-bit.
+                swap(image.convert("I"))
+            image.thumbnail(bounds, resample=Image.Resampling.LANCZOS)
+
+        if high_depth:
+            if options.fmt in {"jpg", "webp"}:
+                swap(image.convert("I"))
+                swap(image.point(lambda value: value / 257))
+                swap(image.convert("L"))
+            else:
+                swap(image.convert("I;16"))
+        if options.fmt == "jpg":
+            if image.mode == "RGBA":
+                background = Image.new("RGB", image.size, "white")
+                background.paste(image, mask=image.getchannel("A"))
+                swap(background)
+            elif image.mode != "RGB":
+                swap(image.convert("RGB"))
+        elif options.fmt in {"png", "avif"} and image.mode not in _PNG_MODES:
+            swap(image.convert("RGB"))
+    except Exception:
+        if image is not caller:
+            image.close()
+        raise
     image.info.clear()
     return image
 
@@ -148,18 +164,26 @@ def process_image(src_path: str | Path, output_dir: str | Path, options: ImageOp
     with TemporaryDirectory(dir=root) as tmp:
         folder = Path(tmp)
         encoded = folder / f"encoded.{options.fmt}"
-        with _open_image(source, folder) as original:
+        with closing(_open_image(source, folder)) as original:
             image = ImageOps.exif_transpose(original)
+            if image is original:
+                image = original.copy()
             exif = None
             if not options.strip_exif and options.fmt != "avif":
                 exif = original.getexif()
                 if _ORIENTATION in exif:
                     exif[_ORIENTATION] = 1
                 exif = exif.tobytes() if exif else None
-        image = _prepare_image(image, options)
-        with image:
-            width, height = image.size
-            _encode_image(image, encoded, options, exif)
+        try:
+            prepared = _prepare_image(image, options)
+        except Exception:
+            image.close()
+            raise
+        if prepared is not image:
+            image.close()
+        with closing(prepared):
+            width, height = prepared.size
+            _encode_image(prepared, encoded, options, exif)
         after = encoded.stat().st_size
 
         for candidate in _candidates(target):

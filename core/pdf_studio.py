@@ -9,7 +9,7 @@ import subprocess
 import threading
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
@@ -56,15 +56,32 @@ def _source(raw):
 def _image(path, rotation=0):
     from PIL import Image, ImageOps
 
-    with Image.open(path) as source:
+    with closing(Image.open(path)) as source:
         img = ImageOps.exif_transpose(source)
         if img.has_transparency_data:
-            rgba = img.convert("RGBA")
-            img = Image.new("RGB", rgba.size, "white")
-            img.paste(rgba, mask=rgba.getchannel("A"))
-        else:
-            img = img.convert("RGB")
-    return img.rotate(-rotation, expand=True) if rotation else img
+            rgba = img if img.mode == "RGBA" else img.convert("RGBA")
+            try:
+                rgb = Image.new("RGB", rgba.size, "white")
+                rgb.paste(rgba, mask=rgba.getchannel("A"))
+            finally:
+                if rgba is not img and rgba is not source:
+                    rgba.close()
+            if img is not source:
+                img.close()
+            img = rgb
+        elif img.mode != "RGB":
+            rgb = img.convert("RGB")
+            if img is not source:
+                img.close()
+            img = rgb
+        elif img is source:
+            img = source.copy()
+    if rotation:
+        try:
+            return img.rotate(-rotation, expand=True)
+        finally:
+            img.close()
+    return img
 
 
 def _blank_image(rotation: int, size=A4_150):
@@ -95,11 +112,21 @@ def _apply_scan_filter(img, scan_filter: str):
         return img if img.mode == "RGB" else img.convert("RGB")
     gray = ImageOps.grayscale(img)
     if scan_filter == "grayscale":
-        return gray.convert("RGB")
-    out = ImageOps.autocontrast(gray, cutoff=2)
-    out = ImageEnhance.Contrast(out).enhance(1.35)
-    out = ImageEnhance.Sharpness(out).enhance(1.4)
-    return out.point(lambda p: 255 if p > 225 else p).convert("RGB")
+        try:
+            return gray.convert("RGB")
+        finally:
+            gray.close()
+    stretched = enhanced = sharpened = binary = None
+    try:
+        stretched = ImageOps.autocontrast(gray, cutoff=2)
+        enhanced = ImageEnhance.Contrast(stretched).enhance(1.35)
+        sharpened = ImageEnhance.Sharpness(enhanced).enhance(1.4)
+        binary = sharpened.point(lambda p: 255 if p > 225 else p)
+        return binary.convert("RGB")
+    finally:
+        for stage in (binary, sharpened, enhanced, stretched, gray):
+            if stage is not None:
+                stage.close()
 
 
 def _thumb(data):
@@ -144,7 +171,7 @@ def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | Non
                             shutil.copyfile(thumb, disk_target(item))
                         items.append(item)
             else:
-                with _image(path) as img:
+                with closing(_image(path)) as img:
                     img.thumbnail((180, 180))
                     item = PageItem(uuid4().hex, "image", str(path), 1, 0, path.name)
                     if thumb_dir is None:
@@ -172,7 +199,7 @@ def render_page_preview(page: PageItem, output_path: Path, max_dim: int = 1400) 
         elif page.kind in ("image", "blank"):
             # Studio applies the layout rotation to the unrotated preview.
             img = _blank_image(0) if page.kind == "blank" else _image(_source(page.source_path))
-            with img:
+            with closing(img):
                 img.thumbnail((max_dim, max_dim))
                 img.save(jpeg, "JPEG", quality=86)
         else:
@@ -242,10 +269,13 @@ def _image_pdf(item, folder, index, fit, scan_filter="none"):
     from PIL import Image, ImageOps
 
     path = folder / f"image-{index}.pdf"
-    with _image(item.source_path, item.rotation) as source, _apply_scan_filter(source, scan_filter) as img:
+    with closing(_image(item.source_path, item.rotation)) as source, closing(
+        _apply_scan_filter(source, scan_filter)
+    ) as img:
         if fit == "a4":
-            with Image.new("RGB", A4_150, "white") as sheet:
-                scaled = ImageOps.contain(img, (1120, 1634), Image.Resampling.LANCZOS)
+            with closing(Image.new("RGB", A4_150, "white")) as sheet, closing(
+                ImageOps.contain(img, (1120, 1634), Image.Resampling.LANCZOS)
+            ) as scaled:
                 sheet.paste(scaled, ((sheet.width - scaled.width) // 2, (sheet.height - scaled.height) // 2))
                 sheet.save(path, resolution=150., quality=95)
         else:
@@ -255,7 +285,7 @@ def _image_pdf(item, folder, index, fit, scan_filter="none"):
 
 def _blank_pdf(folder, index, rotation):
     path = folder / f"blank-{index}.pdf"
-    with _blank_image(rotation) as img:
+    with closing(_blank_image(rotation)) as img:
         img.save(path, resolution=150.0, quality=92)
     return path
 
@@ -278,8 +308,8 @@ def _render_page_image(item, png, dpi):
 
 def _clean_scan_pdf_page(item, folder, index):
     path = folder / f"clean-{index}.pdf"
-    with _render_page_image(item, path.with_suffix(".png"), 200) as source:
-        with _apply_scan_filter(source, "clean_scan") as img:
+    with closing(_render_page_image(item, path.with_suffix(".png"), 200)) as source:
+        with closing(_apply_scan_filter(source, "clean_scan")) as img:
             img.save(path, resolution=200.0, quality=92)
     return path
 
@@ -292,14 +322,14 @@ def _nup_pdf(pages, folder, index, nup, scan_filter):
     cell_width = (size[0] - 2 * margin - gap) // 2
     cell_height = (size[1] - 2 * margin - (rows - 1) * gap) // rows
     path = folder / f"nup-{index}.pdf"
-    with Image.new("RGB", size, "white") as sheet:
+    with closing(Image.new("RGB", size, "white")) as sheet:
         for slot, item in enumerate(pages):
             row, column = divmod(slot, 2)
             with ExitStack() as stack:
-                img = stack.enter_context(_render_page_image(item, path.with_suffix(".png"), 150))
+                img = stack.enter_context(closing(_render_page_image(item, path.with_suffix(".png"), 150)))
                 if scan_filter != "none":
-                    img = stack.enter_context(_apply_scan_filter(img, scan_filter))
-                with ImageOps.contain(img, (cell_width, cell_height), Image.Resampling.LANCZOS) as scaled:
+                    img = stack.enter_context(closing(_apply_scan_filter(img, scan_filter)))
+                with closing(ImageOps.contain(img, (cell_width, cell_height), Image.Resampling.LANCZOS)) as scaled:
                     x = margin + column * (cell_width + gap) + (cell_width - scaled.width) // 2
                     y = margin + row * (cell_height + gap) + (cell_height - scaled.height) // 2
                     sheet.paste(scaled, (x, y))

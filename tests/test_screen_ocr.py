@@ -432,6 +432,36 @@ class ScreenOcrFileTests(unittest.TestCase):
                                       preprocess=False, join_lines=True, source=str(source), width=48, height=30))
         self.assertFalse(process_paths[0].parent.exists())
 
+    def test_run_ocr_closes_staged_image_before_spawning_tesseract(self):
+        source = self.folder / "staged.png"
+        Image.new("RGBA", (60, 40), (255, 255, 255, 255)).save(source)
+        closed_ids = set()
+        orig_close = Image.Image.close
+        prepared_ids = []
+        real_preprocess = screen_ocr.preprocess_for_ocr
+
+        def spy_close(img):
+            closed_ids.add(id(img))
+            return orig_close(img)
+
+        def spy_preprocess(img):
+            out = real_preprocess(img)
+            prepared_ids.append(id(out))
+            return out
+
+        def verify_closed_on_tesseract(command, **_kwargs):
+            self.assertEqual(len(prepared_ids), 1)
+            self.assertIn(prepared_ids[0], closed_ids)
+            return subprocess.CompletedProcess(command, 0, b"ok", b"")
+
+        with (
+            patch.object(Image.Image, "close", autospec=True, side_effect=spy_close),
+            patch.object(screen_ocr, "preprocess_for_ocr", side_effect=spy_preprocess),
+            patch.object(screen_ocr, "_run_command", side_effect=verify_closed_on_tesseract),
+        ):
+            result = run_ocr_image(source, OcrOptions(preprocess=True))
+        self.assertEqual(result["text"], "ok")
+
     def test_ocr_rejects_invalid_inputs_before_launching_tesseract(self):
         source = self.folder / "invalid.txt"
         source.write_text("not an image")

@@ -327,6 +327,22 @@ class MediaStudioTests(unittest.TestCase):
             self.assertEqual(image.getpixel((0, 0)), (255, 0, 0, 0))
             self.assertEqual(image.info, {})
 
+    def test_process_image_closes_intermediate_pil_images(self):
+        from PIL import ImageOps
+
+        closed = []
+        orig_close = Image.Image.close
+
+        def spy_close(img):
+            closed.append(id(img))
+            return orig_close(img)
+
+        with patch.object(Image.Image, "close", autospec=True, side_effect=spy_close):
+            with patch.object(ImageOps, "exif_transpose", side_effect=lambda im: im):
+                result = process_image(self.png, self.output, ImageOptions(fmt="jpg"))
+        self.assertEqual((result["width"], result["height"]), (120, 60))
+        self.assertGreaterEqual(len(set(closed)), 3)
+
     def test_batch_keeps_existing_files_and_reports_results(self):
         self.output.mkdir()
         existing = self.output / "sample-small.png"

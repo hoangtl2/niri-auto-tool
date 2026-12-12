@@ -662,3 +662,23 @@ class StudioTests(unittest.TestCase):
         studio.handle({"action": "pdf_release", "ids": [p2.id]})
         self.assertEqual(studio.sources, {})
         self.assertEqual(studio.layout, [])
+
+    def test_intermediate_images_closed_when_opening_and_filtering(self):
+        from contextlib import closing
+        from PIL import ImageOps
+
+        closed = []
+        orig_close = Image.Image.close
+
+        def spy_close(img):
+            closed.append(img.mode)
+            return orig_close(img)
+
+        with patch.object(Image.Image, "close", autospec=True, side_effect=spy_close):
+            with patch.object(ImageOps, "exif_transpose", side_effect=lambda im: im):
+                with closing(pdf_studio._image(self.png, rotation=90)) as rotated:
+                    self.assertEqual((rotated.mode, rotated.size), ("RGB", (80, 160)))
+                    with closing(pdf_studio._apply_scan_filter(rotated, "clean_scan")) as filtered:
+                        self.assertEqual((filtered.mode, filtered.size), ("RGB", (80, 160)))
+        # Expect intermediate source, RGBA, RGB, copy/rotation, gray, autocontrast, enhanced, sharpened, point, plus final images closed
+        self.assertGreaterEqual(len(closed), 8)

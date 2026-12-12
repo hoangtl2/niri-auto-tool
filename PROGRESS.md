@@ -73,7 +73,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE A4 Full audit: RAM/perf check, 10-tab Dock & Liquid Glass polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
 
 ## Round 13 — Core Imaging RAM Closure & Dark-Theme OCR Accuracy
-- [ ] 13.1 Explicitly close intermediate PIL images across PDF Studio, Media Studio, and Screen OCR
+- [x] DONE 13.1 Explicitly close intermediate PIL images across PDF Studio, Media Studio, and Screen OCR
 - [ ] 13.2 Auto-invert dark-mode screenshots in Screen OCR preprocessing + tests
 
 ## Round 14 — Local Drop & Clipboard Vault Memory & Recovery Hardening
