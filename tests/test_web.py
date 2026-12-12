@@ -501,8 +501,9 @@ checkFades();
     def test_dock_mask_and_motion_guards(self):
         web = Path(__file__).resolve().parents[1] / "ui" / "web"
         css = (web / "style.css").read_text()
+        clean_css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
 
-        def rule(selectors, source=css):
+        def rule(selectors, source=clean_css):
             pattern = r"\s*,\s*".join(re.escape(selector) for selector in selectors)
             match = re.search(rf"(?:^|[{{}}])\s*{pattern}\s*{{([^{{}}]*)}}", source)
             self.assertIsNotNone(match, selectors)
@@ -516,6 +517,12 @@ checkFades();
         self.assertIn("transition: width 0.18s cubic-bezier(.22,1,.36,1);", progress)
         self.assertIn("transition:", rule((".dropzone",)))
         self.assertIn("transform 0.12s ease", rule(("button", "select")))
+        self.assertIn("--dock-shadow:", rule((":root",)))
+        self.assertIn("--dock-shadow:", rule(('body[data-theme="4"]',)))
+        self.assertIn("var(--dock-shadow)", rule((".glass-dock",)))
+        self.assertIn("will-change: transform;", rule((".dock-indicator",)))
+        self.assertIn("contain: layout style;", rule((".glass-panel",)))
+        self.assertIn("rgba(24, 35, 28,", rule(('body[data-theme="4"] dialog::backdrop',)))
 
         reduced_motion = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]
         reduced = rule(("*", "*::before", "*::after", "*::backdrop"), reduced_motion)
@@ -533,6 +540,7 @@ checkFades();
         self.assertIsNotNone(hover_motion)
         self.assertCountEqual(hover_motion[1].split(", "), (
             ".media-dropzone", ".dropzone", "#ocrHistory button", "button.primary",
+            ".vault-item", ".niri-card", ".niri-ws-chip",
         ))
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")

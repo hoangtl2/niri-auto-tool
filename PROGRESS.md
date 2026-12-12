@@ -67,7 +67,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 11.2 PDF Studio / Screen OCR / Clipboard Vault depth & keyboard workflow upgrades
 
 ## Round 12 — Liquid Glass Motion, Contrast & Accessibility Polish
-- [ ] 12.1 Micro-interactions, theme contrast audit (Matcha Light + dark themes) & reduced-motion polish
+- [x] DONE 12.1 Micro-interactions, theme contrast audit (Matcha Light + dark themes) & reduced-motion polish
 
 ## Audit 4 (After Round 12)
 - [ ] A4 Full audit: RAM/perf check, 10-tab Dock & Liquid Glass polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update

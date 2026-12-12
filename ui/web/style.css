@@ -34,6 +34,7 @@
   --chip-border: rgba(255, 255, 255, 0.16);
   --checkbox-ring: rgba(255, 255, 255, 0.54);
   --panel-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+  --dock-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
   --shadow: 0 24px 56px rgba(0, 0, 0, 0.48);
   --radius: 16px;
   --radius-sm: 10px;
@@ -114,6 +115,7 @@ body[data-theme="4"] {
   --chip-border: rgba(26, 36, 29, 0.14);
   --checkbox-ring: rgba(24, 35, 28, 0.42);
   --panel-shadow: 0 8px 24px rgba(26, 36, 29, 0.07);
+  --dock-shadow: 0 8px 22px rgba(26, 36, 29, 0.09);
   --shadow: 0 20px 48px rgba(26, 36, 29, 0.16);
 }
 
@@ -198,7 +200,7 @@ body.solid .glass-dock {
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
   border: 1px solid var(--border-strong);
-  box-shadow: inset 0 1px 0 var(--specular), 0 8px 22px rgba(0, 0, 0, 0.2);
+  box-shadow: inset 0 1px 0 var(--specular), var(--dock-shadow);
   border-radius: 999px;
   padding: 4px;
   gap: 2px;
@@ -241,7 +243,7 @@ body.solid .glass-dock {
   z-index: 0;
   opacity: 0;
   transition: transform 0.28s var(--ease-spring), width 0.28s var(--ease-spring), opacity 0.18s ease;
-  will-change: transform, width;
+  will-change: transform;
 }
 
 .has-indicator .dock-indicator { opacity: 1; }
@@ -450,6 +452,7 @@ main article:not([hidden]) { animation: viewIn 0.18s cubic-bezier(.22,1,.36,1); 
 
 /* Liquid Glass Panel */
 .glass-panel {
+  contain: layout style;
   background: var(--panel);
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
@@ -503,7 +506,11 @@ button:not(.sheet):not(.mini-card):active:not(:disabled) { transform: scale(0.97
 button:disabled { opacity: 0.42; cursor: default; }
 
 input:focus, textarea:focus, select:focus { border-color: var(--accent); outline: none; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
+}
 
 option { background: var(--panel-solid); color: var(--text); }
 input[type=number]::-webkit-inner-spin-button { appearance: none; margin: 0; }
@@ -608,13 +615,16 @@ button.primary:hover:not(:disabled) {
   .media-dropzone:hover:not(:disabled),
   .dropzone:hover:not(:disabled),
   #ocrHistory button:hover:not(:disabled),
-  button.primary:hover:not(:disabled) {
+  button.primary:hover:not(:disabled),
+  .vault-item:hover,
+  .niri-card:hover,
+  .niri-ws-chip:hover:not(:disabled) {
     border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
   }
 }
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  body:not(.window-blurred) :is(.media-dropzone, .dropzone, #ocrHistory button, button.primary):hover:not(:disabled, :active) {
+  body:not(.window-blurred) :is(.media-dropzone, .dropzone, #ocrHistory button, button.primary, .vault-item, .niri-card, .niri-ws-chip):hover:not(:disabled, :active) {
     transform: translateY(-1px);
   }
 }
@@ -775,7 +785,7 @@ button.primary:hover:not(:disabled) {
 #rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 #rules:has(> .rule:only-child) { grid-template-columns: 1fr; }
 
-.rule { margin-bottom: 0; transition: opacity 0.18s ease, border-color 0.18s ease; }
+.rule { contain: layout style; margin-bottom: 0; transition: opacity 0.18s ease, border-color 0.18s ease; }
 .rule:has([data-key="enabled"]:not(:checked)) { opacity: 0.56; }
 .rule-top { margin-bottom: 10px; }
 .ruleName {
@@ -1233,12 +1243,15 @@ body.dragging-page, body.dragging-page * { cursor: grabbing !important; user-sel
 .vault-grid > section { min-width: 0; margin-bottom: 0; }
 .vault-list { display: grid; gap: 10px; }
 .vault-item {
+  contain: layout style;
   display: grid;
   gap: 8px;
   padding: 11px 12px;
   background: var(--inset);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  box-shadow: inset 0 1px 0 var(--specular);
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.14s var(--ease-out);
 }
 .vault-item[data-pinned="true"] { border-color: color-mix(in srgb, var(--green) 42%, var(--border)); }
 .vault-item-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
@@ -1283,12 +1296,15 @@ body.dragging-page, body.dragging-page * { cursor: grabbing !important; user-sel
 #niriSearch { width: 100%; margin-bottom: 12px; }
 .niri-list { display: grid; gap: 10px; }
 .niri-card {
+  contain: layout style;
   display: grid;
   gap: 7px;
   padding: 11px 12px;
   background: var(--inset);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  box-shadow: inset 0 1px 0 var(--specular);
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.14s var(--ease-out);
 }
 .niri-card[data-focused="true"] { border-color: color-mix(in srgb, var(--accent) 48%, var(--border)); }
 .niri-card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
@@ -1334,7 +1350,7 @@ body.dragging-page, body.dragging-page * { cursor: grabbing !important; user-sel
   border-radius: var(--radius-sm);
 }
 #dropPinCode { letter-spacing: .14em; color: var(--accent); user-select: text; }
-.drop-row { justify-content: space-between; padding: 9px 0; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.drop-row { contain: layout style; justify-content: space-between; padding: 9px 0; border-top: 1px solid var(--border); flex-wrap: wrap; }
 .drop-row:first-child { border-top: 0; padding-top: 2px; }
 .drop-thumb {
   width: 42px;
@@ -1396,6 +1412,7 @@ dialog[open] { animation: dialogIn 0.18s cubic-bezier(.22,1,.36,1); }
   to { opacity: 1; transform: none; }
 }
 dialog::backdrop { background: rgba(8, 11, 16, 0.56); backdrop-filter: blur(5px); }
+body[data-theme="4"] dialog::backdrop { background: rgba(24, 35, 28, 0.26); }
 dialog .actions { justify-content: flex-end; margin-top: 14px; }
 
 .cmd-palette {
