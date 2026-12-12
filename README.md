@@ -36,7 +36,7 @@
 
 - **Liquid Glass UI** với Dock v2 trượt mượt & hiệu ứng mờ mép cuộn, **Command Palette** (`Ctrl+K`), 5 bảng màu tối ưu tương phản (kể cả **Matcha Light** & dialog backdrop), chế độ **Glass / Matte**, CSS layout containment, hồ sơ và song ngữ **VI / EN**.
 - **Nhẹ RAM & khởi động nhanh** nhờ trì hoãn nạp các thư viện nặng (`PIL`, `playwright`, `websockets`, `zipfile`) tới khi dùng, giải phóng tức thì bộ đệm ảnh Pillow qua `contextlib.closing`, thumbnail PDF Studio / OCR lưu trên đĩa qua `niri-thumb://`, cập nhật & diff DOM theo từng vùng trên tab đang mở, tạm ngưng poll nền rảnh rỗi và tạm ngưng hiệu ứng khi mất focus. Khi bật **Chạy ngầm**, WebKit ngủ đông sau 3 phút mất focus hoặc khi đóng về nền, còn tác vụ nền vẫn chạy.
-- **Chuẩn hệ sinh thái Wayland:** Thông báo trực tiếp qua `org.freedesktop.Notifications` (tương thích `inir-shell`, `mako`, `dunst`, `swaync`) và điều khiển không cần mở cửa sổ qua Unix socket IPC.
+- **Chuẩn hệ sinh thái Wayland & An toàn cục bộ:** Lưu cấu hình nguyên tử chuẩn quyền `0600`, thông báo trực tiếp qua `org.freedesktop.Notifications` (tương thích `inir-shell`, `mako`, `dunst`, `swaync`) và điều khiển không cần mở cửa sổ qua Unix socket IPC.
 
 ---
 

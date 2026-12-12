@@ -110,4 +110,17 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 21.1 Narrow-viewport / Niri split-tile layout & focus-ring contrast polish across all 5 themes
 
 ## Audit 7 (After Round 21)
-- [ ] A7 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+- [x] DONE A7 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 22 — Core Memory, Subprocess & Concurrency Polish
+- [ ] 22.1 Bound PDF Studio preview cache / temp cleanup & Drive downloader browser context shutdown resilience
+- [ ] 22.2 Media Studio `ffprobe` / `ffmpeg` pipe & thread cleanup hardening
+
+## Round 23 — UI Memory Leak Prevention & Tab Lifecycle Smoothness
+- [ ] 23.1 Event listener / timer & lightbox image URL release on WebView cleanup and Studio reset
+
+## Round 24 — Liquid Glass Motion & Visual Consistency Polish
+- [ ] 24.1 Smooth focus/popover elevation & dark-theme hairline border refinements
+
+## Audit 8 (After Round 24)
+- [ ] A8 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
