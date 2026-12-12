@@ -2,6 +2,7 @@
 const $ = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
 const setText = (el, val) => { if (el.textContent !== val) el.textContent = val; };
+const setClass = (el, cls) => { if (el.className !== cls) el.className = cls; };
 const heroEls = new Map();
 const send = (action, data = {}) =>
   window.webkit.messageHandlers.niriBridge.postMessage(JSON.stringify({action, ...data}));
@@ -504,11 +505,14 @@ function renderChannelLock(s) {
   $("#clearChannelLock").disabled = running || !model.chat.target_channel_lock;
   const pill = $("#channelLockPill");
   pill.hidden = !status;
-  pill.title = status?.detail || "";
-  const label = status ? I18N.t("channelLockWaiting") : "";
-  if (pill.textContent !== label) pill.textContent = label;
+  const detail = status?.detail || "";
+  if (pill.title !== detail) pill.title = detail;
+  setText(pill, status ? I18N.t("channelLockWaiting") : "");
 }
+let lastGuardKey = null, lastGuardFeedback = {valid: 0, invalid: []};
 function guardRegexFeedback(keywords) {
+  const cacheKey = keywords.join("\0");
+  if (cacheKey === lastGuardKey) return lastGuardFeedback;
   let valid = 0;
   const invalid = [];
   for (const keyword of keywords) {
@@ -534,7 +538,9 @@ function guardRegexFeedback(keywords) {
       invalid.push(keyword);
     }
   }
-  return {valid, invalid};
+  lastGuardKey = cacheKey;
+  lastGuardFeedback = {valid, invalid};
+  return lastGuardFeedback;
 }
 
 function renderGuard(s) {
@@ -548,14 +554,14 @@ function renderGuard(s) {
   $("#guardKeywords").disabled = running;
   const pill = $("#guardState");
   if (guardStop) {
-    pill.textContent = I18N.t("guardStoppedPill");
-    pill.className = "pill error";
+    setText(pill, I18N.t("guardStoppedPill"));
+    setClass(pill, "pill error");
   } else if (enabled && count > 0) {
-    pill.textContent = I18N.t("guardOn", {n: count});
-    pill.className = "pill ok";
+    setText(pill, I18N.t("guardOn", {n: count}));
+    setClass(pill, "pill ok");
   } else {
-    pill.textContent = I18N.t("guardOff");
-    pill.className = "pill";
+    setText(pill, I18N.t("guardOff"));
+    setClass(pill, "pill");
   }
   const {valid, invalid} = guardRegexFeedback(keywords);
   const regexHint = $("#guardRegexHint");
@@ -565,18 +571,18 @@ function renderGuard(s) {
   ].filter(Boolean).join(" ");
   regexHint.hidden = !feedback;
   regexHint.classList.toggle("error", invalid.length > 0);
-  if (regexHint.textContent !== feedback) regexHint.textContent = feedback;
+  setText(regexHint, feedback);
 
   const alertBox = $("#guardAlert");
   if (guardStop) {
     alertBox.hidden = false;
-    alertBox.textContent = I18N.t("guardStoppedBanner", {
+    setText(alertBox, I18N.t("guardStoppedBanner", {
       keyword: guardStop.keyword || "",
       snippet: guardStop.snippet || "",
-    });
+    }));
   } else {
     alertBox.hidden = true;
-    alertBox.textContent = "";
+    setText(alertBox, "");
   }
 }
 
@@ -643,20 +649,29 @@ function driveProgress(d, separator = "/") {
   return d.queue_total > 1 ? `#${d.queue_index}/${d.queue_total} · ${pages}` : pages;
 }
 function renderDrivePill(d) {
-  $("#drivePill").hidden = !d.running;
-  $("#drivePill").textContent = "Drive · " + driveProgress(d);
+  const pill = $("#drivePill");
+  pill.hidden = !d.running;
+  if (d.running) setText(pill, "Drive · " + driveProgress(d));
 }
+let lastDriveLocked = null;
 function renderDrive(d) {
-  downloading = d.running;
-  $("#drive .hero .pill").textContent = driveStateLabel(d);
-  $("#drive .hero .pill").className = "pill " + (d.running || d.result === "complete" ? "ok" : d.result === "error" ? "error" : "");
-  $("#drive .metrics b").textContent = driveProgress(d, d.queue_total > 1 ? "/" : " / ");
-  $("#stage").textContent = d.stage || I18N.t("driveIdleStage");
-  $("#doc").textContent = d.doc_name || "";
-  $("#drive .track div").style.width = (d.total_pages ? 100 * d.current_page / d.total_pages : 0) + "%";
-  $("#download").textContent = I18N.t(downloading ? "cancel" : "downloadPdf");
-  $("#download").classList.toggle("stop", downloading);
-  for (const el of all("#url,#paste,#drive .options input,#drive .options button")) el.disabled = downloading;
+  downloading = !!d.running;
+  const pill = $("#drive .hero .pill");
+  setText(pill, driveStateLabel(d));
+  setClass(pill, "pill " + (downloading || d.result === "complete" ? "ok" : d.result === "error" ? "error" : ""));
+  setText($("#drive .metrics b"), driveProgress(d, d.queue_total > 1 ? "/" : " / "));
+  setText($("#stage"), d.stage || I18N.t("driveIdleStage"));
+  setText($("#doc"), d.doc_name || "");
+  const track = $("#drive .track div");
+  const width = (d.total_pages ? 100 * d.current_page / d.total_pages : 0) + "%";
+  if (track.style.width !== width) track.style.width = width;
+  const downloadBtn = $("#download");
+  setText(downloadBtn, I18N.t(downloading ? "cancel" : "downloadPdf"));
+  downloadBtn.classList.toggle("stop", downloading);
+  if (lastDriveLocked !== downloading) {
+    lastDriveLocked = downloading;
+    for (const el of all("#url,#paste,#drive .options input,#drive .options button")) el.disabled = downloading;
+  }
 }
 function recent(items) {
   $("#recent").replaceChildren();

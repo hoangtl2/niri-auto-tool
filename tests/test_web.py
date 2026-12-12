@@ -294,6 +294,9 @@ assert.equal(writes, 5);
             self.assertIn(cmd, app)
         ocr = (web / "ocr.js").read_text()
         self.assertIn("const setText =", app)
+        self.assertIn("const setClass =", app)
+        self.assertIn("let lastGuardKey = null", app)
+        self.assertIn("if (lastDriveLocked !== downloading)", app)
         self.assertIn("const heroEls = new Map();", app)
         self.assertIn("if (dirEl.value !== config.save_dir)", ocr)
         for ph in ("vaultSearchPh", "niriSearchPh", "filterPh"):

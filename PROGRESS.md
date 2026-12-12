@@ -104,7 +104,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 19.2 AutoClick `hold` press guard, `stdin=DEVNULL` on `ydotool` & clean `IPCServer.stop()` thread join
 
 ## Round 20 — Frontend Tick Smoothness & Zero-Churn State Diffing
-- [ ] 20.1 Zero-churn DOM updates for `renderDrive`, `renderChannelLock`, and `renderGuard` in `ui/web/app.js`
+- [x] DONE 20.1 Zero-churn DOM updates for `renderDrive`, `renderChannelLock`, and `renderGuard` in `ui/web/app.js`
 
 ## Round 21 — Liquid Glass Micro-Interactions & Responsive Edge Polish
 - [ ] 21.1 Narrow-viewport / Niri split-tile layout & focus-ring contrast polish across all 5 themes
