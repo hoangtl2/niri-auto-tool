@@ -70,7 +70,17 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 12.1 Micro-interactions, theme contrast audit (Matcha Light + dark themes) & reduced-motion polish
 
 ## Audit 4 (After Round 12)
-- [ ] A4 Full audit: RAM/perf check, 10-tab Dock & Liquid Glass polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+- [x] DONE A4 Full audit: RAM/perf check, 10-tab Dock & Liquid Glass polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
 
-## Round 13+ — Continuous Evolution (Cap 4/4 Reached — Zero New Tools, Pure Optimization/Depth/Glass)
-- [ ] Planned dynamically after Audit 4
+## Round 13 — Core Imaging RAM Closure & Dark-Theme OCR Accuracy
+- [ ] 13.1 Explicitly close intermediate PIL images across PDF Studio, Media Studio, and Screen OCR
+- [ ] 13.2 Auto-invert dark-mode screenshots in Screen OCR preprocessing + tests
+
+## Round 14 — Local Drop & Clipboard Vault Memory & Recovery Hardening
+- [ ] 14.1 Clear Local Drop thumb cache on stop, close thumbnail intermediates & harden Vault recovery/templates
+
+## Round 15 — Auto Chat / Drive / Niri Hub Depth & Liquid Glass Polish
+- [ ] 15.1 Edge-case & ergonomics polish across Auto Chat, Drive, Niri Hub & Liquid Glass micro-interactions
+
+## Audit 5 (After Round 15)
+- [ ] A5 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update

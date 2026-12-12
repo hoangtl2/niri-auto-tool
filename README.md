@@ -3,7 +3,7 @@
   <h1>Niri Auto Tool</h1>
   <p>
     <strong>Bộ công cụ desktop gọn nhẹ cho Fedora Linux + Niri (Wayland)</strong><br />
-    Auto Chat trên Vesktop · Auto Click · Tải PDF Drive · PDF Studio · Local Drop · Media Studio · Screen OCR · Kho Clipboard
+    Auto Chat trên Vesktop · Auto Click · Tải PDF Drive · PDF Studio · Local Drop · Media Studio · Screen OCR · Kho Clipboard · Niri Hub
   </p>
   <p>
     <img src="https://img.shields.io/badge/Fedora-Linux-51A2DA?style=flat-square&logo=fedora&logoColor=white" alt="Fedora Linux" />
@@ -28,13 +28,14 @@
 | `Ctrl+6` | **Image / Media Studio** | Nén và chuyển đổi hàng loạt ảnh PNG, JPG, WebP, AVIF, đổi kích thước và xóa EXIF. Cắt và nén video, âm thanh bằng `ffmpeg`. Chuyển kết quả sang Local Drop hoặc PDF Studio bằng một thao tác. |
 | `Ctrl+7` | **Screen OCR & Quick Snip** | Chụp vùng hoặc toàn màn hình trên Wayland bằng `grim` và `slurp`, hoặc lấy ảnh từ clipboard. Nhận dạng tiếng Việt và tiếng Anh bằng `tesseract`, hỗ trợ nhận dạng lại (Re-OCR), lịch sử và chuyển kết quả sang Local Drop, Media Studio hoặc PDF Studio. |
 | `Ctrl+8` | **Clipboard Vault & Snippets** | Lưu lịch sử clipboard cục bộ quyền `0600`, chống trùng lặp, ghim mục quan trọng, lọc khóa bí mật/token, tìm kiếm tiếng Việt không dấu, snippet động (`{date}`, `{time}`), theo dõi clipboard Wayland (`wl-paste --watch`) và đẩy nhanh sang Local Drop. |
+| `Ctrl+9` | **Niri Workspace & Window Hub** | Ảnh chụp nhanh Workspace / Cửa sổ / Màn hình từ Niri IPC, lọc theo tên ứng dụng hoặc tiêu đề, chuyển/đặt tên workspace, Focus / Float / Move / Close cửa sổ, chạy thao tác Niri an toàn (`toggle-overview`, `center-column`, `maximize-column`, `fullscreen-window`) và lưu **Macro Niri** nhanh (chuyển workspace hoặc focus/mở ứng dụng). |
 
 ---
 
 ## Điểm nhấn thiết kế & hiệu năng
 
-- **Liquid Glass UI** với Dock v2 trượt mượt & hiệu ứng mờ mép cuộn, **Command Palette** (`Ctrl+K`), 5 bảng màu, chế độ **Glass / Matte**, hồ sơ và song ngữ **VI / EN**.
-- **Nhẹ RAM & khởi động nhanh** nhờ trì hoãn nạp các thư viện nặng (`PIL`, `playwright`, `websockets`, `zipfile`) tới khi dùng, thumbnail PDF Studio / OCR lưu trên đĩa qua `niri-thumb://`, cập nhật UI theo tab đang mở và tạm ngưng hiệu ứng khi mất focus. Khi bật **Chạy ngầm**, WebKit ngủ đông sau 3 phút mất focus hoặc khi đóng về nền, còn tác vụ nền vẫn chạy.
+- **Liquid Glass UI** với Dock v2 trượt mượt & hiệu ứng mờ mép cuộn, **Command Palette** (`Ctrl+K`), 5 bảng màu tối ưu tương phản (kể cả **Matcha Light** & dialog backdrop), chế độ **Glass / Matte**, CSS layout containment, hồ sơ và song ngữ **VI / EN**.
+- **Nhẹ RAM & khởi động nhanh** nhờ trì hoãn nạp các thư viện nặng (`PIL`, `playwright`, `websockets`, `zipfile`) tới khi dùng, thumbnail PDF Studio / OCR lưu trên đĩa qua `niri-thumb://`, cập nhật & diff DOM theo từng vùng trên tab đang mở, tạm ngưng poll nền rảnh rỗi và tạm ngưng hiệu ứng khi mất focus. Khi bật **Chạy ngầm**, WebKit ngủ đông sau 3 phút mất focus hoặc khi đóng về nền, còn tác vụ nền vẫn chạy.
 - **Chuẩn hệ sinh thái Wayland:** Thông báo trực tiếp qua `org.freedesktop.Notifications` (tương thích `inir-shell`, `mako`, `dunst`, `swaync`) và điều khiển không cần mở cửa sổ qua Unix socket IPC.
 
 ---
@@ -106,10 +107,12 @@ binds {
 
 | Tổ hợp | Thao tác |
 | :--- | :--- |
-| `Ctrl+1` – `Ctrl+8` | Chuyển tab theo thứ tự Auto Chat, Auto Click, Tải Drive, PDF Studio, Local Drop, Media Studio, Screen OCR, Clipboard Vault |
+| `Ctrl+1` – `Ctrl+9` | Chuyển tab theo thứ tự Auto Chat, Auto Click, Tải Drive, PDF Studio, Local Drop, Media Studio, Screen OCR, Clipboard Vault, Niri Hub |
 | `Ctrl+K` | Mở / đóng Command Palette. Dùng `↑` / `↓` để chọn lệnh, `Enter` để chạy, `Esc` để đóng |
-| `Ctrl+Enter` | Tùy tab, bật/tắt Auto Chat, Auto Click hoặc Local Drop, tải hàng đợi Drive, xuất PDF, chạy/hủy tác vụ Media Studio, chụp vùng/hủy Screen OCR, hoặc lưu clipboard vào Vault |
+| `/` / `Esc` | Tập trung nhanh ô tìm kiếm / chọn dải trang trên tab hiện tại (`Vault`, `Niri Hub`, `Logs`, `PDF Studio`); nhấn `Esc` trong ô tìm kiếm để xóa bộ lọc hoặc rời ô |
+| `Ctrl+Enter` | Tùy tab, bật/tắt Auto Chat, Auto Click hoặc Local Drop (hoặc gửi ghi chú / lưu snippet khi đang nhập), tải hàng đợi Drive, xuất PDF, chạy/hủy tác vụ Media Studio, chụp vùng/hủy Screen OCR, lưu clipboard vào Vault, hoặc làm mới Niri Hub |
 | `Space` / Nhấp đúp | Mở nhanh **Quick Preview Lightbox** trong PDF Studio (`←/→`, `L/R`, `S`, `Del`, `Esc`) |
+| `Ctrl+A` / `Delete` | Chọn hoặc bỏ chọn tất cả trang, và xóa các trang đang chọn trong **PDF Studio** |
 | `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` | Hoàn tác / Làm lại trong PDF Studio |
 | `Ctrl+L` | Mở / quay lại từ Nhật ký hoạt động |
 | `Ctrl+Q` | Dừng toàn bộ tác vụ và thoát hẳn |
