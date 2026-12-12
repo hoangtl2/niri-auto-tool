@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import select
+import signal
 import statistics
 import subprocess
 import sys
@@ -110,7 +111,8 @@ def run_job(root, home, job, mode, workers):
     bench_jobs.fixtures(home, job, env)
     initial = disk_size(home)
     cmd = [sys.executable, str(HERE / "bench_jobs.py"), str(root), job, mode, str(workers)]
-    with subprocess.Popen(cmd, env=env, cwd=home, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    with subprocess.Popen(cmd, env=env, cwd=home, start_new_session=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True) as proc:
         try:
             if not select.select([proc.stdout], [], [], 30)[0] or proc.stdout.readline().strip() != "ready":
@@ -136,7 +138,12 @@ def run_job(root, home, job, mode, workers):
             result = json.loads((home / "result.json").read_text())
         finally:
             if proc.poll() is None:
-                proc.kill()
+                # The isolated worker owns its process group, including any
+                # active Poppler or OCR child when the observer is interrupted.
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
     peaks = {"peak_" + k: max(s.get(k, 0) for s in samples)
              for k in ("pss", "uss", "rss", "main", "other", "threads", "fds", "processes", "disk_delta")}
     return dict(**result, **peaks, **usage(samples[0], samples[-1]), samples=len(samples))

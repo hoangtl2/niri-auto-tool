@@ -101,6 +101,8 @@ def run(root, renderer, mode):
             if shown != tab or win.active_view != tab:
                 raise RuntimeError(f"navigation to {tab} failed")
             wait(max(.001, .2 - latency[-1] / 1000))
+            if stress and (i + 1) % 100 == 0:
+                point(f"tab{i + 1}")
         point("switched", latencies=latency)
         wait(1 if smoke else 4.5)
         point("settled")
