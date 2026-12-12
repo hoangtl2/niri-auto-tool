@@ -1518,6 +1518,10 @@ class LocalDropServer:
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid text payload size"})
                             return
                         raw_body = self.rfile.read(total)
+                        if len(raw_body) != total:
+                            self.close_connection = True
+                            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Incomplete payload"})
+                            return
                         try:
                             data = json.loads(raw_body.decode("utf-8"))
                             if not isinstance(data, dict):
@@ -1584,9 +1588,13 @@ class LocalDropServer:
         if httpd is not None:
             try:
                 httpd.shutdown()
-                httpd.server_close()
             except Exception:
                 pass
+            finally:
+                try:
+                    httpd.server_close()
+                except Exception:
+                    pass
             if thread is not None and thread.is_alive():
                 thread.join(timeout=1.5)
             self._emit("stopped", {})

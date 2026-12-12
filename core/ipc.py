@@ -85,6 +85,8 @@ class _Handler(socketserver.StreamRequestHandler):
             args = None
             if command.startswith("{"):
                 packet = json.loads(command)
+                if not isinstance(packet, dict):
+                    raise ValueError("Invalid command packet")
                 command = packet.get("command")
                 args = packet.get("args")
                 if args is not None and (command != "share-drop" or not isinstance(args, list)
@@ -130,6 +132,8 @@ class IPCServer(socketserver.ThreadingUnixStreamServer):
             probe.settimeout(0.5)
             try:
                 probe.connect(str(self.path))
+            except FileNotFoundError:
+                return
             except ConnectionRefusedError:
                 self._unlink_owned(info)
                 return

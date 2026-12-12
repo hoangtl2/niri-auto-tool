@@ -172,3 +172,13 @@ class LocalControl(unittest.TestCase):
     def test_uid_fallback(self):
         with patch.dict(os.environ, XDG_RUNTIME_DIR=""):
             self.assertEqual(socket_path(), Path(f"/tmp/niri-auto-tool-{os.getuid()}.sock"))
+
+    def test_remove_stale_ignores_disappearing_socket(self):
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.bind(str(self.path))
+        with patch("core.ipc.socket.socket") as sock_cls:
+            sock_cls.return_value.__enter__.return_value.connect.side_effect = FileNotFoundError
+            server = IPCServer.__new__(IPCServer)
+            server.path = self.path
+            server._remove_stale()
+            sock_cls.return_value.__enter__.return_value.connect.assert_called_once_with(str(self.path))

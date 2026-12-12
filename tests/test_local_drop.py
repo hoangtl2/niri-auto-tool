@@ -6,6 +6,7 @@ import base64
 import http.cookiejar
 import io
 import json
+import socket
 import tempfile
 import threading
 import unittest
@@ -493,12 +494,34 @@ class LocalDropServerTests(unittest.TestCase):
             finally:
                 conn.close()
 
+        with socket.create_connection((parsed.hostname, parsed.port), timeout=2) as sock:
+            sock.sendall(
+                f"POST /api/text HTTP/1.1\r\nHost: {parsed.netloc}\r\n"
+                f"X-Drop-Token: {self.server.token}\r\n"
+                "Content-Length: 40\r\n\r\n{\"text\":\"cut".encode("utf-8")
+            )
+            sock.shutdown(socket.SHUT_WR)
+            chunks = []
+            while chunk := sock.recv(4096):
+                chunks.append(chunk)
+            reply = b"".join(chunks).decode("utf-8", errors="replace")
+        self.assertIn("400", reply)
+        self.assertIn("Incomplete payload", reply)
+
         self.server.clear_history()
         with opener.open(url, timeout=2) as response:
             self.assertEqual(json.load(response), empty)
         self.server.set_clipboard("Cleared on stop")
         self.server.stop()
         self.assertEqual(self.server.snapshot()["clipboard"], empty)
+
+        # Stopping must still close the listening socket when httpd.shutdown() fails.
+        fake_httpd = Mock()
+        fake_httpd.shutdown.side_effect = RuntimeError("shutdown boom")
+        self.server._httpd = fake_httpd
+        self.server._thread = None
+        self.server.stop()
+        fake_httpd.server_close.assert_called_once()
 
     def _upload(self, opener, name, body):
         request = urllib.request.Request(self.base + "/api/upload", data=body,

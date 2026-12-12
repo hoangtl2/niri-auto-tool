@@ -152,7 +152,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE A10 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
 
 ## Round 31 — IPC, Local Drop & Core Edge-Case Hardening
-- [ ] 31.1 Harden `core/ipc.py` stale-socket race handling & `core/local_drop.py` error/cleanup edge cases
+- [x] DONE 31.1 Harden `core/ipc.py` stale-socket race handling & `core/local_drop.py` error/cleanup edge cases
 - [ ] 31.2 Harden `ui/window.py` hibernation/shutdown edge cases & controller teardown order
 
 ## Round 32 — Frontend Accessibility, Keyboard Navigation & Render Efficiency
