@@ -26,8 +26,8 @@
 | `Ctrl+4` | **PDF Studio** | Kéo thả FLIP, chọn theo dải, Undo/Redo 30 bước, xem nhanh và chèn trang trắng. Xuất ảnh song song, lọc **Clean Scan / Grayscale**, đặt và gỡ mật khẩu bằng `gs`, ghép **N-up (2-in-1 / 4-in-1)**, nhớ thư mục lưu. Hỗ trợ nén, tách, đánh số trang và watermark. |
 | `Ctrl+5` | **Local Drop v3** | Truyền tệp gốc và ghi chú hai chiều qua mã QR trên Wi-Fi hoặc hotspot, không cần Internet. Có ảnh thu nhỏ, đồng bộ clipboard một chạm và mở tệp nhận trong PDF Studio. Hỗ trợ mã PIN và phê duyệt thiết bị trên Wi-Fi công cộng. |
 | `Ctrl+6` | **Image / Media Studio** | Nén và chuyển đổi hàng loạt ảnh PNG, JPG, WebP, AVIF, đổi kích thước và xóa EXIF. Cắt và nén video, âm thanh bằng `ffmpeg`. Chuyển kết quả sang Local Drop hoặc PDF Studio bằng một thao tác. |
-| `Ctrl+7` | **Screen OCR & Quick Snip** | Chụp vùng hoặc toàn màn hình trên Wayland bằng `grim` và `slurp`, hoặc lấy ảnh từ clipboard. Nhận dạng tiếng Việt và tiếng Anh bằng `tesseract`, hỗ trợ nhận dạng lại (Re-OCR), lịch sử và chuyển kết quả sang Local Drop, Media Studio hoặc PDF Studio. |
-| `Ctrl+8` | **Clipboard Vault & Snippets** | Lưu lịch sử clipboard cục bộ quyền `0600`, chống trùng lặp, ghim mục quan trọng, lọc khóa bí mật/token, tìm kiếm tiếng Việt không dấu, snippet động (`{date}`, `{time}`), theo dõi clipboard Wayland (`wl-paste --watch`) và đẩy nhanh sang Local Drop. |
+| `Ctrl+7` | **Screen OCR & Quick Snip** | Chụp vùng hoặc toàn màn hình trên Wayland bằng `grim` và `slurp`, hoặc lấy ảnh từ clipboard. Nhận dạng tiếng Việt và tiếng Anh bằng `tesseract`, tự đảo ngược ảnh nền tối trước khi nhận dạng, hỗ trợ nhận dạng lại (Re-OCR), lịch sử và chuyển kết quả sang Local Drop, Media Studio hoặc PDF Studio. |
+| `Ctrl+8` | **Clipboard Vault & Snippets** | Lưu lịch sử clipboard cục bộ quyền `0600`, chống trùng lặp, ghim mục quan trọng, lọc khóa bí mật/token, tìm kiếm tiếng Việt không dấu, snippet động (`{date}`, `{time}`, `{year}`, `{weekday}`), theo dõi clipboard Wayland (`wl-paste --watch`) và đẩy nhanh sang Local Drop. |
 | `Ctrl+9` | **Niri Workspace & Window Hub** | Ảnh chụp nhanh Workspace / Cửa sổ / Màn hình từ Niri IPC, lọc theo tên ứng dụng hoặc tiêu đề, chuyển/đặt tên workspace, Focus / Float / Move / Close cửa sổ, chạy thao tác Niri an toàn (`toggle-overview`, `center-column`, `maximize-column`, `fullscreen-window`) và lưu **Macro Niri** nhanh (chuyển workspace hoặc focus/mở ứng dụng). |
 
 ---
@@ -35,7 +35,7 @@
 ## Điểm nhấn thiết kế & hiệu năng
 
 - **Liquid Glass UI** với Dock v2 trượt mượt & hiệu ứng mờ mép cuộn, **Command Palette** (`Ctrl+K`), 5 bảng màu tối ưu tương phản (kể cả **Matcha Light** & dialog backdrop), chế độ **Glass / Matte**, CSS layout containment, hồ sơ và song ngữ **VI / EN**.
-- **Nhẹ RAM & khởi động nhanh** nhờ trì hoãn nạp các thư viện nặng (`PIL`, `playwright`, `websockets`, `zipfile`) tới khi dùng, thumbnail PDF Studio / OCR lưu trên đĩa qua `niri-thumb://`, cập nhật & diff DOM theo từng vùng trên tab đang mở, tạm ngưng poll nền rảnh rỗi và tạm ngưng hiệu ứng khi mất focus. Khi bật **Chạy ngầm**, WebKit ngủ đông sau 3 phút mất focus hoặc khi đóng về nền, còn tác vụ nền vẫn chạy.
+- **Nhẹ RAM & khởi động nhanh** nhờ trì hoãn nạp các thư viện nặng (`PIL`, `playwright`, `websockets`, `zipfile`) tới khi dùng, giải phóng tức thì bộ đệm ảnh Pillow qua `contextlib.closing`, thumbnail PDF Studio / OCR lưu trên đĩa qua `niri-thumb://`, cập nhật & diff DOM theo từng vùng trên tab đang mở, tạm ngưng poll nền rảnh rỗi và tạm ngưng hiệu ứng khi mất focus. Khi bật **Chạy ngầm**, WebKit ngủ đông sau 3 phút mất focus hoặc khi đóng về nền, còn tác vụ nền vẫn chạy.
 - **Chuẩn hệ sinh thái Wayland:** Thông báo trực tiếp qua `org.freedesktop.Notifications` (tương thích `inir-shell`, `mako`, `dunst`, `swaync`) và điều khiển không cần mở cửa sổ qua Unix socket IPC.
 
 ---

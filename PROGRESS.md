@@ -83,4 +83,18 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 15.1 Edge-case & ergonomics polish across Auto Chat, Drive, Niri Hub & Liquid Glass micro-interactions
 
 ## Audit 5 (After Round 15)
-- [ ] A5 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+- [x] DONE A5 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 16 — Core Robustness, Drive & Network/CDP Memory Depth
+- [ ] 16.1 Harden Drive PDF page-image handling & PDF Studio corrupted-input/unlock feedback
+- [ ] 16.2 Harden Local Drop HTTP payload bounds & Vesktop CDP reconnect/resource cleanup
+
+## Round 17 — UI Smoothness, State Diffing & Keyboard Ergonomics
+- [ ] 17.1 Zero-churn state diffing & cached DOM updates in `renderHero`, `renderRules` & `ocr` settings
+- [ ] 17.2 Accessibility cues, Help shortcut clarity & Command Palette keyword polish
+
+## Round 18 — Liquid Glass Elevation, Dark-Theme Contrast & Motion Polish
+- [ ] 18.1 Unified Liquid Glass border/elevation contrast across dark themes & reduced-motion polish
+
+## Audit 6 (After Round 18)
+- [ ] A6 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
