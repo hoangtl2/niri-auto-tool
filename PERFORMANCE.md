@@ -31,3 +31,7 @@ desktop sockets found 302 tests. Under socket restrictions 284 passed,
 macro invokes core workspace and window functions directly. Its immediate
 snapshot assertion also races the polling thread. Python compileall, Node
 syntax and whitespace checks passed.
+
+After isolating the macro's actual call sites and awaiting the async response,
+302/302 passed in 25.769 s under the same private Weston setup. This is a
+test isolation fix. No production behavior changed.
