@@ -1,6 +1,5 @@
 """Native application lifecycle and local-only WebKit bridge."""
 
-import gc
 import json
 import shlex
 import threading
@@ -115,6 +114,10 @@ def build_low_memory_webview(message_handler, policy_handler, recover_handler, t
 
 
 class MainWindow(Adw.ApplicationWindow):
+    _sleep_ticket = None
+    _sleep_timeout = 0
+    _session = None
+
     def __init__(self, app):
         super().__init__(application=app, title="Niri Auto Tool")
         self.set_default_size(1220, 800)
@@ -202,6 +205,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._window_active = active
         self.emit("active", active)
         if active:
+            self._cancel_sleep_request()
             self._cancel_idle_hibernate()
             if self.hibernated:
                 self.wake_ui()
@@ -216,10 +220,42 @@ class MainWindow(Adw.ApplicationWindow):
             self.hibernate_ui()
         return False
 
+    def _cancel_sleep_request(self):
+        self._sleep_ticket = None
+        if self._sleep_timeout:
+            GLib.source_remove(self._sleep_timeout)
+            self._sleep_timeout = 0
+
+    def _retry_sleep(self):
+        self._sleep_timeout = 0
+        self._sleep_ticket = None
+        if not self.closing and self.cfg.background and not self.is_active():
+            self._cancel_idle_hibernate()
+            self._idle_hibernate = GLib.timeout_add_seconds(IDLE_HIBERNATE_SECONDS, self._hibernate_if_idle)
+        return False
+
     def hibernate_ui(self):
         self._cancel_idle_hibernate()
-        if self.hibernated or self.closing:
+        if self.hibernated or self.closing or self._sleep_ticket:
             return
+        if not self.ready or self._session is not None or self.studio.operation == "load":
+            self._retry_sleep()
+            return
+        # Keep the live view until it has acknowledged all transient edits.
+        self._sleep_ticket = uuid4().hex
+        self._sleep_timeout = GLib.timeout_add_seconds(5, self._retry_sleep)
+        self.emit("suspend", self._sleep_ticket)
+
+    def _suspended(self, data):
+        if not self._sleep_ticket or data.get("ticket") != self._sleep_ticket:
+            return
+        self._cancel_sleep_request()
+        session = data.get("session")
+        if (not isinstance(session, dict) or not isinstance(session.get("current"), str)
+                or self.studio.operation == "load"):
+            self._retry_sleep()
+            return
+        self._session = session
         self._last_state = None
         self.studio.close_preview()
         self.hibernated = True
@@ -243,9 +279,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._web_context = None
         self._network_session = None
         self._user_content_manager = None
-        gc.collect()
 
     def wake_ui(self):
+        self._cancel_sleep_request()
         self._cancel_idle_hibernate()
         if self.closing:
             return
@@ -263,8 +299,9 @@ class MainWindow(Adw.ApplicationWindow):
         return en if self.cfg.lang == "en" else vi
 
     def recover(self, view, reason):
-        self.ready = False
         if not self.closing and not self.hibernated and view is self.web:
+            self._cancel_sleep_request()
+            self.ready = False
             view.load_uri(INDEX)
 
     def policy(self, view, decision, kind):
@@ -305,7 +342,12 @@ class MainWindow(Adw.ApplicationWindow):
 
     def message(self, manager, value):
         if self.web is not None and self.web.get_uri() == INDEX:
-            GLib.idle_add(self.handle, value.to_string())
+            GLib.idle_add(self._deliver_message, manager, value.to_string())
+
+    def _deliver_message(self, manager, raw):
+        if manager is self._user_content_manager and not self.closing and not self.hibernated:
+            self.handle(raw)
+        return False
 
     def handle(self, raw):
         if self.closing:
@@ -314,22 +356,28 @@ class MainWindow(Adw.ApplicationWindow):
         try:
             data = raw if isinstance(raw, dict) else json.loads(raw)
             action = data["action"]
+            if action == "restored":
+                self._session = None
+                return False
+            if action == "suspended":
+                self._suspended(data)
+                return False
             if action in ("ready", "init"):
                 self.studio.close_preview()
-                self.active_view = "chat"
+                session = self._session
+                self.active_view = session["current"] if session else "chat"
                 self._last_state = None
                 self.ready = True
                 self.emit("active", bool(self.is_active()))
                 self.studio.send("directory", str(self.studio.directory))
                 payload = self.studio.restore_payload()
-                # A fresh WebView has no undo stack referencing hidden sources.
-                obsolete = self.studio.sources.keys() - {page["id"] for page in payload}
-                if obsolete:
-                    self.studio.handle({"action": "pdf_release", "ids": obsolete})
-                if payload:
-                    self.studio.send("append", payload)
-                if self.studio.operation:
-                    self.studio.send("start", self.studio.operation)
+                if not session:
+                    # A fresh view after a crash has no undo references.
+                    obsolete = self.studio.sources.keys() - {page["id"] for page in payload}
+                    if obsolete:
+                        self.studio.handle({"action": "pdf_release", "ids": obsolete})
+                    if payload:
+                        self.studio.send("append", payload)
                 self.form()
                 self.emit("history", list(self.logs))
                 self.drop.push_state(show=self._show_drop_on_ready)
@@ -337,8 +385,15 @@ class MainWindow(Adw.ApplicationWindow):
                 self.ocr.push_state()
                 self.vault.push_state()
                 self.niri_hub.push_state()
+                if session:
+                    self.emit("restore", dict(session=session, pages=payload, showDrop=self._show_drop_on_ready))
+                if self.studio.operation:
+                    self.studio.send("start", self.studio.operation)
+                elif session and self.studio.result:
+                    self.studio.send("complete", self.studio.result)
                 self._show_drop_on_ready = False
-                self.refresh()
+                if not session:  # restore navigates, which already triggers refresh
+                    self.refresh()
                 if self.busy():
                     self._ensure_tick()
             elif action == "view":
@@ -392,6 +447,7 @@ class MainWindow(Adw.ApplicationWindow):
                     self.vault.apply_settings()
                 if data["key"] == "background" and not self.cfg.background:
                     self._cancel_idle_hibernate()
+                    self._cancel_sleep_request()
                 if data["key"] == "messages":
                     self.emit("preview", [data.get("id"), preview(data["value"])])
                 if data["key"] in ("glass", "theme"):
@@ -931,6 +987,8 @@ class MainWindow(Adw.ApplicationWindow):
             raise
 
     def shutdown(self):
+        self._cancel_sleep_request()
+        self._session = None
         self._cancel_idle_hibernate()
         if self.closing:
             return

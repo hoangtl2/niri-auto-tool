@@ -206,10 +206,10 @@ MODE: AUTONOMOUS_PERFORMANCE_ENGINEERING
 TARGET_BRANCH: perf/v2.1-performance-efficiency
 TOTAL_PHASES: 14
 CURRENT_PHASE: 3
-CURRENT_TASK: 3.1
-LAST_COMPLETED_TASK: 2.2
-LAST_VERIFIED_PUSH: 10e0a8404f80073616612c17167639513de0762e
-PENDING_TASKS: 3.1 and remaining unchecked items below
+CURRENT_TASK: 3.2
+LAST_COMPLETED_TASK: 3.1
+LAST_VERIFIED_PUSH: a47079e3202c354a7f054ffbaaa62a69e250911c
+PENDING_TASKS: 3.2 and remaining unchecked items below
 KNOWN_BLOCKERS: native GPU qualification pending, see PERFORMANCE.md
 ```
 
@@ -227,8 +227,8 @@ Git history and the remote ref take precedence over the last recorded push.
 - [x] A1 Baseline and measurement audit. Reviewed 637169e..f81424b and harness changes. Added 100-switch checkpoints before the 75 s timeout and scoped interrupted job cleanup to its process group. Weston 305/305 incl. VI/EN, motion, IPC and cancellation. Python/JS and diff clean. Smoke PDF/OCR outputs verified. Synthetic profiles only, no app, config, UI or runtime dependency change.
 - [x] 2.1 Compare native GTK renderers and WebKit acceleration over alternating runs. PERFORMANCE.md records 5 × 6 native Weston runs, 810 switches, 30 wakes and 3/3 sampler tests. Cairo+NEVER lowered idle PSS 47.8%, CPU during navigation 62.8%. Vulkan fell back to GL. No native Niri conclusion.
 - [x] 2.2 Opt-in pre-GTK selection, environment precedence, fallback and visual checks. niri_auto_tool/cli.py, rendering.py and ui/window.py. 5/5 policy tests and scripts/check_ui.py launch checks passed. Twenty Weston renders, matching alpha. Low-memory is opt-in with restart. See PERFORMANCE.md.
-- [~] 3.1 Preserve drafts, navigation and Studio history across safe suspension.
-- [ ] 3.2 Verify automatic and explicit transitions, teardown, callbacks and workers.
+- [x] 3.1 Preserve drafts, navigation and Studio history across safe suspension. ui/window.py and web modules now wait for in-memory session data. scripts/check_ui.py on both renderers restored Chat timing/JSON/name, selected Studio tab, deleted page, selection, rotation and Undo/Redo. Password veto passed. tests/test_web.py 40 passed + display test skipped locally, Studio Node test passed. Dialogs and unsafe edits keep the WebView alive.
+- [~] 3.2 Verify automatic and explicit transitions, teardown, callbacks and workers.
 - [ ] A2 Rendering and lifecycle audit.
 - [ ] 4.1 Shared adaptive memory and CPU budget with cancellation and fairness.
 - [ ] 4.2 Integrate bounded heavy work, previews and worker limits.

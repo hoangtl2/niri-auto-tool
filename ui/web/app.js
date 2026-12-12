@@ -466,7 +466,8 @@ function planTimes() {
   return {start: stamp("#planStart"), end: stamp("#planEnd")};
 }
 const planAction = (op, extra = {}) => send("chat_plan", {op, ...extra});
-function hideTimeline() { $("#planResults").hidden = true; }
+let timelineRows;
+function hideTimeline() { timelineRows = null; $("#planResults").hidden = true; }
 $("#chat").addEventListener("input", hideTimeline);
 $("#planClear").onclick = () => {
   $("#planStart").value = $("#planEnd").value = "";
@@ -496,6 +497,7 @@ function setupPlan(data) {
   }
 }
 function showTimeline(rows) {
+  timelineRows = rows;
   $("#planTimeline").replaceChildren(...rows.map(row => {
     const li = document.createElement("li");
     const at = document.createElement("time"), name = document.createElement("strong");
@@ -806,6 +808,68 @@ function flushDriveDetails() {
     recent(model.gdrive.recent_downloads);
   }
 }
+// Only transient controls belong here. Native settings, queues, counters and
+// results arrive through the normal ready handshake. Never copy passwords.
+const sessionFields = [
+  "planStart", "planEnd", "planSource", "planTemplates", "planName", "planRaw",
+  "url", "filename", "drivePageRange", "pageRange", "pdfName", "splitSize",
+  "pdfPageNumbers", "pdfWatermark", "pdfFolder", "dropTextInput",
+  "mediaStart", "mediaEnd", "mediaMute", "vaultSearch", "vaultSnippetTitle",
+  "vaultSnippetTag", "vaultSnippetBody", "niriWsName", "niriSearch",
+  "niriMacroName", "niriMacroWs", "niriMacroApp", "niriMacroCmd", "filter",
+];
+const editedFields = new WeakSet();
+document.addEventListener("input", event => editedFields.add(event.target));
+function suspendSession() {
+  // Inactive tools may not have populated their required inputs yet.
+  if (!model || movingRule || $("dialog[open], [aria-invalid=true]") ||
+      all("input:invalid").some(input => editedFields.has(input))) return null;
+  const studio = pdfStudio.suspend();
+  if (!studio) return null;
+  const fields = {};
+  for (const id of sessionFields) {
+    const input = document.getElementById(id);
+    fields[id] = input.type === "checkbox" ? input.checked : input.value;
+  }
+  const scroll = {};
+  for (const node of all("[id], main, .glass-dock")) {
+    if (node.scrollTop || node.scrollLeft)
+      scroll[node.id || (node === dock ? "dock" : "main")] = [node.scrollLeft, node.scrollTop];
+  }
+  return {
+    current, previous, fields, scroll, studio, library: $("#chatPlan details").open,
+    timeline: $("#planResults").hidden ? null : timelineRows,
+    vault: clipboardVault.suspend(), niri: niriHub.suspend(),
+    media: mediaStudio.suspend(), ocr: screenOcr.suspend(),
+  };
+}
+
+function restoreSession({session, pages, showDrop}) {
+  pdfStudio.restore(session.studio, pages);
+  for (const id of sessionFields) {
+    const input = document.getElementById(id);
+    if (input.type === "checkbox") input.checked = session.fields[id];
+    else input.value = session.fields[id];
+  }
+  $("#chatPlan details").open = session.library;
+  if (session.timeline) showTimeline(session.timeline);
+  if ($("#url").value) $("#url").oninput();
+  clipboardVault.restore(session.vault);
+  niriHub.restore(session.niri);
+  mediaStudio.restore(session.media);
+  screenOcr.restore(session.ocr);
+  navigate(showDrop ? "drop" : session.current);
+  previous = session.previous;
+  send("restored");
+  if (!showDrop) requestAnimationFrame(() => {
+    if (current !== session.current) return;
+    for (const [id, [x, y]] of Object.entries(session.scroll)) {
+      const node = id === "dock" ? dock : id === "main" ? $("main") : document.getElementById(id);
+      node?.scrollTo(x, y);
+    }
+  });
+}
+
 function form(data) {
   if (model && model.active !== data.active) {
     $("#planClear").click();
@@ -1196,6 +1260,8 @@ window.addEventListener("pagehide", () => {
   pdfStudio.stopMotion();
 });
 window.receive = (event, data) => {
+  if (event === "suspend") return send("suspended", {ticket: data, session: suspendSession()});
+  if (event === "restore") return restoreSession(data);
   if (event === "active") setWindowActive(data);
   if (event === "studio") pdfStudio.receive(...data);
   if (event === "drop_transfer") localDrop.receiveTransfer(data);

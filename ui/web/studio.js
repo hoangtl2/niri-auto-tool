@@ -1081,7 +1081,43 @@ function createStudio(send, navigate) {
     }
   }
 
+  // History stores logical cards. Keep one immutable descriptor per key,
+  // never repeated thumbnail data or DOM nodes in the suspension payload.
+  function suspend() {
+    if (drag || settling || pdfPassword.value || unlockPassword.value) return null;
+    const descriptors = new Map();
+    const pack = layout => layout.map(({rotation, selected, ...card}) => {
+      descriptors.set(card.key, card);
+      return [card.key, rotation, selected];
+    });
+    return {
+      keys: pages.map(p => p.key), seq, anchorIndex, options, unlockSource,
+      undo: undoStack.map(pack), redo: redoStack.map(pack),
+      cards: Object.fromEntries(descriptors),
+    };
+  }
+
+  function restore(state, current) {
+    const unpack = layout => layout.map(([key, rotation, selected]) =>
+      ({...state.cards[key], rotation, selected}));
+    seq = state.seq;
+    anchorIndex = state.anchorIndex;
+    undoStack.push(...state.undo.map(unpack));
+    redoStack.push(...state.redo.map(unpack));
+    current.forEach((page, i) => pages.push({...page, key: state.keys[i] || "k" + (++seq)}));
+    for (const group of document.querySelectorAll("#studio [data-option]")) {
+      const key = group.dataset.option;
+      const match = [...group.children].find(button =>
+        (key === "dpi" ? button.textContent : button.value) === String(state.options[key]));
+      match?.click();
+    }
+    unlockSource = state.unlockSource;
+    renderPasswordControls();
+    render();
+  }
+
   return {
+    suspend, restore,
     receive,
     refreshI18n,
     undo,

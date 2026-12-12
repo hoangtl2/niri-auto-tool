@@ -7,7 +7,7 @@ function createMediaStudio(send, navigate, isVisible) {
   const source = byId("mediaSource");
   let snapshot;
   let dirty = false;
-  let mode = "images";
+  let mode = "images", restoredSource;
   let renderedQueue, renderedResult, renderedSettings;
   const actions = {
     mediaAdd: "media_pick_files", mediaClear: "media_clear",
@@ -55,7 +55,8 @@ function createMediaStudio(send, navigate, isVisible) {
   }
 
   function renderQueue(items) {
-    const selected = source.value;
+    const selected = restoredSource || source.value;
+    restoredSource = null;
     source.replaceChildren(...items.filter(item => item.kind !== "image").map(item => {
       const option = document.createElement("option");
       option.value = item.id;
@@ -200,6 +201,13 @@ function createMediaStudio(send, navigate, isVisible) {
   };
 
   return {
+    suspend: () => ({mode, source: restoredSource || source.value}),
+    restore(state) {
+      mode = state.mode;
+      restoredSource = state.source;
+      renderedQueue = undefined;
+      dirty = true;
+    },
     receive(data) {
       snapshot = data;
       dirty = true;

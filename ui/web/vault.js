@@ -277,6 +277,13 @@ function createClipboardVault(send, navigate, isVisible) {
   }
 
   return {
+    suspend: () => ({editingSnippetId, filterMode}),
+    restore(state) {
+      ({editingSnippetId, filterMode} = state);
+      setHidden(byId("vaultSnippetCancel"), !editingSnippetId);
+      setText(byId("vaultSnippetSave"), I18N.t(editingSnippetId ? "vaultUpdateSnippet" : "vaultAddSnippet"));
+      dirty = true;
+    },
     receive(data) {
       snapshot = data;
       dirty = true;

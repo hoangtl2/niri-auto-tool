@@ -82,6 +82,54 @@ def check(home, output):
                     raise AssertionError(info)
                 capture(f"theme-{theme}-{'glass' if glass else 'solid'}")
 
+
+        # Exercise transient data that never belongs in the user's config.
+        js("""
+          document.getElementById('planName').value = 'Test α';
+          document.getElementById('planRaw').value = '{"draft":true}';
+          document.getElementById('planStart').value = '2030-01-02T13:40';
+          document.getElementById('planEnd').value = '2030-01-02T14:30';
+          document.querySelector('[data-view="studio"]').click();
+          document.getElementById('addBlankPage').click()
+        """)
+        wait(5, lambda: len(win.studio.layout) == 1)
+        wait(.5)
+        js("""
+          document.getElementById('selectAll').click();
+          document.getElementById('rotateSelectedRight').click();
+          document.getElementById('deleteSelected').click()
+        """)
+        wait(5, lambda: not win.studio.layout)
+        wait(.5)
+        win.set_visible(False)
+        win.hibernate_ui()
+        wait(10, lambda: win.hibernated and win.web is None)
+        if not win.studio.sources or win.poll or win.timer:
+            raise AssertionError("lost hidden page or retained UI timer")
+        win.get_application().activate()
+        wait(10, lambda: win.ready and win._session is None)
+        wait(.4)
+        if js("document.querySelector('article:not([hidden])').id") != "studio":
+            raise AssertionError("tab was not restored")
+        js("document.getElementById('emptyUndo').click()")
+        wait(3, lambda: len(win.studio.layout) == 1)
+        page = win.studio.layout[0]
+        if not page["selected"] or page["rotation"] != 90:
+            raise AssertionError("selection or rotation lost")
+        capture("studio-restored")
+        js("document.getElementById('redoPages').click()")
+        wait(3, lambda: not win.studio.layout)
+        drafts = json.loads(js("""JSON.stringify(['planName','planRaw','planStart','planEnd'].map(
+          id => document.getElementById(id).value))"""))
+        if drafts != ["Test α", '{"draft":true}', "2030-01-02T13:40", "2030-01-02T14:30"]:
+            raise AssertionError("chat drafts lost")
+        js("document.getElementById('pdfPassword').value = 'synthetic'")
+        win.set_visible(False)
+        win.hibernate_ui()
+        wait(3, lambda: win._sleep_ticket is None)
+        if win.hibernated or js("document.getElementById('pdfPassword').value") != "synthetic":
+            raise AssertionError("unsafe suspension")
+
     def start():
         app = Gio.Application.get_default()
         win = getattr(app, "win", None)
