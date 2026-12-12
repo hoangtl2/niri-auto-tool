@@ -129,6 +129,7 @@ class LocalControl(unittest.TestCase):
             self.assertEqual(self.read_status(), status())
         finally:
             server.stop()
+        self.assertFalse(server.thread.is_alive())
         self.assertFalse(self.path.exists())
         self.assertEqual(self.read_status(), status())
         with self.assertRaises(OSError):
@@ -151,6 +152,8 @@ class LocalControl(unittest.TestCase):
         self.addCleanup(server.stop)
         self.assertEqual(main(["--toggle-drop"]), 0)
         self.assertEqual(calls[-1], ("toggle-drop", None))
+        self.assertEqual(main(["--ocr-snip"]), 0)
+        self.assertEqual(calls[-1], ("ocr-snip", None))
         paths = ["./Tài liệu.pdf", "a file.txt"]
         self.assertEqual(main(["--share-drop", *paths]), 0)
         self.assertEqual(calls[-1], ("share-drop", [str(Path(p).resolve()) for p in paths]))
@@ -169,3 +172,13 @@ class LocalControl(unittest.TestCase):
     def test_uid_fallback(self):
         with patch.dict(os.environ, XDG_RUNTIME_DIR=""):
             self.assertEqual(socket_path(), Path(f"/tmp/niri-auto-tool-{os.getuid()}.sock"))
+
+    def test_remove_stale_ignores_disappearing_socket(self):
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.bind(str(self.path))
+        with patch("core.ipc.socket.socket") as sock_cls:
+            sock_cls.return_value.__enter__.return_value.connect.side_effect = FileNotFoundError
+            server = IPCServer.__new__(IPCServer)
+            server.path = self.path
+            server._remove_stale()
+            sock_cls.return_value.__enter__.return_value.connect.assert_called_once_with(str(self.path))

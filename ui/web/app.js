@@ -1,10 +1,29 @@
 "use strict";
 const $ = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
-const send = (action, data = {}) =>
+const setText = (el, val) => { if (el.textContent !== val) el.textContent = val; };
+const setClass = (el, cls) => { if (el.className !== cls) el.className = cls; };
+const setHidden = (el, hidden) => { const next = Boolean(hidden); if (el.hidden !== next) el.hidden = next; };
+const setDisabled = (el, disabled) => { const next = Boolean(disabled); if (el.disabled !== next) el.disabled = next; };
+const heroEls = new Map();
+function send(action, data = {}) {
+  const launching = action === "toggle" && data.key === "chat" && !lastState?.chat.running;
+  if (launching || (action === "chat_plan" && data.op === "preview")) {
+    const invalid = $("#chat input:invalid");
+    if (invalid) {
+      invalid.reportValidity();
+      return;
+    }
+    data = {...data, ...planTimes()};
+  }
   window.webkit.messageHandlers.niriBridge.postMessage(JSON.stringify({action, ...data}));
+}
 const icons = {
   studio: "M5 2h9l5 5v15H5ZM14 2v6h5M8 13h8M8 17h5",
+  media: "M3 4h18v16H3ZM3 16l5-5 4 4 3-3 6 6M17 8h.01",
+  ocr: "M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5m4-7h10M7 12h10m-10 3h7",
+  vault: "M9 4h6M9 4a2 2 0 0 0-2 2v1h10V6a2 2 0 0 0-2-2M7 6H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2M9 12h6M9 16h4",
+  niri: "M3 4h8v7H3ZM13 4h8v7h-8ZM3 13h8v7H3ZM13 13h8v7h-8Z",
   drive: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   chat: "M4 4h16v13H9l-5 4Z M8 9h8 M8 13h5",
   mouse: "M5 9a7 7 0 0 1 14 0v6a7 7 0 0 1-14 0Z M12 3v6",
@@ -21,9 +40,13 @@ const icons = {
   power: "M12 2v10M6 5a9 9 0 1 0 12 0",
   plus: "M12 5v14M5 12h14",
   close: "M18 6 6 18M6 6l12 12",
+  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM20 20l-3.5-3.5",
 };
-let current = "chat", previous = "chat", model, operation, toast, lastState = null, fileIdRaw = null;
+let current = "chat", previous = "chat", model, operation, toast, lastState = null, fileIdRaw;
 let historyItems = [];
+let logVersion = 0, renderedLogVersion = -1, renderedLogFilter, renderedLogLang;
+let logFilterTimer = null;
+let driveRecentDirty = false, studioLanguageDirty = false;
 const fields = {
   click: [
     ["interval_ms", "clickIntervalMs", 10, 60000],
@@ -36,7 +59,7 @@ const fields = {
 for (const key of ["chat", "click"]) {
   const chat = key === "chat";
   const box = $("#" + key + " .hero .hero-main");
-  box.innerHTML = `
+  box.insertAdjacentHTML("afterbegin", `
     <div class="hero-left">
       <div class="title-row">
         <h2 data-i18n="${chat ? "autoChatTitle" : "autoClickTitle"}"></h2>
@@ -48,26 +71,64 @@ for (const key of ["chat", "click"]) {
         <div class="metric-sep" aria-hidden="true"></div>
         <div class="metric-item"><b class="timer">00:00</b><span class="caption" data-i18n="timeLabel"></span></div>
       </div>
-    </div>
-    <div class="hero-actions">
-      ${chat ? '<label class="hero-limit"><span data-i18n="autoStopMin"></span><input data-field="chat.max_duration_min" type="number" min="0" max="1000000"></label>' : ""}
-      <button class="primary"></button>
-    </div>`;
+    </div>`);
   box.querySelector("button.primary").onclick = () => send("toggle", {key});
   if (chat) continue;
   const speeds = [50, 100, 250, 500];
+  const quickKeys = ["space", "enter", "e", "f", "1", "2", "tab", "up", "down"];
   $("#" + key + "Settings").innerHTML = `
     <h3><i data-icon="pulse"></i><span data-i18n="clickSettings"></span><small data-i18n="unlimitedHint"></small></h3>
-    <div class="choices">
-      <button data-mouse="left" data-i18n="btnLeft"></button>
-      <button data-mouse="right" data-i18n="btnRight"></button>
-      <button data-mouse="middle" data-i18n="btnMiddle"></button>
+    <div>
+      <div class="choices" role="group" data-i18n-aria="clickModeLabel">
+        <button type="button" data-click-mode="single" data-i18n="clickModeSingle"></button>
+        <button type="button" data-click-mode="double" data-i18n="clickModeDouble"></button>
+        <button type="button" data-click-mode="hold" data-i18n="clickModeHold"></button>
+        <button type="button" data-click-mode="key" data-i18n="clickModeKey"></button>
+      </div>
     </div>
+    <div id="clickMouseChoices" class="choices" role="group" data-i18n-aria="clickMouseLabel">
+      <button type="button" data-mouse="left" data-i18n="btnLeft"></button>
+      <button type="button" data-mouse="right" data-i18n="btnRight"></button>
+      <button type="button" data-mouse="middle" data-i18n="btnMiddle"></button>
+    </div>
+    <section id="clickKeySettings" class="click-key-settings" aria-labelledby="clickKeyLabel" hidden>
+      <label for="clickKeyName" id="clickKeyLabel" data-i18n="clickKeyLabel"></label>
+      <div class="click-key-chips" role="group" data-i18n-aria="clickKeyPresets">
+        ${quickKeys.map(name => `<button type="button" data-click-key="${name}">${name}</button>`).join("")}
+      </div>
+      <input id="clickKeyName" type="text" data-field="click.key_name" data-i18n-ph="clickKeyPh"
+             autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="clickKeyError">
+      <p id="clickKeyError" class="error" role="status" data-i18n="clickKeyInvalid" hidden></p>
+    </section>
     <div class="choices">${speeds.map(n => `<button data-speed="${key}" value="${n}">${n}ms</button>`).join("")}</div>
     <div class="fields">${fields[key].map(([name, i18nKey, min, max]) =>
-      `<label><span data-i18n="${i18nKey}"></span><input type="number" required data-field="${key}.${name}" min="${min}" max="${max}" step="1"></label>`).join("")}</div>
+      `<label><span data-i18n="${i18nKey}"></span><input type="number" required data-field="${key}.${name}" min="${min}" max="${max}" step="1"></label>`).join("")}
+      <label id="clickHoldDuration" hidden><span data-i18n="clickHoldMs"></span>
+        <input type="number" required data-field="click.hold_duration_ms" min="20" max="10000" step="1">
+      </label>
+    </div>
+    <section class="window-lock" aria-labelledby="windowLockTitle">
+      <div class="window-lock-row">
+        <h4 id="windowLockTitle"><i data-icon="shield"></i><span data-i18n="windowLockTitle"></span></h4>
+        <label class="switch-row">
+          <input type="checkbox" role="switch" data-field="click.window_lock_enabled">
+          <span data-i18n="windowLockToggle"></span>
+        </label>
+      </div>
+      <div class="window-lock-row">
+        <input type="text" data-field="click.window_lock_app_id" maxlength="120"
+               data-i18n-ph="windowLockPh" data-i18n-aria="windowLockTarget">
+        <button id="scanNiriWindows" type="button" aria-controls="niriWindowsList" data-i18n="scanWindows"></button>
+      </div>
+      <div role="status">
+        <p id="niriWindowsScanning" class="window-lock-status" data-i18n="scanningWindows" hidden></p>
+        <p id="niriWindowsEmpty" class="window-lock-status" data-i18n="noWindowsFound" hidden></p>
+      </div>
+      <div id="niriWindowsList" class="niri-window-chips" hidden></div>
+    </section>
     `;
 }
+$("#chatPause").onclick = () => send("pause_chat");
 function renderIcons(root = document) {
   for (const icon of root.querySelectorAll("i[data-icon]")) {
     const path = icons[icon.dataset.icon];
@@ -76,38 +137,185 @@ function renderIcons(root = document) {
   }
 }
 renderIcons(document);
+const dock = $(".glass-dock");
+const dockIndicator = $(".dock-indicator");
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+function updateDockScrollFade() {
+  const overflow = dock.scrollWidth - dock.clientWidth;
+  const left = dock.scrollLeft;
+  dock.toggleAttribute("data-fade-left", overflow > 0 && left > 0.5);
+  dock.toggleAttribute("data-fade-right", overflow > 0 && overflow - left > 0.5);
+}
+
+function updateDockIndicator(immediate = false) {
+  if (!immediate) scheduleDockUpdate();
+  const active = dock.querySelector("button.active");
+  if (!active) {
+    dock.classList.remove("has-indicator");
+    return;
+  }
+
+  const x = active.offsetLeft;
+  const width = active.offsetWidth;
+  const instant = immediate || !dock.classList.contains("has-indicator");
+  dockIndicator.classList.toggle("instant", instant);
+  dockIndicator.style.transform = `translate3d(${x}px, 0, 0)`;
+  dockIndicator.style.width = `${width}px`;
+  dock.classList.add("has-indicator");
+  if (instant) {
+    dockIndicator.getBoundingClientRect();
+    dockIndicator.classList.remove("instant");
+  }
+
+  const padding = parseFloat(getComputedStyle(dock).paddingInlineStart);
+  const start = dock.scrollLeft + padding;
+  const end = dock.scrollLeft + dock.clientWidth - padding;
+  if (x >= start && x + width <= end) return;
+
+  const left = x < start || width > end - start ? x - padding : x + width - dock.clientWidth + padding;
+  const still = instant || reducedMotion.matches || document.body.classList.contains("window-blurred");
+  dock.scrollTo({left, behavior: still ? "auto" : "smooth"});
+}
+
+let dockUpdatePending = false;
+let dockUpdateRaf = 0;
+let dockIndicatorDirty = false;
+function scheduleDockUpdate() {
+  if (dockUpdatePending) return;
+  dockUpdatePending = true;
+  dockUpdateRaf = requestAnimationFrame(() => {
+    dockUpdatePending = false;
+    dockUpdateRaf = 0;
+    if (dockIndicatorDirty) {
+      dockIndicatorDirty = false;
+      updateDockIndicator(true);
+    }
+    updateDockScrollFade();
+  });
+}
+
+function scheduleDockIndicatorUpdate() {
+  dockIndicatorDirty = true;
+  scheduleDockUpdate();
+}
+
+window.addEventListener("resize", scheduleDockIndicatorUpdate);
+const dockResizeObserver = typeof ResizeObserver !== "undefined"
+  ? new ResizeObserver(scheduleDockIndicatorUpdate) : null;
+if (dockResizeObserver) dockResizeObserver.observe(dock);
+dock.addEventListener("scroll", scheduleDockUpdate, {passive: true});
+dock.addEventListener("wheel", e => {
+  if (e.ctrlKey || e.metaKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? dock.clientWidth : 1;
+  const left = Math.max(0, Math.min(dock.scrollWidth - dock.clientWidth, dock.scrollLeft + e.deltaY * unit));
+  if (left === dock.scrollLeft) return;
+  e.preventDefault();
+  dock.scrollLeft = left;
+}, {passive: false});
+
 function navigate(view) {
   if (current !== "log") previous = current;
   current = view;
   send("view", {view});
-  if (view === "log") logs();
   for (const tab of all("article")) tab.hidden = tab.id !== view;
   for (const b of all("[data-view]")) b.classList.toggle("active", b.dataset.view === view);
+  updateDockIndicator();
+  if (lastState && model) render(lastState);
+  if (view === "drop") localDrop.flush();
+  if (view === "media") mediaStudio.flush();
+  if (view === "ocr") screenOcr.flush();
+  if (view === "vault") clipboardVault.flush();
+  if (view === "niri") niriHub.flush();
+  if (view === "drive") flushDriveDetails();
+  if (view === "studio") flushStudioLanguage();
+  if (view === "log") {
+    logs();
+    $('[data-view="log"]').classList.remove("unread");
+  }
   $("main").scrollTop = 0;
-  if (view === "log") $('[data-view="log"]').classList.remove("unread");
 }
 for (const b of all("[data-view]")) b.onclick = () => navigate(b.dataset.view);
-for (const id of ["restart", "check", "clear", "setup", "quit", "close"]) {
+for (const id of ["restart", "check", "setup", "quit", "close"]) {
   $("#" + id).onclick = () => send(id);
 }
 $("#backendCheck").onclick = () => send("backend");
 $("#testNotify").onclick = () => send("test_notify");
+const channelLockInput = $("#channelLock");
+const windowLockInput = $('[data-field="click.window_lock_app_id"]');
+const windowLockToggle = $('[data-field="click.window_lock_enabled"]');
+const clickKeyInput = $("#clickKeyName");
+const clickKeyError = $("#clickKeyError");
+const scanNiriWindows = $("#scanNiriWindows");
+const niriWindowsList = $("#niriWindowsList");
+scanNiriWindows.onclick = () => {
+  scanNiriWindows.disabled = true;
+  niriWindowsList.hidden = true;
+  $("#niriWindowsEmpty").hidden = true;
+  $("#niriWindowsScanning").hidden = false;
+  send("list_niri_windows");
+};
+function renderNiriWindows(windows) {
+  const chips = [];
+  for (const {app_id, title, is_focused} of windows) {
+    const target = app_id.trim() || title.trim();
+    if (!target) continue;
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.textContent = target;
+    chip.title = title || target;
+    chip.classList.toggle("focused", is_focused);
+    chip.onclick = () => {
+      edit("click", "window_lock_app_id", target);
+      windowLockInput.value = model.click.window_lock_app_id;
+      windowLockToggle.checked = true;
+      windowLockToggle.oninput();
+    };
+    chips.push(chip);
+  }
+  niriWindowsList.replaceChildren(...chips);
+  niriWindowsList.hidden = chips.length === 0;
+  $("#niriWindowsEmpty").hidden = chips.length > 0;
+  $("#niriWindowsScanning").hidden = true;
+  scanNiriWindows.disabled = false;
+}
+
+function setChannelLock(value) {
+  channelLockInput.value = value;
+  channelLockInput.oninput();
+  channelLockInput.value = model.chat.target_channel_lock;
+}
+$("#lockCurrentChannel").onclick = () => setChannelLock(lastState.channel);
+$("#clearChannelLock").onclick = () => setChannelLock("");
 for (const b of all("[data-copy]")) b.onclick = () => send("copy", {text: $("#" + b.dataset.copy).textContent});
 document.addEventListener("click", e => {
   const menu = $("#presetMenu");
   if (menu && menu.open && !menu.contains(e.target)) menu.open = false;
 });
 function edit(section, key, value) {
-  const modelValue = section === "chat" && key === "stop_keywords" ? String(value).split("\n") : value;
+  let modelValue = value;
+  if (section === "chat" && key === "stop_keywords") {
+    modelValue = String(value).split("\n").slice(0, 50);
+  } else if ((section === "chat" && key === "target_channel_lock") ||
+             (section === "click" && key === "window_lock_app_id")) {
+    modelValue = Array.from(value.trim()).slice(0, 120).join("");
+  }
   if (section === "app") model[key] = modelValue;
   else model[section][key] = modelValue;
   send("edit", {section, key, value});
+  if (section === "app" && key === "lang") {
+    applyLanguage();
+    return;
+  }
   highlights();
   if (lastState && $("#presetMenu").open) renderStats(lastState);
-  if (section === "app" && key === "lang") applyLanguage();
   if (section === "chat" && (key === "stop_guard_enabled" || key === "stop_keywords")) {
     if (lastState && lastState.chat) delete lastState.chat.guard_stop;
     renderGuard(lastState);
+  }
+  if (section === "chat" && key === "target_channel_lock") {
+    if (lastState) delete lastState.chat.channel_locked;
+    renderChannelLock(lastState);
   }
 }
 function highlights() {
@@ -123,6 +331,14 @@ function highlights() {
   $("#glass").textContent = model.glass ? "Glass" : "Matte";
   $("#lang").textContent = (model.lang || "vi").toUpperCase();
   for (const b of all("[data-mouse]")) b.classList.toggle("active", model.click.button === b.dataset.mouse);
+  $("#clickMouseChoices").hidden = model.click.mode === "key";
+  $("#clickKeySettings").hidden = model.click.mode !== "key";
+  $("#clickHoldDuration").hidden = model.click.mode !== "hold";
+  for (const b of all("[data-click-mode], [data-click-key]")) {
+    const active = b.dataset.clickMode === model.click.mode || b.dataset.clickKey === model.click.key_name;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-pressed", String(active));
+  }
   for (const b of all("[data-speed]")) {
     const k = b.dataset.speed;
     b.classList.toggle("active", model[k][fields[k][0][0]] === Number(b.value));
@@ -168,17 +384,34 @@ function backendText(backend) {
 }
 function applyLanguage() {
   if (!model) return;
-  I18N.setLang(model.lang || "vi");
-  I18N.apply(document);
+  const lang = model.lang || "vi";
+  if (I18N.getLang() !== lang) {
+    I18N.setLang(lang);
+    I18N.apply(document);
+    driveRecentDirty = studioLanguageDirty = true;
+    localDrop.refreshI18n();
+    mediaStudio.refreshI18n();
+    screenOcr.refreshI18n();
+    clipboardVault.refreshI18n();
+    niriHub.refreshI18n();
+  }
   syncDefaultRuleCopy();
   highlights();
-  recent(model.gdrive.recent_downloads);
-  logs();
-  if (fileIdRaw !== null) renderFileId();
-  pdfStudio.refreshI18n();
-  localDrop.refreshI18n();
-  renderGuard(lastState);
+  scheduleDockIndicatorUpdate();
+  if (cmdPalette.open) renderPalette();
+  if (current === "drive") flushDriveDetails();
+  if (current === "studio") flushStudioLanguage();
+  if (current === "log") logs();
   if (lastState) render(lastState);
+  else if (current === "chat") {
+    renderGuard(null);
+    renderChannelLock(null);
+  }
+}
+function flushStudioLanguage() {
+  if (!studioLanguageDirty) return;
+  studioLanguageDirty = false;
+  pdfStudio.refreshI18n();
 }
 $("#theme").onchange = e => edit("app", "theme", e.target.selectedIndex);
 for (const b of all("[data-theme-pick]")) b.onclick = () => edit("app", "theme", Number(b.dataset.themePick));
@@ -186,6 +419,30 @@ $("#glass").onclick = () => edit("app", "glass", !model.glass);
 $("#lang").onclick = () => edit("app", "lang", model.lang === "en" ? "vi" : "en");
 $("#background").onchange = e => edit("app", "background", e.target.checked);
 for (const b of all("[data-mouse]")) b.onclick = () => edit("click", "button", b.dataset.mouse);
+for (const b of all("[data-click-mode]")) b.onclick = () => edit("click", "mode", b.dataset.clickMode);
+function clearClickKeyError() {
+  clickKeyError.hidden = true;
+  clickKeyInput.removeAttribute("aria-invalid");
+}
+function setClickKey(name) {
+  clearClickKeyError();
+  clickKeyInput.value = name;
+  if (name !== model.click.key_name) edit("click", "key_name", name);
+}
+for (const b of all("[data-click-key]")) b.onclick = () => setClickKey(b.dataset.clickKey);
+clickKeyInput.oninput = clearClickKeyError;
+clickKeyInput.onblur = () => {
+  const raw = clickKeyInput.value.trim().toLowerCase();
+  if (Object.hasOwn(model.click_key_names, raw)) {
+    setClickKey(model.click_key_names[raw]);
+  } else {
+    clickKeyInput.setAttribute("aria-invalid", "true");
+    clickKeyError.hidden = false;
+  }
+};
+clickKeyInput.onkeydown = e => {
+  if (e.key === "Enter" && !e.isComposing) clickKeyInput.blur();
+};
 for (const b of all("[data-speed]")) b.onclick = () => {
   const k = b.dataset.speed;
   const input = $(`[data-field="${k}.${fields[k][0][0]}"]`);
@@ -193,14 +450,93 @@ for (const b of all("[data-speed]")) b.onclick = () => {
   input.oninput();
 };
 for (const input of all("[data-field]")) {
+  if (input === clickKeyInput) continue;
   const [section, key] = input.dataset.field.split(".");
   input.oninput = () => {
     if (input.type === "number" && (!input.value || !input.validity.valid)) return;
     edit(section, key, input.type === "checkbox" ? input.checked :
       input.type === "number" ? input.valueAsNumber : input.value);
   };
-  if (input.type === "number") input.onblur = () => input.value = model[section][key];
+  if (input.type === "number" || input === channelLockInput || input === windowLockInput) {
+    input.onblur = () => input.value = model[section][key];
+  }
 }
+function planTimes() {
+  const stamp = id => $(id).value ? new Date($(id).value).getTime() / 1000 : 0;
+  return {start: stamp("#planStart"), end: stamp("#planEnd")};
+}
+const planAction = (op, extra = {}) => send("chat_plan", {op, ...extra});
+function hideTimeline() { $("#planResults").hidden = true; }
+$("#chat").addEventListener("input", hideTimeline);
+$("#planClear").onclick = () => {
+  $("#planStart").value = $("#planEnd").value = "";
+  hideTimeline();
+};
+$("#planCheck").onclick = () => {
+  hideTimeline();
+  planAction("preview");
+};
+$("#planSave").onclick = () => planAction("save", {id: $("#planSource").value, name: $("#planName").value});
+$("#planInsert").onclick = () => planAction("insert", {id: $("#planSource").value, name: $("#planTemplates").value});
+$("#planForget").onclick = () => planAction("forget", {name: $("#planTemplates").value});
+$("#planExport").onclick = () => planAction("export");
+$("#planImport").onclick = () => planAction("import", {raw: $("#planRaw").value});
+function setupPlan(data) {
+  hideTimeline();
+  const source = $("#planSource"), templates = $("#planTemplates");
+  const selected = source.value;
+  source.replaceChildren(...data.chat.rules.map(r => new Option(r.name, r.id)));
+  if (data.chat.rules.some(r => r.id === selected)) source.value = selected;
+  const names = Object.keys(data.chat.templates || {});
+  templates.replaceChildren(...names.map(n => new Option(n, n)));
+  $("#planInsert").disabled = $("#planForget").disabled = !names.length;
+  if (names.includes($("#planName").value.trim())) {
+    templates.value = $("#planName").value.trim();
+    $("#planName").value = "";
+  }
+}
+function showTimeline(rows) {
+  $("#planTimeline").replaceChildren(...rows.map(row => {
+    const li = document.createElement("li");
+    const at = document.createElement("time"), name = document.createElement("strong");
+    at.textContent = new Date(row.at * 1000).toLocaleString();
+    name.textContent = row.name;
+    li.append(at, name, document.createTextNode(row.text));
+    return li;
+  }));
+  $("#planResults").hidden = false;
+}
+let movingRule = null;
+function wireRuleOrder(card, id, index) {
+  const grip = card.querySelector(".ruleGrip");
+  const move = target => {
+    if (target >= 0 && target < cards.size && !lastState?.chat.running)
+      planAction("move", {id, index: target});
+  };
+  card.querySelector(".ruleUp").onclick = () => move(index - 1);
+  card.querySelector(".ruleDown").onclick = () => move(index + 1);
+  grip.ondragstart = e => {
+    if (lastState?.chat.running) return e.preventDefault();
+    movingRule = id;
+    e.dataTransfer.setData("application/x-chat-rule", id);
+  };
+  grip.ondragend = () => { movingRule = null; };
+  card.ondragover = e => {
+    if (movingRule && movingRule !== id) {
+      e.preventDefault();
+      card.classList.add("ruleTarget");
+    }
+  };
+  card.ondragleave = () => card.classList.remove("ruleTarget");
+  card.ondrop = e => {
+    if (!movingRule) return;
+    e.preventDefault();
+    card.classList.remove("ruleTarget");
+    if (movingRule !== id) planAction("move", {id: movingRule, index});
+    movingRule = null;
+  };
+}
+
 const cards = new Map();
 $("#addRule").onclick = () => send("rule", {op: "add"});
 function buildRules(rules) {
@@ -211,6 +547,7 @@ function buildRules(rules) {
     const card = $("#ruleTemplate").content.firstElementChild.cloneNode(true);
     const find = q => card.querySelector(q);
     cards.set(id, card);
+    wireRuleOrder(card, id, cards.size - 1);
     $("#rules").append(card);
     const speeds = [...card.querySelectorAll(".speeds button")];
     const highlight = () => {
@@ -224,6 +561,7 @@ function buildRules(rules) {
         if (!input.validity.valid) return;
         const value = input.type === "checkbox" ? input.checked :
           input.type === "number" ? input.valueAsNumber : input.value;
+        if (key === "name") $("#planSource").options[rules.indexOf(rule)].text = value;
         rule[key] = key === "messages" ? value.split("\n") : value;
         send("edit", {section: "chat", id, key, value});
         highlight();
@@ -242,6 +580,7 @@ function buildRules(rules) {
       text.focus();
       text.oninput();
     };
+    find(".preview").onclick = () => send("reroll_preview", {id});
     find(".test").onclick = () => send("test", {id});
     find(".duplicate").onclick = () => send("rule", {op: "duplicate", id});
     find(".remove").onclick = () => send("rule", {op: "delete", id});
@@ -250,55 +589,126 @@ function buildRules(rules) {
   renderIcons($("#rules"));
   I18N.apply($("#rules"));
 }
+function renderChannelLock(s) {
+  const running = !!s?.chat.running;
+  const status = running ? s.chat.channel_locked : null;
+  channelLockInput.disabled = running;
+  $("#lockCurrentChannel").disabled = running || !s?.channel;
+  $("#clearChannelLock").disabled = running || !model.chat.target_channel_lock;
+  const pill = $("#channelLockPill");
+  pill.hidden = !status;
+  const detail = status?.detail || "";
+  if (pill.title !== detail) pill.title = detail;
+  setText(pill, status ? I18N.t("channelLockWaiting") : "");
+}
+let lastGuardKey = null, lastGuardFeedback = {valid: 0, invalid: []};
+function guardRegexFeedback(keywords) {
+  const cacheKey = keywords.join("\0");
+  if (cacheKey === lastGuardKey) return lastGuardFeedback;
+  let valid = 0;
+  const invalid = [];
+  for (const keyword of keywords) {
+    let expr, flags;
+    if (keyword.slice(0, 3).toLowerCase() === "re:") {
+      expr = keyword.slice(3);
+      flags = "i";
+    } else if (keyword.startsWith("/")) {
+      const delimiter = keyword.lastIndexOf("/");
+      expr = keyword.slice(1, delimiter);
+      flags = keyword.slice(delimiter + 1);
+    } else {
+      continue;
+    }
+    if (!expr || Array.from(expr).length > 200 || /[^ims]/.test(flags)) {
+      invalid.push(keyword);
+      continue;
+    }
+    try {
+      new RegExp(expr, [...new Set(flags)].join(""));
+      valid++;
+    } catch {
+      invalid.push(keyword);
+    }
+  }
+  lastGuardKey = cacheKey;
+  lastGuardFeedback = {valid, invalid};
+  return lastGuardFeedback;
+}
+
 function renderGuard(s) {
   if (!model || !model.chat) return;
   const running = !!(s && s.chat && s.chat.running);
   const guardStop = !running && s && s.chat ? s.chat.guard_stop : null;
   const enabled = !!model.chat.stop_guard_enabled;
-  const count = (model.chat.stop_keywords || []).filter(k => String(k).trim()).length;
+  const keywords = (model.chat.stop_keywords || []).map(k => String(k).trim()).filter(Boolean);
+  const count = keywords.length;
   $("#guardEnabled").disabled = running;
   $("#guardKeywords").disabled = running;
   const pill = $("#guardState");
   if (guardStop) {
-    pill.textContent = I18N.t("guardStoppedPill");
-    pill.className = "pill error";
+    setText(pill, I18N.t("guardStoppedPill"));
+    setClass(pill, "pill error");
   } else if (enabled && count > 0) {
-    pill.textContent = I18N.t("guardOn", {n: count});
-    pill.className = "pill ok";
+    setText(pill, I18N.t("guardOn", {n: count}));
+    setClass(pill, "pill ok");
   } else {
-    pill.textContent = I18N.t("guardOff");
-    pill.className = "pill";
+    setText(pill, I18N.t("guardOff"));
+    setClass(pill, "pill");
   }
+  const {valid, invalid} = guardRegexFeedback(keywords);
+  const regexHint = $("#guardRegexHint");
+  const feedback = [
+    valid ? I18N.t("guardRegexCount", {n: valid}) : "",
+    invalid.length ? I18N.t("guardRegexInvalid", {patterns: invalid.join(", ")}) : "",
+  ].filter(Boolean).join(" ");
+  regexHint.hidden = !feedback;
+  regexHint.classList.toggle("error", invalid.length > 0);
+  setText(regexHint, feedback);
+
   const alertBox = $("#guardAlert");
   if (guardStop) {
     alertBox.hidden = false;
-    alertBox.textContent = I18N.t("guardStoppedBanner", {
+    setText(alertBox, I18N.t("guardStoppedBanner", {
       keyword: guardStop.keyword || "",
       snippet: guardStop.snippet || "",
-    });
+    }));
   } else {
     alertBox.hidden = true;
-    alertBox.textContent = "";
+    setText(alertBox, "");
   }
+}
+
+function countActiveRules(s) {
+  const rules = model.chat.rules;
+  if (!s.chat.running) {
+    return rules.filter(rule => rule.enabled && rule.messages.some(m => m.trim())).length;
+  }
+  const pending = new Set((s.chat.rules || []).filter(rule => !rule.done).map(rule => rule.id));
+  return rules.filter(rule => pending.has(rule.id)).length;
 }
 
 function renderRules(s) {
   const chat = s.chat;
+  setDisabled($("#planControls"), chat.running);
+  const rows = chat.rules || [];
+  setText($("#planStats"), chat.waiting > 0 ? I18N.t("planWait", {n: Math.ceil(chat.waiting)}) :
+    I18N.t("planStats", {n: chat.count, done: rows.filter(r => r.done).length,
+      total: rows.length || countActiveRules(s), errors: chat.errors || 0}));
   $("#chat .primary").disabled = s.testing || s.connecting === "restart";
   const live = new Map((chat.rules || []).map(r => [r.id, r]));
-  let active = 0;
   for (const rule of model.chat.rules) {
     const card = cards.get(rule.id), item = live.get(rule.id);
     const ready = rule.enabled && rule.messages.some(m => m.trim());
-    if (chat.running ? item && !item.done : ready) active++;
     const badge = card.querySelector(".pill");
-    badge.textContent = !rule.enabled ? I18N.t("ruleDisabled") : !ready ? I18N.t("ruleEmpty") :
+    const paused = ready && chat.running && chat.paused && !item?.done;
+    setText(badge, !rule.enabled ? I18N.t("ruleDisabled") : !ready ? I18N.t("ruleEmpty") :
       item ? I18N.t("ruleCounter", {
         n: item.sent_count,
-        state: item.done ? I18N.t("stateComplete") :
-          chat.running ? item.next_in_sec.toFixed(1) + " s" : I18N.t("ruleStopped"),
-      }) : I18N.t("stateReady");
-    badge.classList.toggle("ok", !!(chat.running && item && !item.done));
+        state: item.queued && chat.running ? I18N.t("planQueue") : item.done ? I18N.t("stateComplete") :
+          paused ? I18N.t("statePaused") : chat.running ? item.next_in_sec.toFixed(1) + " s" : I18N.t("ruleStopped"),
+      }) : I18N.t(paused ? "statePaused" : "stateReady"));
+    badge.classList.toggle("paused", !!paused);
+    badge.classList.toggle("ok", !!(chat.running && !paused && item && !item.done));
     const locks = [chat.running, !!s.testing, !!s.connecting, ready, cards.size === 1].join(",");
     if (card.dataset.locks === locks) continue;
     card.dataset.locks = locks;
@@ -308,34 +718,57 @@ function renderRules(s) {
   }
   $("#addRule").disabled = chat.running;
   $("#chat .hero input[data-field='chat.max_duration_min']").disabled = chat.running;
-  $("#activeRules").textContent = I18N.t("activeRulesCount", {n: active});
-  $("#chat .hero .caption").title = chat.upcoming || "";
-  renderGuard(s);
+  setText($("#activeRules"), I18N.t("activeRulesCount", {n: countActiveRules(s)}));
+  const upcoming = chat.upcoming || "";
+  const chatCaption = $("#chat .hero .caption");
+  if (chatCaption.title !== upcoming) chatCaption.title = upcoming;
 }
 let downloading = false;
 $("#url").oninput = () => send("identify", {raw: $("#url").value});
 $("#paste").onclick = () => send("paste");
 $("#download").onclick = () => send(downloading ? "cancel" : "drive",
-  {raw: $("#url").value, filename: $("#filename").value});
+  {raw: $("#url").value, filename: $("#filename").value, page_range: $("#drivePageRange").value});
 for (const b of all("[data-scale]")) b.onclick = () => edit("gdrive", "scale_factor", Number(b.dataset.scale));
 function renderFileId() {
-  $("#fileId").hidden = !$("#url").value;
-  $("#fileId").textContent = fileIdRaw ? "ID · " + fileIdRaw : I18N.t("invalidLink");
+  const {count, first, invalid} = fileIdRaw;
+  $("#fileId").hidden = !$("#url").value.trim();
+  if (invalid || !count) $("#fileId").textContent = I18N.t("invalidLink");
+  else if (count === 1) $("#fileId").textContent = "ID · " + first;
+  else $("#fileId").textContent = I18N.t("driveQueueCount", {n: count});
 }
+function driveStateLabel(d) {
+  if (d.running) return I18N.t("stateDownloading");
+  const key = {complete: "stateComplete", error: "stateError", cancelled: "stateCancelled"}[d.result];
+  return I18N.t(key || "stateReady");
+}
+function driveProgress(d, separator = "/") {
+  const pages = (d.current_page || 0) + separator + (d.total_pages || 0);
+  return d.queue_total > 1 ? `#${d.queue_index}/${d.queue_total} · ${pages}` : pages;
+}
+function renderDrivePill(d) {
+  const pill = $("#drivePill");
+  pill.hidden = !d.running;
+  if (d.running) setText(pill, "Drive · " + driveProgress(d));
+}
+let lastDriveLocked = null;
 function renderDrive(d) {
-  downloading = d.running;
-  $("#drivePill").hidden = !d.running;
-  $("#drivePill").textContent = "Drive · " + (d.current_page || 0) + "/" + (d.total_pages || 0);
-  $("#drive .hero .pill").textContent = d.running ? I18N.t("stateDownloading") :
-    ({complete: I18N.t("stateComplete"), error: I18N.t("stateError"), cancelled: I18N.t("stateCancelled")})[d.result] || I18N.t("stateReady");
-  $("#drive .hero .pill").className = "pill " + (d.running || d.result === "complete" ? "ok" : d.result === "error" ? "error" : "");
-  $("#drive .metrics b").textContent = (d.current_page || 0) + " / " + (d.total_pages || 0);
-  $("#stage").textContent = d.stage || I18N.t("driveIdleStage");
-  $("#doc").textContent = d.doc_name || "";
-  $("#drive .track div").style.width = (d.total_pages ? 100 * d.current_page / d.total_pages : 0) + "%";
-  $("#download").textContent = I18N.t(downloading ? "cancel" : "downloadPdf");
-  $("#download").classList.toggle("stop", downloading);
-  for (const el of all("#url,#paste,.options input,.options button")) el.disabled = downloading;
+  downloading = !!d.running;
+  const pill = $("#drive .hero .pill");
+  setText(pill, driveStateLabel(d));
+  setClass(pill, "pill " + (downloading || d.result === "complete" ? "ok" : d.result === "error" ? "error" : ""));
+  setText($("#drive .metrics b"), driveProgress(d, d.queue_total > 1 ? "/" : " / "));
+  setText($("#stage"), d.stage || I18N.t("driveIdleStage"));
+  setText($("#doc"), d.doc_name || "");
+  const track = $("#drive .track div");
+  const width = (d.total_pages ? 100 * d.current_page / d.total_pages : 0) + "%";
+  if (track.style.width !== width) track.style.width = width;
+  const downloadBtn = $("#download");
+  setText(downloadBtn, I18N.t(downloading ? "cancel" : "downloadPdf"));
+  downloadBtn.classList.toggle("stop", downloading);
+  if (lastDriveLocked !== downloading) {
+    lastDriveLocked = downloading;
+    for (const el of all("#url,#paste,#drive .options input,#drive .options button")) el.disabled = downloading;
+  }
 }
 function recent(items) {
   $("#recent").replaceChildren();
@@ -366,9 +799,22 @@ function recent(items) {
     $("#recent").append(row);
   });
 }
+function flushDriveDetails() {
+  if (fileIdRaw !== undefined) renderFileId();
+  if (driveRecentDirty && model) {
+    driveRecentDirty = false;
+    recent(model.gdrive.recent_downloads);
+  }
+}
 function form(data) {
+  if (model && model.active !== data.active) {
+    $("#planClear").click();
+    $("#planRaw").value = $("#planName").value = "";
+  }
   model = data;
-  I18N.setLang(data.lang || "vi");
+  clearClickKeyError();
+  driveRecentDirty = true;
+  setupPlan(data);
   buildRules(data.chat.rules);
   $("#theme").selectedIndex = data.theme;
   $("#background").checked = data.background;
@@ -416,54 +862,273 @@ $("form").onsubmit = e => {
   send("preset", {op: operation, name});
   dialog.close();
 };
-function render(s) {
-  lastState = s;
-  const backend = s.backend;
-  $("#cdp").textContent = I18N.t(s.channel ? "cdpOnline" : "cdpOffline");
-  $("#backend").textContent = backend.available ? backend.backend : I18N.t("clickOffline");
-  $("#channel").textContent = $("#channel").title = s.channel || I18N.t("notConnected");
-  $("#channel").classList.toggle("ok", !!s.channel);
-  $("#cdp").classList.toggle("ok", !!s.channel);
-  $("#backend").classList.toggle("ok", backend.available);
-  $("#detail").textContent = backendText(backend);
-  $("#setup").hidden = backend.available;
-  const locked = s.busy || !!s.connecting;
-  for (const b of all("#profiles button,#add,#rename,#delete")) b.disabled = locked;
-  $("#delete").disabled = locked || model.names.length === 1;
-  $("#restart").disabled = s.chat.running || !!s.connecting || s.testing;
-  $("#restart").textContent = I18N.t(s.connecting === "restart" ? "restartingCdp" : "restartCdp");
-  $("#check").disabled = !!s.connecting || s.testing;
-  $("#check").textContent = I18N.t(s.connecting === "check" ? "checkingCdp" : "checkCdp");
-  for (const k of ["chat", "click"]) {
-    const v = s[k], hero = $("#" + k + " .hero");
-    const find = q => hero.querySelector(q);
-    const waiting = v.running && v.remaining > 0;
-    find(".metrics b").textContent = v.count;
-    find(".timer").textContent = !v.running ? "00:00" : waiting ? v.remaining.toFixed(1) + " s" : v.timer;
-    find(".caption").textContent = waiting ? (k === "chat" ? v.upcoming || I18N.t("nextMsgLabel") : I18N.t("startInLabel")) : I18N.t("timeLabel");
-    find(".pill").textContent = v.error ? I18N.t("stateError") : !v.running ? I18N.t("stateIdle") : waiting ? I18N.t("stateCountdown") : I18N.t("stateRunning");
-    find(".pill").className = "pill " + (v.error ? "error" : v.running ? "ok" : "");
-    find(".track div").style.width = (v.running ? v.progress * 100 : 0) + "%";
-    find("button.primary").textContent = I18N.t(v.running ? "stop" : "start");
-    find("button.primary").classList.toggle("stop", v.running);
+
+const cmdPalette = $("#cmdPalette");
+const cmdInput = $("#cmdInput");
+const cmdList = $("#cmdList");
+const cmdEmpty = $("#cmdEmpty");
+let paletteResults = [];
+let paletteSelection = -1;
+
+const CMD_ALIASES = {
+  navDrive: "pdf google drive download",
+  navStudio: "pdf merge split rotate watermark password",
+  dropNavTitle: "qr wifi lan share phone",
+  navMedia: "image photo video audio ffmpeg compress",
+  cmdGoOcr: "snip screenshot capture tesseract text",
+  navVault: "clipboard history snippet pin",
+  navNiriHub: "workspace window macro wayland compositor",
+  cmdOcrSnip: "screenshot region snip capture",
+  cmdOcrFullscreen: "screenshot monitor screen capture",
+  cmdToggleDrop: "qr wifi share",
+  cmdToggleGlass: "blur matte transparency appearance",
+  cmdThemePrefix: "color dark light matcha nordic",
+};
+
+function buildCommands() {
+  const alternateLang = I18N.getLang() === "vi" ? "en" : "vi";
+  const command = (group, key, run, vars) => ({
+    group,
+    label: I18N.t(key, vars),
+    keywords: [I18N.t(key, vars, alternateLang), CMD_ALIASES[key] || ""].filter(Boolean).join(" "),
+    run,
+  });
+  const actions = (key, run) => command("cmdGroupActions", key, run);
+  const commands = all("[data-view]").map(tab =>
+    command("cmdGroupNav", tab.dataset.view === "ocr" ? "cmdGoOcr" : tab.dataset.i18n,
+      () => navigate(tab.dataset.view)));
+  commands.push(actions("cmdToggleChat", () => send("toggle", {key: "chat"})));
+  if (lastState?.chat?.running) {
+    commands.push(actions(lastState.chat.paused ? "cmdResumeChat" : "cmdPauseChat", () => send("pause_chat")));
   }
-  renderRules(s);
-  renderDrive(s.gdrive);
+  commands.push(
+    actions("cmdToggleClick", () => send("toggle", {key: "click"})),
+    actions("cmdToggleDrop", () => $("#dropToggle").click()),
+    actions("cmdPickStudio", () => {
+      navigate("studio");
+      send("pdf_pick_files");
+    }),
+    actions("cmdPickMedia", () => mediaStudio.open("mediaAdd")),
+    actions("cmdRunMedia", () => mediaStudio.open("mediaRun")),
+    actions("mediaToDrop", () => mediaStudio.open("mediaToDrop")),
+    actions("mediaToStudio", () => mediaStudio.open("mediaToStudio")),
+    actions("cmdOcrSnip", () => screenOcr.open("ocrSnip")),
+    actions("cmdOcrFullscreen", () => screenOcr.open("ocrFullscreen")),
+    actions("cmdOcrClipboard", () => screenOcr.open("ocrClipboard")),
+    actions("cmdVaultCapture", () => clipboardVault.open("vaultCapture")),
+    actions("cmdNiriRefresh", () => niriHub.open("niriRefresh")),
+    actions("cmdNiriOverview", () => send("niri_action", {name: "toggle-overview"})),
+    actions("cmdNiriCenterCol", () => send("niri_action", {name: "center-column"})),
+    actions("cmdNiriMaxCol", () => send("niri_action", {name: "maximize-column"})),
+  );
+  if (model) {
+    commands.push(
+      actions("cmdToggleGlass", () => $("#glass").click()),
+      actions("cmdToggleLang", () => $("#lang").click()),
+      actions("cmdToggleBg", () => $("#background").click()),
+    );
+  }
+  commands.push(
+    actions("cmdClearLogs", () => $("#clear").click()),
+    actions("cmdQuit", () => $("#quit").click()),
+  );
+  if (model) {
+    commands.push(...[...$("#theme").options].map((option, index) =>
+      command("cmdGroupThemes", "cmdThemePrefix", () => edit("app", "theme", index), {name: option.text})));
+    commands.push(...model.names.map(name =>
+      command("cmdGroupPresets", "cmdSwitchPreset", () => send("preset", {op: "switch", name}), {name})));
+  }
+  return commands;
+}
+
+function selectCommand(index, reveal = false) {
+  cmdList.querySelector('[aria-selected="true"]')?.setAttribute("aria-selected", "false");
+  paletteSelection = index;
+  const option = document.getElementById(`cmd-option-${index}`);
+  if (!option) {
+    cmdInput.removeAttribute("aria-activedescendant");
+    return;
+  }
+  option.setAttribute("aria-selected", "true");
+  cmdInput.setAttribute("aria-activedescendant", option.id);
+  if (reveal) option.scrollIntoView({block: "nearest", inline: "nearest"});
+}
+
+function renderPalette() {
+  paletteResults = filterCommands(buildCommands(), cmdInput.value);
+  const groups = new Map();
+  for (const [index, command] of paletteResults.entries()) {
+    if (!groups.has(command.group)) {
+      const group = document.createElement("div");
+      const heading = document.createElement("div");
+      heading.className = "cmd-group-heading";
+      heading.id = `cmd-heading-${command.group}`;
+      heading.textContent = I18N.t(command.group);
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-labelledby", heading.id);
+      group.append(heading);
+      groups.set(command.group, group);
+    }
+    const option = document.createElement("div");
+    option.className = "cmd-option";
+    option.id = `cmd-option-${index}`;
+    option.setAttribute("role", "option");
+    option.setAttribute("aria-selected", "false");
+    option.textContent = command.label;
+    option.onclick = () => runCommand(index);
+    groups.get(command.group).append(option);
+  }
+  cmdList.replaceChildren(...groups.values());
+  cmdList.scrollTop = 0;
+  cmdEmpty.hidden = paletteResults.length > 0;
+  cmdInput.setAttribute("aria-expanded", String(cmdPalette.open && cmdEmpty.hidden));
+  selectCommand(paletteResults.length ? 0 : -1);
+}
+
+function openPalette() {
+  if (cmdPalette.open || dialog.open || $("#studioLightbox").open) return;
+  $("#presetMenu").open = false;
+  cmdInput.value = "";
+  cmdPalette.showModal();
+  renderPalette();
+}
+
+function closePalette() {
+  cmdInput.setAttribute("aria-expanded", "false");
+  cmdInput.removeAttribute("aria-activedescendant");
+  cmdPalette.close();
+}
+
+function runCommand(index) {
+  const command = paletteResults[index];
+  if (!command) return;
+  closePalette();
+  command.run();
+}
+
+$("#cmdTrigger").onclick = openPalette;
+cmdInput.oninput = renderPalette;
+cmdPalette.addEventListener("cancel", e => {
+  e.preventDefault();
+  closePalette();
+});
+function isPaletteBackdrop(e) {
+  if (e.target !== cmdPalette) return false;
+  const {top, right, bottom, left} = cmdPalette.getBoundingClientRect();
+  return e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom;
+}
+let startedOnBackdrop = false;
+cmdPalette.addEventListener("pointerdown", e => { startedOnBackdrop = isPaletteBackdrop(e); });
+cmdPalette.addEventListener("click", e => {
+  if (startedOnBackdrop && isPaletteBackdrop(e)) closePalette();
+});
+cmdPalette.addEventListener("keydown", e => {
+  if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "Escape") closePalette();
+  else if (e.key === "Enter") {
+    if (!e.repeat) runCommand(paletteSelection);
+  } else if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+    const count = paletteResults.length;
+    const step = e.key === "ArrowDown" ? 1 : -1;
+    if (count) selectCommand((paletteSelection + step + count) % count, true);
+  } else return;
+  e.preventDefault();
+});
+
+function renderHero(key, v) {
+  let refs = heroEls.get(key);
+  if (!refs) {
+    const hero = $("#" + key + " .hero");
+    refs = {
+      count: hero.querySelector(".metrics b"),
+      timer: hero.querySelector(".timer"),
+      caption: hero.querySelector(".caption"),
+      pill: hero.querySelector(".pill"),
+      pause: key === "chat" ? hero.querySelector("#chatPause") : null,
+      track: hero.querySelector(".track div"),
+      primary: hero.querySelector("button.primary"),
+    };
+    heroEls.set(key, refs);
+  }
+  const waiting = v.running && v.remaining > 0;
+  const paused = v.running && v.paused;
+  const windowPaused = key === "click" && v.running && v.window_paused;
+  setText(refs.count, String(v.count));
+  setText(refs.timer, !v.running ? "00:00" : waiting ? v.remaining.toFixed(1) + " s" : v.timer);
+  setText(refs.caption, waiting ? (key === "chat" ? v.upcoming || I18N.t("nextMsgLabel") : I18N.t("startInLabel")) : I18N.t("timeLabel"));
+  setText(refs.pill, I18N.t(windowPaused ? "stateWindowPaused" : paused ? "statePaused" : v.error ? "stateError" :
+    !v.running ? "stateIdle" : waiting ? "stateCountdown" : "stateRunning"));
+  const pillClass = "pill " + (paused || windowPaused ? "paused" : v.error ? "error" : v.running ? "ok" : "");
+  if (refs.pill.className !== pillClass) refs.pill.className = pillClass;
+  if (refs.pause) {
+    refs.pause.hidden = !v.running;
+    refs.pause.disabled = v.waiting > 0;
+    setText(refs.pause, I18N.t(paused ? "resume" : "pause"));
+  }
+  const width = (v.running ? v.progress * 100 : 0) + "%";
+  if (refs.track.style.width !== width) refs.track.style.width = width;
+  setText(refs.primary, I18N.t(v.running ? "stop" : "start"));
+  refs.primary.classList.toggle("stop", v.running);
+}
+function render(s) {
+  const chatChanged = lastState?.chat.running !== s.chat.running || lastState?.chat.paused !== s.chat.paused;
+  lastState = s;
+  if (chatChanged && cmdPalette.open) renderPalette();
+  renderDrivePill(s.gdrive);
+  const locked = s.busy || !!s.connecting;
+  for (const b of all("#profiles button,#add,#rename,#delete")) setDisabled(b, locked);
+  setDisabled($("#delete"), locked || model.names.length === 1);
   if ($("#presetMenu").open) renderStats(s);
+
+  if (current === "chat") {
+    const channelText = s.channel || I18N.t("notConnected");
+    const channelEl = $("#channel");
+    setText($("#cdp"), I18N.t(s.channel ? "cdpOnline" : "cdpOffline"));
+    setText(channelEl, channelText);
+    if (channelEl.title !== channelText) channelEl.title = channelText;
+    channelEl.classList.toggle("ok", !!s.channel);
+    $("#cdp").classList.toggle("ok", !!s.channel);
+    const restartBtn = $("#restart");
+    setDisabled(restartBtn, s.chat.running || !!s.connecting || s.testing);
+    setText(restartBtn, I18N.t(s.connecting === "restart" ? "restartingCdp" : "restartCdp"));
+    const checkBtn = $("#check");
+    setDisabled(checkBtn, !!s.connecting || s.testing);
+    setText(checkBtn, I18N.t(s.connecting === "check" ? "checkingCdp" : "checkCdp"));
+    renderHero("chat", s.chat);
+    renderChannelLock(s);
+    renderRules(s);
+    renderGuard(s);
+  } else if (current === "click") {
+    const backend = s.backend;
+    const backendEl = $("#backend");
+    setText(backendEl, backend.available ? backend.backend : I18N.t("clickOffline"));
+    backendEl.classList.toggle("ok", backend.available);
+    setText($("#detail"), backendText(backend));
+    setHidden($("#setup"), backend.available);
+    renderHero("click", s.click);
+  } else if (current === "drive") {
+    renderDrive(s.gdrive);
+  }
 }
 $("#presetMenu").addEventListener("toggle", () => {
   if ($("#presetMenu").open && lastState) renderStats(lastState);
 });
+let lastStatsSignature = "";
 function renderStats(s) {
   const stats = [
     [I18N.t("statProfile"), model.active],
     [I18N.t("statVesktop"), s.channel || I18N.t("notConnected")],
-    [I18N.t("statAutoChat"), I18N.t("statChatVal", {rules: $("#activeRules").textContent, n: s.chat.count})],
+    [I18N.t("statAutoChat"), I18N.t("statChatVal", {
+      rules: I18N.t("activeRulesCount", {n: countActiveRules(s)}), n: s.chat.count,
+    })],
     [I18N.t("statAutoClick"), I18N.t("statClickVal", {ms: model.click.interval_ms, n: s.click.count})],
-    [I18N.t("statDrive"), $("#drive .hero .pill").textContent],
+    [I18N.t("statDrive"), driveStateLabel(s.gdrive)],
     [I18N.t("statDrop"), s.drop && s.drop.running ? I18N.t("dropHeaderPill", {n: s.drop.received || 0}) : I18N.t("stateIdle")],
     [I18N.t("statIpc"), I18N.t(s.ipc ? "ipcActive" : "ipcOffline")],
   ];
+  const signature = stats.map(([label, value]) => `${label}\0${value}`).join("\x01");
+  if (signature === lastStatsSignature) return;
+  lastStatsSignature = signature;
   $("#stats").replaceChildren(...stats.flatMap(([label, value]) => {
     const dt = document.createElement("dt"), dd = document.createElement("dd");
     dt.textContent = label;
@@ -472,25 +1137,119 @@ function renderStats(s) {
   }));
 }
 function logs() {
-  if (current !== "log") return;
+  if (current !== "log" || logFilterTimer !== null) return;
   const filter = $("#filter").value.toLowerCase();
+  const lang = I18N.getLang();
+  if (renderedLogVersion === logVersion && renderedLogFilter === filter && renderedLogLang === lang) return;
   $("#lines").textContent = historyItems.slice().reverse().map(([time, text]) => time + "  " + text)
     .filter(line => line.toLowerCase().includes(filter)).join("\n") || I18N.t("noLogs");
+  renderedLogVersion = logVersion;
+  renderedLogFilter = filter;
+  renderedLogLang = lang;
 }
-$("#filter").oninput = logs;
+$("#filter").oninput = () => {
+  clearTimeout(logFilterTimer);
+  logFilterTimer = setTimeout(() => {
+    logFilterTimer = null;
+    logs();
+  }, 120);
+};
+function clearLog() {
+  clearTimeout(logFilterTimer);
+  logFilterTimer = null;
+  historyItems = [];
+  logVersion++;
+  renderedLogVersion = -1;
+  logs();
+  send("clear");
+}
+$("#clear").onclick = clearLog;
+function setWindowActive(active) {
+  const blurred = !active;
+  const wasBlurred = document.body.classList.contains("window-blurred");
+  document.body.classList.toggle("window-blurred", blurred);
+  if (blurred) {
+    if (dockUpdateRaf) {
+      cancelAnimationFrame(dockUpdateRaf);
+      dockUpdateRaf = 0;
+      dockUpdatePending = false;
+    }
+    if (!wasBlurred) pdfStudio.stopMotion();
+    return;
+  }
+  if (wasBlurred && dockIndicatorDirty) scheduleDockUpdate();
+}
+window.addEventListener("blur", () => setWindowActive(false));
+window.addEventListener("focus", () => setWindowActive(true));
+document.addEventListener("visibilitychange", () => setWindowActive(!document.hidden && document.hasFocus()));
+window.addEventListener("pagehide", () => {
+  clearTimeout(toast);
+  toast = 0;
+  clearTimeout(logFilterTimer);
+  logFilterTimer = null;
+  if (dockUpdateRaf) {
+    cancelAnimationFrame(dockUpdateRaf);
+    dockUpdateRaf = 0;
+    dockUpdatePending = false;
+  }
+  dockResizeObserver?.disconnect();
+  pdfStudio.stopMotion();
+});
 window.receive = (event, data) => {
+  if (event === "active") setWindowActive(data);
   if (event === "studio") pdfStudio.receive(...data);
   if (event === "drop_transfer") localDrop.receiveTransfer(data);
   if (event === "drop_notice") return window.receive("notice", I18N.t(data));
   if (event === "drop") localDrop.receive(data);
+  if (event === "media") mediaStudio.receive(data);
+  if (event === "media_notice") return window.receive("notice", I18N.t(data));
+  if (event === "ocr") screenOcr.receive(data);
+  if (event === "ocr_notice") return window.receive("notice", I18N.t(data));
+  if (event === "ocr_show") navigate(data);
+  if (event === "vault") clipboardVault.receive(data);
+  if (event === "vault_notice") return window.receive("notice", I18N.t(data));
+  if (event === "niri") niriHub.receive(data);
+  if (event === "niri_notice") return window.receive("notice", I18N.t(data));
   if (event === "form") form(data);
   if (event === "state" && model) render(data);
+  if (event === "niri_windows" && model) renderNiriWindows(data);
+  if (event === "chat_timeline") return showTimeline(data);
+  if (event === "chat_json") {
+    $("#planRaw").value = data;
+    $("#planRaw").select();
+    return;
+  }
   if (event === "preview" && cards.has(data[0])) cards.get(data[0]).querySelector(".preview span").textContent = data[1];
-  if (event === "recent") recent(data);
-  if (event === "paste") { $("#url").value = data; $("#url").oninput(); }
-  if (event === "fileId") { fileIdRaw = data; renderFileId(); }
-  if (event === "history") { historyItems = data; logs(); }
-  if (event === "log") { historyItems.push(data); historyItems = historyItems.slice(-500); logs(); }
+  if (event === "recent") {
+    if (model) model.gdrive.recent_downloads = data;
+    if (current === "drive") recent(data);
+    else driveRecentDirty = true;
+  }
+  if (event === "paste") {
+    const url = $("#url");
+    if (data.trim() && !url.disabled) {
+      url.value = url.value.trim() ? url.value.trimEnd() + "\n" + data : data;
+      url.oninput();
+    }
+  }
+  if (event === "fileId") {
+    fileIdRaw = data;
+    if (current === "drive") renderFileId();
+  }
+  if (event === "history") {
+    if (data.length !== historyItems.length || data.some(([time, text], i) =>
+      time !== historyItems[i][0] || text !== historyItems[i][1])) {
+      historyItems = data.slice();
+      logVersion++;
+    }
+    logs();
+  }
+  if (event === "log") {
+    historyItems.push(data);
+    if (historyItems.length > 500) historyItems.splice(0, historyItems.length - 500);
+    logVersion++;
+    logs();
+  }
   if ((event === "unread" || (event === "log" && data[2])) && current !== "log")
     $('[data-view="log"]').classList.add("unread");
   if (event === "notice") {
@@ -500,11 +1259,51 @@ window.receive = (event, data) => {
     toast = setTimeout(() => $("output").hidden = true, 4000);
   }
 };
+const SEARCH_INPUTS = {vault: "#vaultSearch", niri: "#niriSearch", log: "#filter", studio: "#pageRange"};
 document.addEventListener("keydown", e => {
-  if (!e.ctrlKey || e.repeat || dialog.open || $("#studioLightbox").open) return;
+  if (e.defaultPrevented || e.isComposing || dialog.open || $("#studioLightbox").open) return;
   const key = e.key.toLowerCase();
+  if (e.ctrlKey && !e.altKey && !e.metaKey && key === "k") {
+    e.preventDefault();
+    if (!e.repeat) {
+      if (cmdPalette.open) closePalette();
+      else openPalette();
+    }
+    return;
+  }
+  if (cmdPalette.open) return;
+  const inEditable = !!e.target.closest("input,textarea,select");
+  if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === "Escape" && ["vaultSearch", "niriSearch", "filter"].includes(e.target.id)) {
+      if (e.target.value) {
+        e.target.value = "";
+        e.target.oninput?.();
+      } else {
+        e.target.blur();
+      }
+      e.preventDefault();
+      return;
+    }
+    if (e.repeat || inEditable) return;
+    if (e.key === "/" && SEARCH_INPUTS[current]) {
+      const target = $(SEARCH_INPUTS[current]);
+      if (target && !target.disabled) {
+        target.focus();
+        if (target.value) target.select();
+        e.preventDefault();
+      }
+      return;
+    }
+    if (current === "studio" && (e.key === "Delete" || e.key === "Backspace") && pdfStudio.hasSelection()) {
+      pdfStudio.deleteSelected();
+      e.preventDefault();
+    }
+    return;
+  }
+  if (!e.ctrlKey || e.repeat) return;
   if (key === "q") send("quit");
-  else if (current === "studio" && ["z", "y"].includes(key) && !e.target.closest("input,textarea,select")) {
+  else if (current === "studio" && !e.altKey && !e.metaKey && key === "a" && !inEditable && !$("#selectAll").disabled) $("#selectAll").click();
+  else if (current === "studio" && ["z", "y"].includes(key) && !inEditable) {
     if (key === "z" && !e.shiftKey) pdfStudio.undo();
     else pdfStudio.redo();
   }
@@ -512,15 +1311,30 @@ document.addEventListener("keydown", e => {
   else if (key === "3") navigate("drive");
   else if (key === "4") navigate("studio");
   else if (key === "5") navigate("drop");
+  else if (key === "6") navigate("media");
+  else if (key === "7") navigate("ocr");
+  else if (key === "8") navigate("vault");
+  else if (key === "9") navigate("niri");
   else if (key === "enter" && current === "studio") $("#makePdf").click();
   else if (key === "l") navigate(current === "log" ? previous : "log");
   else if (key === "enter" && current === "drive") $("#download").click();
+  else if (key === "enter" && current === "drop" && e.target.id === "dropTextInput") $("#dropSendText").click();
   else if (key === "enter" && current === "drop") $("#dropToggle").click();
+  else if (key === "enter" && current === "media") $(`#media${$("#mediaCancel").disabled ? "Run" : "Cancel"}`).click();
+  else if (key === "enter" && current === "ocr") $(`#ocr${$("#ocrCancel").disabled ? "Snip" : "Cancel"}`).click();
+  else if (key === "enter" && current === "vault" && e.target.id === "vaultSnippetBody") $("#vaultSnippetSave").click();
+  else if (key === "enter" && current === "vault") $("#vaultCapture").click();
+  else if (key === "enter" && current === "niri") $("#niriRefresh").click();
   else if (key === "enter" && ["chat", "click"].includes(current)) send("toggle", {key: current});
   else return;
   e.preventDefault();
 });
 const pdfStudio = createStudio(send, navigate);
-const localDrop = createLocalDrop(send, navigate);
+const localDrop = createLocalDrop(send, navigate, () => current === "drop");
+const mediaStudio = createMediaStudio(send, navigate, () => current === "media");
+const screenOcr = createScreenOcr(send, navigate, () => current === "ocr");
+const clipboardVault = createClipboardVault(send, navigate, () => current === "vault");
+const niriHub = createNiriHub(send, navigate, () => current === "niri");
 I18N.apply(document);
+scheduleDockIndicatorUpdate();
 send("ready");

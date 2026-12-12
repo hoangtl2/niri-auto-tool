@@ -10,6 +10,7 @@ from concurrent.futures import Future, TimeoutError
 from copy import deepcopy
 from dataclasses import asdict, replace
 from uuid import uuid4
+from core import chat_plan
 from datetime import datetime
 from pathlib import Path
 
@@ -20,8 +21,8 @@ gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit
 
-from core.autoclick import AutoClickWorker, detect_click_backend
-from core.gdrive_pdf import GDriveDownloadWorker, extract_gdrive_file_id, open_saved
+from core.autoclick import AutoClickWorker, detect_click_backend, list_niri_windows
+from core.gdrive_pdf import GDRIVE_QUEUE_SEPARATOR, GDriveDownloadWorker, extract_gdrive_file_id, open_saved
 from core.config import ChatRule, load_config, save_config
 from core.ipc import IPCServer, status
 from core.vesktop_cdp import (
@@ -30,6 +31,10 @@ from core.vesktop_cdp import (
 )
 from .studio import Studio
 from .drop import LocalDropController
+from .media import MediaStudioController
+from .ocr import ScreenOcrController
+from .vault import ClipboardVaultController
+from .niri_hub import NiriHubController
 from .bridge import edit, form_state, script
 from .notify import send_desktop_notification
 from .telemetry import preview, progress, clock
@@ -51,18 +56,21 @@ def build_low_memory_webview(message_handler, policy_handler, recover_handler, t
 
     context = WebKit.WebContext(memory_pressure_settings=pressure)
     def serve_thumb(request):
-        uri = request.get_uri()
-        name = uri.split("?", 1)[0].removeprefix("niri-thumb://").removesuffix("/")
-        path = thumb_resolver(name) if thumb_resolver else None
         try:
-            if path is None:
+            result = thumb_resolver(request.get_uri()) if thumb_resolver else None
+            if isinstance(result, bytes):
+                stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(result))
+                length = len(result)
+            elif isinstance(result, Path):
+                stream = Gio.File.new_for_path(str(result)).read(None)
+                length = -1
+            else:
                 raise FileNotFoundError
-            stream = Gio.File.new_for_path(str(path)).read(None)
         except (OSError, GLib.Error):
             request.finish_error(GLib.Error.new_literal(Gio.io_error_quark(), "Thumbnail unavailable",
                                                        Gio.IOErrorEnum.NOT_FOUND))
             return
-        request.finish(stream, -1, "image/jpeg")
+        request.finish(stream, length, "image/jpeg")
 
     context.register_uri_scheme("niri-thumb", serve_thumb)
     context.set_cache_model(WebKit.CacheModel.DOCUMENT_VIEWER)
@@ -108,6 +116,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.set_default_size(1220, 800)
         self.cfg = load_config()
         self.ready = self.closing = self.testing = self.connecting = self.hibernated = False
+        self._window_active = True
         self.active_view = "chat"
         self._show_drop_on_ready = False
         self._last_state = None
@@ -144,14 +153,27 @@ class MainWindow(Adw.ApplicationWindow):
         self._web_signals = ()
         self.studio = Studio(self)
         self.drop = LocalDropController(self)
+        self.media = MediaStudioController(self)
+        self.ocr = ScreenOcrController(self)
+        self.vault = ClipboardVaultController(self)
+        self.niri_hub = NiriHubController(self)
         self._mount_webview()
         self.connect("notify::is-active", self._on_active_changed)
         self.connect("close-request", self.close_request)
         self.poll = GLib.timeout_add_seconds(6, self.refresh)
 
+    def _resolve_thumb(self, uri: str) -> bytes | Path | None:
+        name = uri.split("?", 1)[0].removeprefix("niri-thumb://")
+        if name.startswith("ocr/"):
+            return self.ocr.resolve_thumb_path(name.removeprefix("ocr/"))
+        name = name.removesuffix("/")
+        if name.startswith("drop/"):
+            return self.drop.resolve_thumb_bytes(name)
+        return self.studio.resolve_thumb_path(name)
+
     def _mount_webview(self):
         self.web, self._web_context, self._network_session, self._user_content_manager, self._web_signals = (
-            build_low_memory_webview(self.message, self.policy, self.recover, self.studio.resolve_thumb_path)
+            build_low_memory_webview(self.message, self.policy, self.recover, self._resolve_thumb)
         )
         self.appearance()
         self.set_content(self.web)
@@ -170,7 +192,10 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_active_changed(self, *_args):
         if self.closing:
             return
-        if self.is_active():
+        active = bool(self.is_active())
+        self._window_active = active
+        self.emit("active", active)
+        if active:
             self._cancel_idle_hibernate()
             if self.hibernated:
                 self.wake_ui()
@@ -256,7 +281,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.web.set_background_color(color)
 
     def emit(self, name, payload):
-        if self.ready and not self.closing and not self.hibernated and self.web is not None:
+        if (getattr(self, "ready", False) and not getattr(self, "closing", False)
+                and not getattr(self, "hibernated", False) and getattr(self, "web", None) is not None):
             self.web.evaluate_javascript(script(name, payload), -1, None, None, None, None, None)
 
     def log(self, text, error=False):
@@ -277,15 +303,17 @@ class MainWindow(Adw.ApplicationWindow):
 
     def handle(self, raw):
         if self.closing:
-            return
+            return False
+        data = {}
         try:
-            data = json.loads(raw)
+            data = raw if isinstance(raw, dict) else json.loads(raw)
             action = data["action"]
-            if action == "ready":
+            if action in ("ready", "init"):
                 self.studio.close_preview()
                 self.active_view = "chat"
                 self._last_state = None
                 self.ready = True
+                self.emit("active", bool(self.is_active()))
                 self.studio.send("directory", str(self.studio.directory))
                 payload = self.studio.restore_payload()
                 # A fresh WebView has no undo stack referencing hidden sources.
@@ -299,48 +327,99 @@ class MainWindow(Adw.ApplicationWindow):
                 self.form()
                 self.emit("history", list(self.logs))
                 self.drop.push_state(show=self._show_drop_on_ready)
+                self.media.push_state()
+                self.ocr.push_state()
+                self.vault.push_state()
+                self.niri_hub.push_state()
                 self._show_drop_on_ready = False
                 self.refresh()
                 if self.busy():
                     self._ensure_tick()
             elif action == "view":
                 self.active_view = data["view"]
+                if self.active_view == "niri":
+                    self.niri_hub.refresh_async()
                 self.refresh()
             elif action.startswith("pdf_"):
                 self.studio.handle(data)
-                return
+                return False
             elif action.startswith("drop_"):
                 self.drop.handle(data)
-                return
+                return False
+            elif action.startswith("media_"):
+                self.media.handle(data)
+                return False
+            elif action.startswith("ocr_"):
+                self.ocr.handle(data)
+                return False
+            elif action.startswith("vault_"):
+                self.vault.handle(data)
+                return False
+            elif action.startswith("niri_"):
+                self.niri_hub.handle(data)
+                return False
             elif action in ("drive", "cancel", "identify", "open", "paste"):
                 self.drive_action(data)
+            elif action == "chat_plan":
+                self.chat_plan_action(data)
             elif action == "rule":
                 self.change_rule(data["op"], data.get("id"))
+            elif action == "reroll_preview":
+                rid = data.get("id")
+                rule = next((r for r in self.cfg.chat.rules if r.id == rid), None)
+                if rule is not None:
+                    lines = [line.strip() for line in rule.messages if line.strip()]
+                    if rule.random_order and len(lines) > 1:
+                        import random
+                        sample = random.choice(lines)
+                    else:
+                        sample = "\n".join(lines)
+                    self.emit("preview", [rid, preview(sample)])
+                return False
             elif action == "edit":
                 edit(self.cfg, data["section"], data["key"], data["value"], data.get("id"))
+                if data["section"] == "media":
+                    self.media.push_state()
+                elif data["section"] == "ocr":
+                    self.ocr.push_state()
+                elif data["section"] == "vault":
+                    self.vault.apply_settings()
                 if data["key"] == "background" and not self.cfg.background:
                     self._cancel_idle_hibernate()
                 if data["key"] == "messages":
                     self.emit("preview", [data.get("id"), preview(data["value"])])
                 if data["key"] in ("glass", "theme"):
                     self.appearance()
-                if data["key"] == "lang":
+                if data["section"] == "app" and data["key"] == "lang":
                     self.drop.set_lang(self.cfg.lang)
                 if data["key"] == "cdp_port":
                     self.channel = ""
                 if data["section"] == "chat" and data["key"] in ("stop_guard_enabled", "stop_keywords"):
                     self.runs.get("chat", {}).pop("guard_stop", None)
+                if data["section"] == "chat" and data["key"] == "target_channel_lock":
+                    self.runs.get("chat", {}).pop("channel_locked", None)
                 if self.pending:
                     GLib.source_remove(self.pending)
                 self.pending = GLib.timeout_add(400, self.save)
             elif action == "preset":
                 self.preset(data["op"], data["name"])
             elif action == "toggle":
-                self.toggle(data["key"])
+                if data["key"] == "chat" and not self.workers["chat"].is_running:
+                    self.toggle("chat", data)
+                else:
+                    self.toggle(data["key"])
+            elif action == "pause_chat":
+                worker = self.workers["chat"]
+                if worker.is_running:
+                    paused = worker.toggle_pause()
+                    self._set_chat_paused(self.runs["chat"], paused, time.monotonic())
             elif action in ("restart", "check", "test"):
                 self.connect_cdp(action, data.get("id"))
             elif action == "backend":
                 self.backend = detect_click_backend()
+            elif action == "list_niri_windows":
+                self.scan_niri_windows()
+                return False
             elif action == "clear":
                 self.logs.clear()
                 self.emit("history", [])
@@ -371,8 +450,68 @@ class MainWindow(Adw.ApplicationWindow):
                 self.get_application().quit()
             self.publish()
         except Exception as exc:
+            if isinstance(data, dict) and data.get("action") in ("chat_plan", "toggle"):
+                self.emit("notice", str(exc))
             self.log(str(exc), True)
             self.publish()
+        return False
+
+    def chat_plan_action(self, data):
+        if self.workers["chat"].is_running:
+            return
+        cfg = self.cfg.chat
+        op = data["op"]
+        if op == "preview":
+            snapshot = deepcopy(cfg)
+            snapshot.start_at, snapshot.stop_at = data["start"], data["end"]
+            self.emit("chat_timeline", chat_plan.simulate(snapshot, self.cfg.lang))
+            return
+        if op == "export":
+            self.emit("chat_json", chat_plan.encode_rules(cfg.rules))
+            return
+        rules = cfg.rules
+        if op == "import":
+            try:
+                rows = chat_plan.decode_rules(data["raw"])
+            except (ValueError, RecursionError) as exc:
+                raise ValueError(self.tr("JSON không hợp lệ", "Invalid JSON") + f" · {exc}") from exc
+            if len(rows) + len(rules) > 200:
+                raise ValueError(self.tr("Tối đa 200 kịch bản", "Maximum 200 rules"))
+            for row in rows:
+                row.enabled = False
+            rules.extend(rows)
+        elif op == "forget":
+            cfg.templates.pop(data["name"], None)
+        else:
+            rule = next(r for r in rules if r.id == data["id"])
+            if op == "move":
+                index = data["index"]
+                if type(index) is not int or not 0 <= index < len(rules):
+                    return
+                rules.remove(rule)
+                rules.insert(index, rule)
+            elif op == "save":
+                name = data["name"].strip()
+                if not name or len(name) > 80 or name in cfg.templates or not rule.lines():
+                    raise ValueError(self.tr("Cần tên mẫu mới và nội dung.", "Enter a unique name and message."))
+                cfg.templates[name] = rule.messages.copy()
+            elif op == "insert":
+                rules.append(ChatRule(name=data["name"], messages=cfg.templates[data["name"]].copy(), enabled=False))
+        save_config(self.cfg)
+        self.form()
+
+    def scan_niri_windows(self):
+        def deliver(windows):
+            if not self.closing:
+                self.emit("niri_windows", windows)
+            return False
+
+        def work():
+            windows = list_niri_windows()
+            if not self.closing:
+                GLib.idle_add(deliver, windows)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def change_rule(self, op, rid):
         if self.workers["chat"].is_running:
@@ -396,11 +535,16 @@ class MainWindow(Adw.ApplicationWindow):
     def drive_action(self, data):
         action = data["action"]
         if action == "identify":
-            try:
-                value = extract_gdrive_file_id(data["raw"])
-            except ValueError:
-                value = ""
-            self.emit("fileId", value)
+            valid_ids = {}
+            invalid = 0
+            for token in GDRIVE_QUEUE_SEPARATOR.split(data["raw"]):
+                if not token:
+                    continue
+                try:
+                    valid_ids[extract_gdrive_file_id(token)] = None
+                except ValueError:
+                    invalid += 1
+            self.emit("fileId", dict(count=len(valid_ids), first=next(iter(valid_ids), ""), invalid=invalid))
         elif action == "paste":
             self.get_clipboard().read_text_async(None, self.pasted)
         elif action == "open":
@@ -415,7 +559,8 @@ class MainWindow(Adw.ApplicationWindow):
         elif not self.download["running"]:
             if not self.cfg.gdrive.output_dir.strip():
                 raise ValueError(self.tr("Chọn thư mục lưu.", "Select an output folder."))
-            self.drive.start(data["raw"], deepcopy(self.cfg.gdrive), data["filename"])
+            self.drive.start(data["raw"], deepcopy(self.cfg.gdrive), data["filename"],
+                             page_range=str(data.get("page_range", "")))
             self.download = dict(running=True, stage=self.tr("Mở liên kết…", "Opening link…"))
 
     def pasted(self, clipboard, result):
@@ -427,21 +572,32 @@ class MainWindow(Adw.ApplicationWindow):
     def drive_event(self, event, value):
         if self.closing:
             return
+        saved_text = ""
+        if event == "item_complete" or (event == "complete" and "path" in value):
+            recent = self.cfg.gdrive.recent_downloads
+            recent.insert(0, value)
+            del recent[10:]
+            save_config(self.cfg)
+            self.emit("recent", recent)
+            saved_text = self.tr("Đã lưu ", "Saved ") + value["name"]
+
         if event == "progress":
             self.download.update(value)
         elif event == "stage":
             self.download["stage"] = value
+        elif event == "item_complete":
+            self.log(saved_text)
+        elif event == "item_error":
+            self.download["queue_failed"] = self.download.get("queue_failed", 0) + 1
+            self.log(value, True)
         else:
             self.download.update(running=False, result=event)
-            if event == "complete":
-                recent = self.cfg.gdrive.recent_downloads
-                recent.insert(0, value)
-                del recent[10:]
-                save_config(self.cfg)
-                self.emit("recent", recent)
-                text = self.tr("Đã lưu ", "Saved ") + value["name"]
+            if event == "complete" and "items" in value:
+                name, failed = value["name"], value["failed"]
+                self.download["queue_failed"] = failed
+                text = self.tr(f"Đã lưu {name} · {failed} lỗi", f"Saved {name} · {failed} failed")
             else:
-                text = value or self.tr("Đã hủy tải PDF.", "PDF download cancelled.")
+                text = saved_text or value or self.tr("Đã hủy tải PDF.", "PDF download cancelled.")
             self.download["stage"] = text
             self.log(text, event == "error")
             if event != "cancelled":
@@ -485,6 +641,10 @@ class MainWindow(Adw.ApplicationWindow):
             self.refresh()
 
     def refresh(self):
+        if not getattr(self, "_window_active", True) and not (
+            self.workers["chat"].is_running or self.connecting or self.testing
+        ):
+            return True
         if self.active_view == "click":
             self.backend = detect_click_backend()
             self.publish()
@@ -541,10 +701,15 @@ class MainWindow(Adw.ApplicationWindow):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def toggle(self, key):
+    def toggle(self, key, plan=None):
         worker = self.workers[key]
+        if key == "click":
+            self.runs.get("click", {}).pop("window_paused", None)
         if worker.is_running:
             worker.stop()
+            if key == "chat":
+                self.runs.get("chat", {}).pop("channel_locked", None)
+                self.publish()
             return
         if key == "chat" and self.testing:
             raise ValueError(self.tr("Đang gửi thử tin nhắn.", "Test message is still sending."))
@@ -552,13 +717,27 @@ class MainWindow(Adw.ApplicationWindow):
             raise ValueError(self.tr("Vesktop đang khởi động lại.", "Vesktop is restarting."))
         cfg = deepcopy(getattr(self.cfg, key))
         save_config(self.cfg)
+        if key == "chat" and plan:
+            cfg.start_at, cfg.stop_at = plan.get("start", 0), plan.get("end", 0)
+            chat_plan.validate(cfg, self.cfg.lang)
         worker.start(cfg)
         now = time.monotonic()
         self.runs[key] = dict(start=now, since=now, delay=getattr(cfg, "start_delay_sec", 0),
                               duration=cfg.max_duration_min * 60, limit=getattr(cfg, "max_clicks", 0),
                               error=False)
+        if key == "chat":
+            self.runs[key]["scheduled"] = cfg.start_at
+            self.runs[key]["start"] += max(0, cfg.start_at - time.time())
         self._ensure_tick()
         self.publish()
+
+    def _set_chat_paused(self, run, paused, now):
+        if paused:
+            run.setdefault("paused_at", now)
+        elif (paused_at := run.pop("paused_at", None)) is not None:
+            run["paused_total"] = run.get("paused_total", 0) + now - paused_at
+            if "sampled" in run:
+                run["sampled"] += now - max(paused_at, run["sampled"])
 
     def event(self, key, event, value):
         if self.closing:
@@ -571,10 +750,21 @@ class MainWindow(Adw.ApplicationWindow):
         urgent = False
         if event == "rules":
             run.update(rules=value["rules"], sampled=time.monotonic())
+        elif key == "chat" and event == "paused":
+            # A queued worker event can arrive after another toggle in the UI.
+            paused = getattr(self.workers["chat"], "is_paused", None)
+            if not isinstance(paused, bool) or paused is value:
+                self._set_chat_paused(run, value, time.monotonic())
+        elif key == "click" and event == "window_paused":
+            run["window_paused"] = bool(value)
         elif event == "interval":
             run.update(since=time.monotonic(), delay=value)
         elif event == "channel":
             self.channel = value
+            run["error"] = False
+            run.pop("channel_locked", None)
+        elif event == "channel_locked":
+            run["channel_locked"] = value
             run["error"] = False
         elif event == "guard_stop":
             run["guard_stop"] = value
@@ -596,6 +786,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.emit("notice", notice)
             urgent = True
         elif event in ("failure", "error"):
+            run["errors"] = run.get("errors", 0) + 1
             run["error"] = True
             self.emit("unread", True)
             if event == "error":
@@ -632,13 +823,27 @@ class MainWindow(Adw.ApplicationWindow):
         return True
 
     def publish(self):
-        state = status(self.workers["chat"], self.workers["click"], self.drop)
         self.was_busy = self.busy()
+        if not (
+            getattr(self, "ready", False)
+            and not getattr(self, "closing", False)
+            and not getattr(self, "hibernated", False)
+            and getattr(self, "web", None) is not None
+        ):
+            return
+        state = status(self.workers["chat"], self.workers["click"], self.drop)
         state.update(channel=self.channel, backend=asdict(self.backend), ipc=bool(self.ipc),
                      testing=self.testing, connecting=False if self.connecting == "poll" else self.connecting, busy=self.was_busy)
         now = time.monotonic()
         for key, run in self.runs.items():
             elapsed = now - run["start"]
+            if key == "chat":
+                if state[key]["paused"]:
+                    self._set_chat_paused(run, True, now)
+                elif not state[key]["running"]:
+                    self._set_chat_paused(run, False, now)
+                paused_at = run.get("paused_at", now)
+                elapsed = max(0, elapsed - run.get("paused_total", 0) - (now - paused_at))
             wait = now - run["since"]
             left = max(0, run["delay"] - wait)
             duration = run["duration"]
@@ -646,13 +851,25 @@ class MainWindow(Adw.ApplicationWindow):
             state[key].update(error=run["error"], remaining=round(left, 1),
                               timer=clock(duration - elapsed if duration else elapsed),
                               progress=progress(wait, run["delay"]) if left else fraction)
+        state["click"]["window_paused"] = bool(
+            state["click"]["running"] and self.runs.get("click", {}).get("window_paused")
+        )
         chat = state["chat"]
         run = self.runs.get("chat", {})
+        if not chat["running"]:
+            run.pop("channel_locked", None)
+        if "channel_locked" in run:
+            chat["channel_locked"] = run["channel_locked"]
         if "guard_stop" in run:
             chat["guard_stop"] = run["guard_stop"]
-        chat["rules"] = [dict(r, next_in_sec=max(0, r["next_in_sec"] - (now - run["sampled"])))
+        countdown_elapsed = max(0, run.get("paused_at", now) - run.get("sampled", now))
+        chat["rules"] = [dict(r, next_in_sec=max(0, r["next_in_sec"] - countdown_elapsed))
                          for r in run.get("rules", [])]
-        pending = [r for r in chat["rules"] if not r["done"]]
+        chat["errors"] = run.get("errors", 0)
+        chat["waiting"] = max(0, run.get("scheduled", 0) - time.time()) if chat["running"] else 0
+        pending = [r for r in chat["rules"] if not r["done"] and not r.get("queued")]
+        if chat["waiting"]:
+            chat.update(remaining=chat["waiting"], upcoming=self.tr("Bắt đầu sau", "Starts in"), progress=0)
         if pending and chat["running"]:
             upcoming = min(pending, key=lambda r: r["next_in_sec"])
             left = upcoming["next_in_sec"]
@@ -672,7 +889,7 @@ class MainWindow(Adw.ApplicationWindow):
             if not result.set_running_or_notify_cancel():
                 return False
             try:
-                if self.ipc is None:
+                if self.closing or self.ipc is None:
                     raise RuntimeError("Window closed")
                 if command == "toggle-chat":
                     self.toggle("chat")
@@ -680,6 +897,8 @@ class MainWindow(Adw.ApplicationWindow):
                     self.toggle("click")
                 elif command == "toggle-drop":
                     self.drop.handle({"action": "drop_toggle"})
+                elif command == "ocr-snip":
+                    self.ocr.handle({"action": "ocr_snip"})
                 elif command == "share-drop":
                     if not isinstance(args, list) or not args or not all(
                         isinstance(path, str) and Path(path).is_absolute() for path in args
@@ -710,7 +929,14 @@ class MainWindow(Adw.ApplicationWindow):
         if self.closing:
             return
         self.closing = True
+        if self.ipc:
+            self.ipc.stop()
+            self.ipc = None
         self.studio.cleanup()
+        self.media.cleanup()
+        self.ocr.cleanup()
+        self.vault.cleanup()
+        self.niri_hub.cleanup()
         self.drive.stop()
         self.drop.stop()
         for source in (self.timer, self.poll, self.pending):
@@ -719,9 +945,6 @@ class MainWindow(Adw.ApplicationWindow):
         self.timer = self.poll = self.pending = 0
         for worker in self.workers.values():
             worker.stop()
-        if self.ipc:
-            self.ipc.stop()
-            self.ipc = None
         for obj, handler_id in self._web_signals:
             try:
                 obj.disconnect(handler_id)
@@ -737,7 +960,9 @@ class MainWindow(Adw.ApplicationWindow):
 
     def close_request(self, _window):
         if self.cfg.background and (
-            self.studio.operation or self.drive.is_running or self.drop.is_running or self.busy()
+            self.studio.operation or self.media.operation or self.drive.is_running
+            or self.drop.is_running or self.ocr.is_running
+            or self.vault.watcher.is_running or self.busy()
         ):
             save_config(self.cfg)
             self.set_visible(False)

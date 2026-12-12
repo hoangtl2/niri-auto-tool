@@ -8,15 +8,18 @@ import shutil
 import subprocess
 import threading
 import unicodedata
-from contextlib import ExitStack
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 COMPRESS = {"none", "screen", "ebook", "printer"}
+SCAN_FILTERS = {"none", "grayscale", "clean_scan"}
+A4_150 = (1240, 1754)
 
 
 @dataclass
@@ -53,15 +56,77 @@ def _source(raw):
 def _image(path, rotation=0):
     from PIL import Image, ImageOps
 
-    with Image.open(path) as source:
+    with closing(Image.open(path)) as source:
         img = ImageOps.exif_transpose(source)
         if img.has_transparency_data:
-            rgba = img.convert("RGBA")
-            img = Image.new("RGB", rgba.size, "white")
-            img.paste(rgba, mask=rgba.getchannel("A"))
-        else:
-            img = img.convert("RGB")
-    return img.rotate(-rotation, expand=True) if rotation else img
+            rgba = img if img.mode == "RGBA" else img.convert("RGBA")
+            try:
+                rgb = Image.new("RGB", rgba.size, "white")
+                rgb.paste(rgba, mask=rgba.getchannel("A"))
+            finally:
+                if rgba is not img and rgba is not source:
+                    rgba.close()
+            if img is not source:
+                img.close()
+            img = rgb
+        elif img.mode != "RGB":
+            rgb = img.convert("RGB")
+            if img is not source:
+                img.close()
+            img = rgb
+        elif img is source:
+            img = source.copy()
+    if rotation:
+        try:
+            return img.rotate(-rotation, expand=True)
+        finally:
+            img.close()
+    return img
+
+
+def _blank_image(rotation: int, size=A4_150):
+    from PIL import Image
+
+    return Image.new("RGB", size[::-1] if rotation in (90, 270) else size, "white")
+
+
+def _validate_scan_filter(scan_filter: str):
+    if not isinstance(scan_filter, str) or scan_filter not in SCAN_FILTERS:
+        raise ValueError("Bộ lọc bản quét không hợp lệ.")
+
+
+def _validate_pdf_password(password: str, *, required: bool = False) -> str:
+    if (not isinstance(password, str) or len(password) > 64
+            or any(not 32 <= ord(char) <= 126 for char in password)):
+        raise ValueError("Mật khẩu PDF phải gồm tối đa 64 ký tự ASCII in được.")
+    if required and not password:
+        raise ValueError("Nhập mật khẩu PDF.")
+    return password
+
+
+def _apply_scan_filter(img, scan_filter: str):
+    from PIL import ImageEnhance, ImageOps
+
+    _validate_scan_filter(scan_filter)
+    if scan_filter == "none":
+        return img if img.mode == "RGB" else img.convert("RGB")
+    gray = ImageOps.grayscale(img)
+    if scan_filter == "grayscale":
+        try:
+            return gray.convert("RGB")
+        finally:
+            gray.close()
+    stretched = enhanced = sharpened = binary = None
+    try:
+        stretched = ImageOps.autocontrast(gray, cutoff=2)
+        enhanced = ImageEnhance.Contrast(stretched).enhance(1.35)
+        sharpened = ImageEnhance.Sharpness(enhanced).enhance(1.4)
+        binary = sharpened.point(lambda p: 255 if p > 225 else p)
+        return binary.convert("RGB")
+    finally:
+        for stage in (binary, sharpened, enhanced, stretched, gray):
+            if stage is not None:
+                stage.close()
 
 
 def _thumb(data):
@@ -106,7 +171,7 @@ def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | Non
                             shutil.copyfile(thumb, disk_target(item))
                         items.append(item)
             else:
-                with _image(path) as img:
+                with closing(_image(path)) as img:
                     img.thumbnail((180, 180))
                     item = PageItem(uuid4().hex, "image", str(path), 1, 0, path.name)
                     if thumb_dir is None:
@@ -122,17 +187,19 @@ def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | Non
 
 
 def render_page_preview(page: PageItem, output_path: Path, max_dim: int = 1400) -> Path:
-    source = _source(page.source_path)
     if max_dim <= 0:
         raise ValueError("Kích thước xem trước không hợp lệ.")
     with TemporaryDirectory(dir=output_path.parent) as tmp:
         jpeg = Path(tmp) / "page.jpg"
         if page.kind == "pdf":
+            source = _source(page.source_path)
             number = str(page.source_page)
             _run("pdftoppm", "-f", number, "-l", number, "-singlefile", "-jpeg",
                  "-jpegopt", "quality=86", "-scale-to", str(max_dim), source, jpeg.with_suffix(""))
-        elif page.kind == "image":
-            with _image(source, 0) as img:
+        elif page.kind in ("image", "blank"):
+            # Studio applies the layout rotation to the unrotated preview.
+            img = _blank_image(0) if page.kind == "blank" else _image(_source(page.source_path))
+            with closing(img):
                 img.thumbnail((max_dim, max_dim))
                 img.save(jpeg, "JPEG", quality=86)
         else:
@@ -145,11 +212,15 @@ def _validate(pages):
     if not pages:
         raise ValueError("Chưa có trang để xuất.")
     for item in pages:
-        path = _source(item.source_path)
-        kind = "pdf" if path.suffix.lower() == ".pdf" else "image"
+        if item.kind == "blank":
+            kind = "blank"
+        else:
+            path = _source(item.source_path)
+            kind = "pdf" if path.suffix.lower() == ".pdf" else "image"
         if (item.kind != kind or item.rotation not in (0, 90, 180, 270)
                 or type(item.source_page) is not int or item.source_page < 1
-                or (kind == "image" and item.source_page != 1)):
+                or (kind != "pdf" and item.source_page != 1)
+                or (kind == "blank" and item.source_path != "")):
             raise ValueError("Thông tin trang không hợp lệ.")
 
 
@@ -194,18 +265,75 @@ def _extract_pages(pages, folder):
     return extracted
 
 
-def _image_pdf(item, folder, index, fit):
+def _image_pdf(item, folder, index, fit, scan_filter="none"):
     from PIL import Image, ImageOps
 
     path = folder / f"image-{index}.pdf"
-    with _image(item.source_path, item.rotation) as img:
+    with closing(_image(item.source_path, item.rotation)) as source, closing(
+        _apply_scan_filter(source, scan_filter)
+    ) as img:
         if fit == "a4":
-            with Image.new("RGB", (1240, 1754), "white") as sheet:
-                scaled = ImageOps.contain(img, (1120, 1634), Image.Resampling.LANCZOS)
-                sheet.paste(scaled, ((1240-scaled.width)//2, (1754-scaled.height)//2))
+            with closing(Image.new("RGB", A4_150, "white")) as sheet, closing(
+                ImageOps.contain(img, (1120, 1634), Image.Resampling.LANCZOS)
+            ) as scaled:
+                sheet.paste(scaled, ((sheet.width - scaled.width) // 2, (sheet.height - scaled.height) // 2))
                 sheet.save(path, resolution=150., quality=95)
         else:
             img.save(path, resolution=150., quality=95)
+    return path
+
+
+def _blank_pdf(folder, index, rotation):
+    path = folder / f"blank-{index}.pdf"
+    with closing(_blank_image(rotation)) as img:
+        img.save(path, resolution=150.0, quality=92)
+    return path
+
+
+def _render_page_image(item, png, dpi):
+    if item.kind == "blank":
+        size = tuple(round(dimension * dpi / 150) for dimension in A4_150)
+        return _blank_image(item.rotation, size)
+    source = Path(item.source_path).absolute()
+    if item.kind == "image":
+        return _image(source, item.rotation)
+    number = str(item.source_page)
+    try:
+        _run("pdftoppm", "-f", number, "-l", number, "-singlefile", "-r", str(dpi),
+             "-png", source, png.with_suffix(""))
+        return _image(png, item.rotation)
+    finally:
+        png.unlink(missing_ok=True)
+
+
+def _clean_scan_pdf_page(item, folder, index):
+    path = folder / f"clean-{index}.pdf"
+    with closing(_render_page_image(item, path.with_suffix(".png"), 200)) as source:
+        with closing(_apply_scan_filter(source, "clean_scan")) as img:
+            img.save(path, resolution=200.0, quality=92)
+    return path
+
+
+def _nup_pdf(pages, folder, index, nup, scan_filter):
+    from PIL import Image, ImageOps
+
+    size, rows = (A4_150[::-1], 1) if nup == 2 else (A4_150, 2)
+    margin, gap = 40, 32
+    cell_width = (size[0] - 2 * margin - gap) // 2
+    cell_height = (size[1] - 2 * margin - (rows - 1) * gap) // rows
+    path = folder / f"nup-{index}.pdf"
+    with closing(Image.new("RGB", size, "white")) as sheet:
+        for slot, item in enumerate(pages):
+            row, column = divmod(slot, 2)
+            with ExitStack() as stack:
+                img = stack.enter_context(closing(_render_page_image(item, path.with_suffix(".png"), 150)))
+                if scan_filter != "none":
+                    img = stack.enter_context(closing(_apply_scan_filter(img, scan_filter)))
+                with closing(ImageOps.contain(img, (cell_width, cell_height), Image.Resampling.LANCZOS)) as scaled:
+                    x = margin + column * (cell_width + gap) + (cell_width - scaled.width) // 2
+                    y = margin + row * (cell_height + gap) + (cell_height - scaled.height) // 2
+                    sheet.paste(scaled, (x, y))
+        sheet.save(path, resolution=150.0, quality=92)
     return path
 
 
@@ -251,20 +379,33 @@ def _build_stamp_postscript(*, page_numbers: bool, watermark: str, total_pages: 
 
 
 def _finalize_pdf(src: Path, dst: Path, *, compress: str, page_numbers: bool, watermark: str,
-                  total_pages: int, start_page: int, cwd: Path) -> Path:
+                  total_pages: int, start_page: int, cwd: Path, scan_filter: str = "none",
+                  user_password: str = "", owner_password: str = "") -> Path:
+    user_password = _validate_pdf_password(user_password)
+    owner_password = _validate_pdf_password(owner_password)
     watermark = _sanitize_stamp_text(watermark)
-    if compress == "none" and not (page_numbers or watermark):
+    if compress == "none" and not (page_numbers or watermark or scan_filter == "grayscale" or user_password):
         return src
     args = ["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pdfwrite"]
     if compress != "none":
         args.append(f"-dPDFSETTINGS=/{compress}")
+    if scan_filter == "grayscale":
+        args.extend(["-sColorConversionStrategy=Gray", "-dProcessColorModel=/DeviceGray"])
+    if user_password:
+        args.extend([f"-sOwnerPassword={owner_password or user_password}", f"-sUserPassword={user_password}",
+                     "-dEncryptionR=3", "-dKeyLength=128", "-dPermissions=-3904"])
     args.extend(["-dAutoRotatePages=/None", f"-sOutputFile={dst.relative_to(cwd)}"])
     if watermark:
         args.append("-dALLOWPSTRANSPARENCY")
     if page_numbers or watermark:
         args.extend(["-c", _build_stamp_postscript(page_numbers=page_numbers, watermark=watermark,
                                                    total_pages=total_pages, start_page=start_page)])
-    _run(*args, "-f", src, cwd=cwd)
+    try:
+        _run(*args, "-f", src, cwd=cwd)
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        if user_password:
+            raise ValueError("Không thể tạo PDF được bảo vệ bằng mật khẩu.") from None
+        raise
     return dst
 
 
@@ -284,9 +425,14 @@ def _publish_directory(folder, base):
 
 def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="original",
                         compress="none", *, split_every: int = 0, page_numbers: bool = False,
-                        watermark: str = "", emit=None) -> dict:
+                        watermark: str = "", scan_filter: str = "none", user_password: str = "",
+                        owner_password: str = "", nup: int = 1, emit=None) -> dict:
+    user_password = _validate_pdf_password(user_password)
+    owner_password = _validate_pdf_password(owner_password)
     _validate(pages)
+    _validate_scan_filter(scan_filter)
     if (type(split_every) is not int or not 0 <= split_every <= 10000
+            or type(nup) is not int or nup not in (1, 2, 4)
             or not isinstance(page_numbers, bool) or not isinstance(watermark, str)):
         raise ValueError("Tùy chọn xuất PDF không hợp lệ.")
     watermark = _sanitize_stamp_text(watermark)
@@ -297,24 +443,36 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=target.parent) as tmp:
         folder = Path(tmp)
-        extracted = _extract_pages(pages, folder)
+        sheet_count = (len(pages) + nup - 1) // nup
         parts = []
-        step = split_every or len(pages)
-        chunks = (len(pages) + step - 1) // step
-        finalize = bool(compress != "none" or page_numbers or watermark)
-        total = len(pages) + chunks * (1 + int(finalize))
-        for i, page in enumerate(pages, 1):
-            if page.kind == "pdf":
-                part = extracted[page.source_path, page.source_page]
-                if page.rotation:
-                    rotated = folder / f"rotated-{i}.pdf"
-                    shutil.copyfile(part, rotated)
-                    _rotate_extracted(rotated, page.rotation)
-                    part = rotated
-            else:
-                part = _image_pdf(page, folder, i, page_fit)
-            parts.append(part)
-            _notify(emit, i, total)
+        step = split_every or sheet_count
+        chunks = (sheet_count + step - 1) // step
+        finalize = bool(compress != "none" or page_numbers or watermark or scan_filter == "grayscale"
+                        or user_password)
+        total = sheet_count + chunks * (1 + int(finalize))
+        if nup == 1:
+            clean_scan = scan_filter == "clean_scan"
+            extracted = {} if clean_scan else _extract_pages(pages, folder)
+            for i, page in enumerate(pages, 1):
+                if page.kind == "blank":
+                    part = _blank_pdf(folder, i, page.rotation)
+                elif page.kind == "image":
+                    part = _image_pdf(page, folder, i, page_fit, scan_filter)
+                elif clean_scan:
+                    part = _clean_scan_pdf_page(page, folder, i)
+                else:
+                    part = extracted[page.source_path, page.source_page]
+                    if page.rotation:
+                        rotated = folder / f"rotated-{i}.pdf"
+                        shutil.copyfile(part, rotated)
+                        _rotate_extracted(rotated, page.rotation)
+                        part = rotated
+                parts.append(part)
+                _notify(emit, i, total)
+        else:
+            for i, start in enumerate(range(0, len(pages), nup), 1):
+                parts.append(_nup_pdf(pages[start:start + nup], folder, i, nup, scan_filter))
+                _notify(emit, i, total)
         if emit:
             emit("stage", "Đang ghép PDF…")
         split_dir = folder / "split"
@@ -336,7 +494,8 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
                 emit("stage", "Đang nén PDF…")
             result = _finalize_pdf(merged, folder / f"final-{idx}.pdf", compress=compress,
                                    page_numbers=page_numbers, watermark=watermark, total_pages=len(parts),
-                                   start_page=start + 1, cwd=folder)
+                                   start_page=start + 1, cwd=folder, scan_filter=scan_filter,
+                                   user_password=user_password, owner_password=owner_password)
             if finalize:
                 done += 1
                 _notify(emit, done, total)
@@ -345,6 +504,10 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
                 os.link(result, split_dir / name)
                 names.append(name)
                 total_bytes += result.stat().st_size
+                if result != merged:
+                    result.unlink(missing_ok=True)
+                if len(chunk) > 1:
+                    merged.unlink(missing_ok=True)
         if split_every:
             published = _publish_directory(split_dir, target.parent / target.stem)
             return dict(dir=str(published), paths=[str(published / name) for name in names],
@@ -355,37 +518,91 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
                 os.link(result, path)
             except FileExistsError:
                 continue
-            return dict(path=str(path), name=path.name, pages=len(pages), size_mb=round(size/1048576, 2))
+            return dict(path=str(path), name=path.name, pages=sheet_count, size_mb=round(size/1048576, 2))
+
+
+def unlock_pdf(input_path: str, output_dir: str, password: str, *, emit=None) -> dict:
+    source = _source(input_path)
+    if source.suffix.lower() != ".pdf":
+        raise ValueError("Chọn tệp PDF để gỡ mật khẩu.")
+    password = _validate_pdf_password(password, required=True)
+    root = Path(output_dir).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    if emit:
+        emit("stage", "Đang gỡ mật khẩu PDF…")
+    _notify(emit, 0, 1)
+    with TemporaryDirectory(dir=root) as tmp:
+        folder = Path(tmp)
+        dst = folder / "unlocked.pdf"
+        try:
+            # Ghostscript can otherwise exit successfully after a decryption error.
+            _run("gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dPDFSTOPONERROR", "-sDEVICE=pdfwrite",
+                 f"-sPDFPassword={password}", f"-sOutputFile={dst.name}", "-f", source, cwd=folder)
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            raise ValueError("Mật khẩu PDF không đúng hoặc không thể mở khóa tệp.") from None
+        pages = 0
+        if shutil.which("pdfinfo"):
+            info = _run("pdfinfo", dst)
+            count = re.search(rb"^Pages:[ \t]+(\d+)", info, re.MULTILINE)
+            if count:
+                pages = int(count[1])
+        size = dst.stat().st_size
+        for path in _candidates(root / f"{source.stem}-unlocked.pdf"):
+            try:
+                os.link(dst, path)
+            except FileExistsError:
+                continue
+            _notify(emit, 1, 1)
+            return dict(path=str(path), name=path.name, pages=pages,
+                        size_mb=round(size/1048576, 2), unlocked=True)
 
 
 def export_pages_to_images(pages: list[PageItem], output_dir: str, fmt="png",
-                           dpi=150, *, emit=None) -> dict:
+                           dpi=150, *, scan_filter: str = "none", emit=None,
+                           max_workers: int | None = None) -> dict:
     _validate(pages)
+    _validate_scan_filter(scan_filter)
     if fmt not in ("png", "jpg") or dpi not in (150, 200, 300) or not str(output_dir).strip():
         raise ValueError("Tùy chọn xuất ảnh không hợp lệ.")
+    if max_workers is not None and (type(max_workers) is not int or max_workers < 1):
+        raise ValueError("Tùy chọn xuất ảnh không hợp lệ.")
+    workers = max(1, min(len(pages), max_workers or min(4, os.cpu_count() or 2)))
+    pad = max(3, len(str(len(pages))))
     root = Path(output_dir).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
-    stem = Path(pages[0].source_path).stem
+    name = next((Path(page.source_path).stem for page in pages if page.kind != "blank"), "blank-pages")
     with TemporaryDirectory(dir=root) as tmp:
         folder = Path(tmp) / "pages"
         folder.mkdir()
-        for i, item in enumerate(pages, 1):
-            source = Path(item.source_path).absolute()
-            if item.kind == "pdf":
-                n = str(item.source_page)
-                _run("pdftoppm", "-f", n, "-l", n, "-singlefile", "-r", str(dpi),
-                     "-png", source, Path(tmp) / "render")
-                source = Path(tmp) / "render.png"
-            with _image(source, item.rotation) as img:
-                img.save(folder / f"page-{i:03}.{fmt}", dpi=(dpi, dpi), quality=95)
-            _notify(emit, i, len(pages))
-        target = _publish_directory(folder, root / stem)
+
+        def _render_one(i, item):
+            png = Path(tmp) / f"render-{i:0{pad}d}.png"
+            with closing(_render_page_image(item, png, dpi)) as img, closing(
+                _apply_scan_filter(img, scan_filter)
+            ) as filtered:
+                filtered.save(folder / f"page-{i:0{pad}d}.{fmt}", dpi=(dpi, dpi), quality=95)
+
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = []
+            completed = 0
+            try:
+                for i, item in enumerate(pages, 1):
+                    futures.append(executor.submit(_render_one, i, item))
+                for future in as_completed(futures):
+                    future.result()
+                    completed += 1
+                    _notify(emit, completed, len(pages))
+            except BaseException:
+                for future in futures:
+                    future.cancel()
+                raise
+        target = _publish_directory(folder, root / name)
         return dict(dir=str(target), count=len(pages), format=fmt)
 
 
 class PdfStudioWorker:
     operations = {"load": inspect_and_load_files, "pdf": export_pages_to_pdf,
-                  "images": export_pages_to_images}
+                  "images": export_pages_to_images, "unlock": unlock_pdf}
 
     def __init__(self, on_event):
         self.emit = on_event
@@ -402,7 +619,7 @@ class PdfStudioWorker:
 
         def run():
             try:
-                if operation != "load":
+                if operation in ("pdf", "images"):
                     self.emit("stage", "Đang xuất trang…")
                 result = work(*args, emit=self.emit, **kwargs)
             except Exception as exc:

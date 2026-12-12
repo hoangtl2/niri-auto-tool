@@ -61,6 +61,15 @@ el("rotateSelectedRight").onclick();
 assert.deepEqual(layout.map(p => p.rotation), [90, 0, 90]);
 el("deleteSelected").onclick();
 assert.deepEqual(layout.map(p => p.id), ["B"]);
+assert.equal(studio.hasSelection(), false);
+studio.deleteSelected();
+assert.deepEqual(layout.map(p => p.id), ["B"]);
+el("selectAll").onclick();
+assert.equal(studio.hasSelection(), true);
+studio.deleteSelected();
+assert.deepEqual(layout, []);
+studio.undo();
+assert.deepEqual(layout.map(p => p.id), ["B"]);
 el("clearPages").onclick();
 assert.deepEqual(layout, []);
 studio.undo();
@@ -106,3 +115,29 @@ studio.undo();
 assert.equal(layout.at(-1).id, "landscape");
 studio.undo();
 assert.equal(layout.at(-1).rotation, 0);
+
+// Opening preview then undoing or resetting closes the lightbox and releases images.
+builtCards.at(-1).querySelector(".paper").ondblclick({target: {closest: () => null}});
+assert.equal(el("studioLightbox").open, true);
+const staleOnUndo = requests.at(-1)[1];
+studio.undo();
+assert.equal(el("studioLightbox").open, false);
+assert.equal(el("previewImage").src, undefined);
+studio.receive("preview", {...staleOnUndo, url: "stale-after-undo"});
+assert.equal(el("previewImage").src, undefined);
+
+studio.redo();
+const lastCardImg = builtCards.at(-1).querySelector("img");
+assert.equal(lastCardImg.src, undefined); // Cleared card released src on undo/render rebuild.
+append("F");
+const cardF = builtCards.at(-1);
+assert.equal(cardF.querySelector("img").src, undefined); // No thumb_data_url when omitted, set explicitly to verify release:
+cardF.querySelector("img").src = "niri-thumb://f.jpg";
+cardF.querySelector(".paper").ondblclick({target: {closest: () => null}});
+const reqF = requests.at(-1)[1];
+el("clearPages").onclick();
+assert.equal(el("studioLightbox").open, false);
+assert.equal(el("previewImage").src, undefined);
+assert.equal(cardF.querySelector("img").src, undefined);
+studio.receive("preview", {...reqF, url: "late-preview"});
+assert.equal(el("previewImage").src, undefined);

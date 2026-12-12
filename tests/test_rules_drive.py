@@ -1,13 +1,15 @@
 """Rules, scheduler timing and Drive preview tests with no network activity."""
 
+import asyncio
 import base64
 import io
 import json
+import re
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 from PIL import Image
 
@@ -29,6 +31,7 @@ class RuleTests(unittest.TestCase):
                              interval_sec=23, jitter_sec=3, random_order=True, max_count=4))
             self.assertEqual(cfg.chat.max_duration_min, 12)
             self.assertEqual(cfg.chat.cdp_port, 9999)
+            self.assertEqual(cfg.chat.target_channel_lock, "")
             cfg.chat.rules.append(ChatRule(name="Hai", enabled=False))
             cfg.gdrive.recent_downloads = [{"path": str(i)} for i in range(12)]
             save_config(cfg, path)
@@ -45,6 +48,18 @@ class RuleTests(unittest.TestCase):
         self.assertEqual((rule.interval_sec, rule.jitter_sec, rule.max_count), (1, 0, 0))
         with self.assertRaises(ValueError):
             chat.AutoChatWorker().start(cfg)
+
+    def test_random_integer_template_bounds(self):
+        for token, bounds, number in (
+            ("{rand_num:1-10}", (1, 10), 10),
+            ("{rand_num:10-5}", (5, 10), 5),
+            ("{rand_num:-3-3}", (-3, 3), -3),
+            ("{rand_num:-2--5}", (-5, -2), -4),
+        ):
+            with self.subTest(token=token), patch.object(chat.random, "randint", return_value=number) as randint:
+                self.assertEqual(chat.render_message_template("{count} {rand:hello} " + token, 7), f"7 hello {number}")
+                randint.assert_called_once_with(*bounds)
+        self.assertEqual(chat.render_message_template("{rand_num:1-a}", 1), "{rand_num:1-a}")
 
     def test_independent_clocks(self):
         now = 0.
@@ -80,10 +95,128 @@ class RuleTests(unittest.TestCase):
         self.assertTrue(all(r["done"] for r in last["rules"]))
         self.assertEqual(events[-1], ("complete", "count"))
 
+    def test_pause_preserves_counts_and_shifts_schedule_and_duration(self):
+        now, pause_waits = 0., 0
+        sent, events = [], []
+        status, log = Mock(), Mock()
+        worker = chat.AutoChatWorker(
+            on_event=lambda k, v: events.append((k, v)), on_status=status, on_log=log,
+        )
+        worker._thread = Mock()
+        worker._thread.is_alive.return_value = True
+
+        def wait(seconds):
+            nonlocal now, pause_waits
+            if worker.is_paused:
+                self.assertEqual(seconds, .15)
+                self.assertEqual(sent, [("A1", 0.)])
+                self.assertEqual(worker.count, 1)
+                now += 40
+                pause_waits += 1
+                if pause_waits == 2:
+                    self.assertFalse(worker.toggle_pause())
+            else:
+                now += seconds
+                if now == .25:
+                    self.assertTrue(worker.toggle_pause())
+            return False
+
+        def send(text, **kwargs):
+            self.assertFalse(worker.is_paused)
+            sent.append((text, round(now, 2)))
+            return "#mock"
+
+        rules = [ChatRule(messages=[f"{name}{{count}}"], interval_sec=1, jitter_sec=0, max_count=2)
+                 for name in ("A", "B")]
+        with (patch.object(chat, "monotonic", side_effect=lambda: now),
+              patch("core.duration.time.monotonic", side_effect=lambda: now),
+              patch.object(worker._stop_event, "wait", side_effect=wait),
+              patch.object(chat, "send_vesktop_message", side_effect=send)):
+            duration = chat.Duration(1)
+            with patch.object(chat, "Duration", return_value=duration):
+                worker._run_loop(ChatConfig(rules=rules, max_duration_min=1))
+
+        self.assertEqual(pause_waits, 2)
+        self.assertEqual(duration.end, 140.)
+        self.assertEqual(sent, [("A1", 0.), ("B1", 80.5), ("A2", 81.), ("B2", 81.5)])
+        self.assertEqual([value for kind, value in events if kind == "paused"], [True, False])
+        before_pause = events[0][1]
+        after_resume = events[events.index(("paused", False)) + 1][1]
+        for snapshot in (before_pause, after_resume):
+            self.assertEqual(snapshot["total"], 1)
+            self.assertEqual([r["sent_count"] for r in snapshot["rules"]], [1, 0])
+        self.assertEqual([r["next_in_sec"] for r in after_resume["rules"]], [.75, .25])
+        status.assert_any_call("Tạm dừng", 1)
+        status.assert_any_call("Đang chạy", 1)
+        log.assert_any_call("[AutoChat] Đã tạm dừng.")
+        log.assert_any_call("[AutoChat] Đã tiếp tục.")
+        self.assertEqual(worker.count, 4)
+        self.assertEqual(events[-1], ("complete", "count"))
+
+    def test_stop_while_paused_preserves_counts_without_completing(self):
+        events = []
+        worker = chat.AutoChatWorker(on_event=lambda k, v: events.append((k, v)))
+        worker._thread = Mock()
+        worker._thread.is_alive.return_value = True
+
+        def on_wait(_seconds):
+            if worker.is_paused:
+                worker.stop()
+                return True
+            worker.pause()
+            return False
+
+        with (patch.object(worker._stop_event, "wait", side_effect=on_wait),
+              patch.object(chat, "send_vesktop_message", return_value="#mock") as send):
+            worker._run_loop(ChatConfig(rules=[ChatRule(messages=["A{count}"], max_count=2)]))
+        send.assert_called_once()
+        self.assertEqual(worker.count, 1)
+        self.assertEqual(events[0][1]["rules"][0]["sent_count"], 1)
+        self.assertEqual(events[-1], ("paused", True))
+        self.assertFalse(worker.is_paused)
+
     def test_single_rule_test(self):
         with patch.object(chat, "send_vesktop_message") as send:
             chat.send_rule_test(ChatRule(messages=[" ", "Chào {count}"]), "localhost", 9999)
             send.assert_called_once_with("Chào 1", host="localhost", port=9999)
+
+    def test_channel_lock_retries_each_rule_without_counting_as_failure(self):
+        now = 0.
+        attempts, events, logs = [], [], []
+        worker = chat.AutoChatWorker(on_event=lambda k, v: events.append((k, v)), on_log=logs.append)
+        mismatch = chat.ChannelMismatchError("Waiting for #target (current: #other)")
+
+        def wait(seconds):
+            nonlocal now
+            now += seconds
+            return now > 8
+
+        def send(text, *, host, port, expected_channel):
+            self.assertEqual((host, port, expected_channel), ("127.0.0.1", 9222, "#target"))
+            attempts.append((text, round(now, 2), worker.count))
+            if len(attempts) not in (4, 6):
+                raise mismatch
+            return "#target"
+
+        rules = [ChatRule(messages=[text], max_count=1) for text in ("A{count}", "B{count}")]
+        with (
+            patch.object(chat, "monotonic", side_effect=lambda: now),
+            patch.object(worker._stop_event, "wait", side_effect=wait),
+            patch.object(chat, "send_vesktop_message", side_effect=send),
+        ):
+            worker._run_loop(ChatConfig(rules=rules, target_channel_lock="#target"))
+
+        self.assertEqual(attempts, [
+            ("A1", 0., 0), ("B1", .5, 0), ("A1", 2., 0),
+            ("B1", 2.5, 0), ("A1", 4., 1), ("A1", 6., 1),
+        ])
+        lock_events = [value for kind, value in events if kind in ("channel_locked", "channel")]
+        locked = {"expected": "#target", "detail": str(mismatch)}
+        self.assertEqual(lock_events, [locked, locked, locked, "#target", locked, "#target"])
+        self.assertNotIn("failure", [kind for kind, _ in events])
+        self.assertEqual(sum(str(mismatch) in line for line in logs), 2)
+        self.assertEqual(worker.count, 2)
+        self.assertEqual(events[-1], ("complete", "count"))
 
     def test_bridge(self):
         cfg = AppConfig()
@@ -94,6 +227,21 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(payload["chat"]["rules"][1]["messages"], ["A", "B"])
         self.assertEqual(payload["gdrive"]["scale_factor"], 1)
         self.assertNotEqual(cfg.chat.messages, ["A", "B"])
+
+    def test_channel_lock_config_roundtrip_and_bridge(self):
+        lock = "#" + "à" * 119
+        padded = f"  {lock}extra\t"
+        self.assertEqual(ChatConfig(target_channel_lock=padded).target_channel_lock, lock)
+        cfg = AppConfig()
+        edit(cfg, "chat", "target_channel_lock", padded)
+        self.assertEqual(cfg.chat.target_channel_lock, lock)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            save_config(cfg, path)
+            loaded = load_config(path)
+        self.assertEqual(form_state(loaded)["chat"]["target_channel_lock"], lock)
+        edit(loaded, "chat", "target_channel_lock", "  ")
+        self.assertEqual(loaded.chat.target_channel_lock, "")
 
     def test_match_stop_keyword(self):
         self.assertEqual(chat.match_stop_keyword("  Please   solve  CAPTCHA now ", ["", "captcha", "verify"]), "captcha")
@@ -119,6 +267,53 @@ class RuleTests(unittest.TestCase):
             payload = form_state(loaded)
             self.assertTrue(payload["chat"]["stop_guard_enabled"])
             self.assertEqual(payload["chat"]["stop_keywords"], ["captcha", "xác minh", "verify"])
+
+    def test_parse_stop_regex(self):
+        self.assertEqual(chat.parse_stop_regex("  Re:code [0-9]+  "), ("code [0-9]+", re.IGNORECASE))
+        self.assertEqual(chat.parse_stop_regex("/Pattern/"), ("Pattern", 0))
+        self.assertEqual(chat.parse_stop_regex("/a/b/ims"), ("a/b", re.I | re.M | re.S))
+        self.assertEqual(chat.parse_stop_regex("re:" + "x" * 200), ("x" * 200, re.I))
+        for pattern in ("captcha", "re:  ", "//i", "/foo", "/foo/xyz", "re:" + "x" * 201):
+            with self.subTest(pattern=pattern):
+                self.assertIsNone(chat.parse_stop_regex(pattern))
+
+    def test_find_invalid_stop_patterns(self):
+        invalid = ["re:[", "/foo/xyz", "//i", "/missing", "RE:", "/" + "x" * 201 + "/"]
+        keywords = ["captcha", "re:verify", "/Pattern/", *[f" {pattern} " for pattern in invalid]]
+        self.assertEqual(chat.find_invalid_stop_patterns(keywords), invalid)
+
+    def test_match_stop_regex(self):
+        self.assertEqual(chat.match_stop_keyword("CODE 123", [r" re:code \d+ "]), r"re:code \d+")
+        self.assertEqual(chat.match_stop_keyword("CAP\u200bTCHA", ["/captcha/i"]), "/captcha/i")
+        self.assertIsNone(chat.match_stop_keyword("pattern", ["/Pattern/"]))
+        self.assertEqual(chat.match_stop_keyword("Pattern", ["/Pattern/"]), "/Pattern/")
+        self.assertEqual(chat.match_stop_keyword("header\nFirst\nSecond", ["/^first.second$/ims"]), "/^first.second$/ims")
+        self.assertIsNone(chat.match_stop_keyword(" \u200b ", ["/.*/"]))
+        self.assertEqual(chat.match_stop_keyword("verify", ["re:[", "/foo/xyz", "/(/", "verify"]), "verify")
+        self.assertIsNone(chat.match_stop_keyword("/foo/xyz", ["/foo/xyz"]))
+
+    def test_guard_stops_on_regex_match(self):
+        events = []
+        worker = chat.AutoChatWorker(on_event=lambda k, v: events.append((k, v)))
+        pattern = r"/verify account \d+/i"
+        cfg = ChatConfig(
+            rules=[ChatRule(messages=["ping"], max_count=1)],
+            stop_guard_enabled=True,
+            stop_keywords=[pattern],
+        )
+        with (
+            patch.object(chat, "read_vesktop_recent_messages", side_effect=[
+                ("#bot", [(10, "Old message")]),
+                ("#bot", [(11, "Please VERIFY ACCOUNT 123")]),
+            ]),
+            patch.object(chat, "send_vesktop_message") as send,
+        ):
+            worker._run_loop(cfg)
+
+        send.assert_not_called()
+        self.assertEqual([v for k, v in events if k == "guard_stop"], [
+            {"keyword": pattern, "snippet": "Please VERIFY ACCOUNT 123", "channel": "#bot"},
+        ])
 
     def test_guard_ignores_existing_and_stops_on_new_before_send(self):
         now = 0.0
@@ -321,3 +516,106 @@ class DriveTests(unittest.TestCase):
         self.worker._run("mock", self.cfg, "")
         self.assertIn("đăng nhập", self.events[-1][1])
         self.browser.close.assert_awaited_once()
+
+    def test_parse_page_range(self):
+        self.assertEqual(drive.parse_page_range(" \t", 4), [0, 1, 2, 3])
+        self.assertEqual(drive.parse_page_range("8-4, 2;2-3\n12", 5), [1, 2, 3, 4])
+        for spec in ("0", "2-0", "1 - 3", "1-2-3", "a", "1.5", "9,2-0"):
+            with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, "Khoảng trang không hợp lệ"):
+                drive.parse_page_range(spec, 5)
+        for spec in ("6, 7-9", ",;"):
+            with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, "Không có trang nào"):
+                drive.parse_page_range(spec, 5)
+
+    def test_extract_gdrive_queue(self):
+        first, second, third = "document_001", "document_002", "document_003"
+        url = f"https://drive.google.com/file/d/{first}/view"
+        user_url = f"https://drive.google.com/u/0/file/d/{second}/edit?usp=sharing"
+        query_url = f"https://drive.google.com/open?id={second}"
+        self.assertEqual(drive.extract_gdrive_queue(f"{url}\n{user_url}\n{query_url}, {first}\t{third}"),
+                         [first, second, third])
+        for raw in (" , \n", f"{first} bad", f"{first},https://[bad"):
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "ID Google Drive không hợp lệ"):
+                drive.extract_gdrive_queue(raw)
+
+    def test_page_retry_recovers_after_transient_failures(self):
+        pages = self.page.locator.return_value
+        scroll = pages.nth.return_value.scroll_into_view_if_needed
+        scroll.side_effect = [TimeoutError(), None, None]
+        self.page.evaluate.side_effect = [RuntimeError("Transient render error"), self.page.evaluate.return_value]
+        with patch.object(drive.asyncio, "sleep", new_callable=AsyncMock) as sleep:
+            self.worker._run("mock", self.cfg, "", page_range="1")
+
+        self.assertEqual(scroll.await_count, 3)
+        self.assertEqual(sleep.await_args_list, [call(.25), call(.5), call(1)])
+        self.assertEqual(sum("thử lại" in v for k, v in self.events if k == "stage"), 2)
+        self.assertEqual(self.events[-1][0], "complete")
+        self.assertEqual(self.events[-1][1]["pages"], 1)
+
+    def test_page_cancel_skips_retries(self):
+        self.page.evaluate.side_effect = asyncio.CancelledError()
+        with patch.object(drive.asyncio, "sleep", new_callable=AsyncMock) as sleep:
+            self.worker._run("mock", self.cfg, "")
+        self.page.evaluate.assert_awaited_once()
+        sleep.assert_awaited_once_with(.25)
+        self.assertEqual(self.events[-1], ("cancelled", None))
+        self.assertFalse(list(self.folder.iterdir()))
+
+    def test_download_only_selected_pages(self):
+        self.page.locator.return_value.count.return_value = 6
+        self.worker._run("mock", self.cfg, "Selected", page_range="6,4-3,4")
+        self.assertEqual(self.page.evaluate.await_args_list,
+                         [call(drive.EXTRACT, [drive.PAGE, i]) for i in (2, 3, 5)])
+        progress = [(v["current_page"], v["total_pages"]) for k, v in self.events if k == "progress"]
+        self.assertEqual(progress, [(0, 3), (1, 3), (2, 3), (3, 3)])
+        event, result = self.events[-1]
+        self.assertEqual(event, "complete", result)
+        self.assertEqual(set(result), {"path", "name", "pages", "size_mb", "timestamp"})
+        info = subprocess.check_output(["pdfinfo", result["path"]], text=True)
+        self.assertRegex(info, r"Pages:\s+3\b")
+
+    def test_queue_continues_after_item_failure(self):
+        file_ids = ["document_001", "document_002", "document_003"]
+        self.page.goto.side_effect = [None, RuntimeError("Preview unavailable"), None]
+        self.worker.start("\n".join(file_ids), self.cfg, "Custom", page_range="2")
+        self.worker._thread.join()
+
+        self.factory.return_value.__aenter__.return_value.chromium.launch.assert_awaited_once()
+        self.browser.close.assert_awaited_once()
+        self.assertEqual(self.page.close.await_count, 3)
+        self.assertEqual([c.args[0] for c in self.page.goto.await_args_list],
+                         [f"https://drive.google.com/file/d/{file_id}/preview" for file_id in file_ids])
+        errors = [v for k, v in self.events if k == "item_error"]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("#2/3", errors[0])
+        self.assertIn("Preview unavailable", errors[0])
+        items = [v for k, v in self.events if k == "item_complete"]
+        self.assertEqual([item["name"] for item in items], ["Bài học.pdf", "Bài học (1).pdf"])
+        self.assertTrue(all(item["pages"] == 1 and Path(item["path"]).is_file() for item in items))
+        completed_pages = [v for k, v in self.events if k == "progress" and v["current_page"] == 1]
+        self.assertEqual([(v["queue_index"], v["queue_total"], v["queue_failed"], v["total_pages"])
+                          for v in completed_pages], [(1, 3, 0, 1), (3, 3, 1, 1)])
+        self.assertEqual(self.events[-1], ("complete", dict(queue_total=3, saved=2, failed=1,
+                                                           items=items, name="2/3 PDF")))
+
+    def test_browser_context_shutdown_resilience(self):
+        self.browser.close.side_effect = RuntimeError("close failed")
+
+        async def run_cases():
+            # Body exception must not be masked by a secondary browser.close failure.
+            with self.assertRaisesRegex(ValueError, "primary boom"):
+                async with self.worker._browser():
+                    raise ValueError("primary boom")
+
+            # Cancelled exit suppresses transient close errors.
+            async with self.worker._browser():
+                self.worker.stop()
+
+            # Clean non-cancelled exit still surfaces unexpected close errors.
+            self.worker._stop.clear()
+            with self.assertRaisesRegex(RuntimeError, "close failed"):
+                async with self.worker._browser():
+                    pass
+
+        asyncio.run(run_cases())
+        self.assertEqual(self.browser.close.await_count, 3)

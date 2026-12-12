@@ -1,0 +1,200 @@
+MODE: SELF_CODER
+NEW_TOOLS_CREATED: 4/4
+
+# Niri Auto Tool — v2 Evolution Progress
+
+## Round 1 — Core Optimization & Dock v2 + Ctrl+K
+- [x] DONE 1.1 Persist PDF Studio & Local Drop directories in config
+- [x] DONE 1.2 Multi-threaded PDF Studio image export
+- [x] DONE 1.3 Optimize ydotool click batching to reduce subprocess spawning
+- [x] DONE 1.4 Tab-scoped UI rendering & pause background animations on window blur
+- [x] DONE 1.5 Upgrade Dock v2 (smooth sliding glass pill, overflow-safe track, Ctrl+K Command Palette)
+
+## Round 2 — Auto Chat & Auto Click v2
+- [x] DONE 2.1 Auto Chat: target Discord channel lock
+- [x] DONE 2.2 Auto Chat: Regex Stop Guard
+- [x] DONE 2.3 Auto Chat: Pause/Resume preserving counters & `{rand_num:min-max}` variable
+- [x] DONE 2.4 Auto Click: Niri focused-window lock (`niri msg -j focused-window`)
+- [x] DONE 2.5 Auto Click: Double-click / Hold / Auto Key modes
+
+## Round 3 — Drive Download & PDF Studio v3
+- [x] DONE 3.1 Drive Download: multi-link queue, per-page retry on network error, page range selection
+- [x] DONE 3.2 PDF Studio: Clean Scan / Grayscale filter
+- [x] DONE 3.3 PDF Studio: PDF password protect / unlock via `gs`
+- [x] DONE 3.4 PDF Studio: N-up merge (2-in-1 / 4-in-1) & insert blank page
+
+## Audit 1 (After Round 3)
+- [x] DONE A1 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 4 — Local Drop v3
+- [x] DONE 4.1 Image/PDF preview thumbnails
+- [x] DONE 4.2 1-tap Clipboard sync
+- [x] DONE 4.3 PIN protection / connection approval mode for public Wi-Fi
+
+## Round 5 — New Tool #1: Image / Media Studio (NEW_TOOLS_CREATED -> 1/4)
+- [x] DONE 5.1 Batch image compress/convert (PNG/JPG/WebP/AVIF), resize, strip EXIF
+- [x] DONE 5.2 Lightweight video/audio trim & compress via `ffmpeg`
+- [x] DONE 5.3 Liquid Glass UI + VI/EN i18n + 1-tap bridge to Local Drop & PDF Studio
+
+## Round 6 — New Tool #2: Screen OCR & Quick Snip (NEW_TOOLS_CREATED -> 2/4)
+- [x] DONE 6.1 Wayland snip/fullscreen/clipboard OCR backend (grim + slurp + tesseract)
+- [x] DONE 6.2 Liquid Glass OCR UI + Re-OCR + history + tool bridges
+
+## Audit 2 (After Round 6)
+- [x] DONE A2 Full audit: RAM/perf check, 8-tab Dock & Liquid Glass polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 7 — Deep Performance & Liquid Glass Polish
+- [x] DONE 7.1 Deep RAM & resource optimization (prune orphan studio thumbs, bound drop rate-limit map, debounce log filter)
+- [x] DONE 7.2 Liquid Glass & motion polish (specular sheen, tactile press states, dock scroll fade, theme/motion audit)
+
+## Round 8 — New Tool #3: Clipboard Vault & Quick Snippets (NEW_TOOLS_CREATED -> 3/4)
+- [x] DONE 8.1 Persistent encrypted-perm vault, dedupe/pin/search, snippet templates & Wayland watcher
+- [x] DONE 8.2 Liquid Glass Vault UI (`Ctrl+8`), Command Palette & Local Drop bridge
+
+## Round 9 — Startup Speed, UX Depth & Edge-Case Hardening
+- [x] DONE 9.1 Lazy heavy-module imports & faster startup + PDF Studio / Drive edge-case polish
+- [x] DONE 9.2 Auto Chat / Auto Click ergonomics, quick profiles & accessibility polish
+
+## Audit 3 (After Round 9)
+- [x] DONE A3 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 10 — New Tool #4 (Final Cap 4/4): Niri Workspace & Window Hub
+- [x] DONE 10.1 Niri IPC workspace/window snapshot, safe compositor actions & persistent macro backend
+- [x] DONE 10.2 Liquid Glass Niri Hub UI (`Ctrl+9`), Command Palette, VI/EN i18n & tests
+
+## Round 11 — Deep RAM Optimization & Existing Tool Depth
+- [x] DONE 11.1 WebView & background timer/state diffing RAM reductions + Local Drop/Media edge-case polish
+- [x] DONE 11.2 PDF Studio / Screen OCR / Clipboard Vault depth & keyboard workflow upgrades
+
+## Round 12 — Liquid Glass Motion, Contrast & Accessibility Polish
+- [x] DONE 12.1 Micro-interactions, theme contrast audit (Matcha Light + dark themes) & reduced-motion polish
+
+## Audit 4 (After Round 12)
+- [x] DONE A4 Full audit: RAM/perf check, 10-tab Dock & Liquid Glass polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 13 — Core Imaging RAM Closure & Dark-Theme OCR Accuracy
+- [x] DONE 13.1 Explicitly close intermediate PIL images across PDF Studio, Media Studio, and Screen OCR
+- [x] DONE 13.2 Auto-invert dark-mode screenshots in Screen OCR preprocessing + tests
+
+## Round 14 — Local Drop & Clipboard Vault Memory & Recovery Hardening
+- [x] DONE 14.1 Clear Local Drop thumb cache on stop, close thumbnail intermediates & harden Vault recovery/templates
+
+## Round 15 — Auto Chat / Drive / Niri Hub Depth & Liquid Glass Polish
+- [x] DONE 15.1 Edge-case & ergonomics polish across Auto Chat, Drive, Niri Hub & Liquid Glass micro-interactions
+
+## Audit 5 (After Round 15)
+- [x] DONE A5 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 16 — Core Robustness, Drive & Network/CDP Memory Depth
+- [x] DONE 16.1 Harden Drive PDF page-image handling & PDF Studio corrupted-input/unlock feedback
+- [x] DONE 16.2 Harden Local Drop HTTP payload bounds & Vesktop CDP reconnect/resource cleanup
+
+## Round 17 — UI Smoothness, State Diffing & Keyboard Ergonomics
+- [x] DONE 17.1 Zero-churn state diffing & cached DOM updates in `renderHero`, `renderRules` & `ocr` settings
+- [x] DONE 17.2 Accessibility cues, Help shortcut clarity & Command Palette keyword polish
+
+## Round 18 — Liquid Glass Elevation, Dark-Theme Contrast & Motion Polish
+- [x] DONE 18.1 Unified Liquid Glass border/elevation contrast across dark themes & reduced-motion polish
+
+## Audit 6 (After Round 18)
+- [x] DONE A6 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 19 — Config Atomicity, AutoClick & IPC Reliability Hardening
+- [x] DONE 19.1 Atomic `0600` config persistence in `core/config.py` + crash-safety tests
+- [x] DONE 19.2 AutoClick `hold` press guard, `stdin=DEVNULL` on `ydotool` & clean `IPCServer.stop()` thread join
+
+## Round 20 — Frontend Tick Smoothness & Zero-Churn State Diffing
+- [x] DONE 20.1 Zero-churn DOM updates for `renderDrive`, `renderChannelLock`, and `renderGuard` in `ui/web/app.js`
+
+## Round 21 — Liquid Glass Micro-Interactions & Responsive Edge Polish
+- [x] DONE 21.1 Narrow-viewport / Niri split-tile layout & focus-ring contrast polish across all 5 themes
+
+## Audit 7 (After Round 21)
+- [x] DONE A7 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 22 — Core Memory, Subprocess & Concurrency Polish
+- [x] DONE 22.1 Bound PDF Studio preview cache / temp cleanup & Drive downloader browser context shutdown resilience
+- [x] DONE 22.2 Media Studio `ffprobe` / `ffmpeg` pipe & thread cleanup hardening
+
+## Round 23 — UI Memory Leak Prevention & Tab Lifecycle Smoothness
+- [x] DONE 23.1 Event listener / timer & lightbox image URL release on WebView cleanup and Studio reset
+
+## Round 24 — Liquid Glass Motion & Visual Consistency Polish
+- [x] DONE 24.1 Smooth focus/popover elevation & dark-theme hairline border refinements
+
+## Audit 8 (After Round 24)
+- [x] DONE A8 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 25 — Controller Lifecycle, Watcher & Resource Cleanup
+- [x] DONE 25.1 Harden `ClipboardWatcher` early-stop pipe/wait cleanup & controller `GLib.idle_add` lifecycle guards (`ui/ocr.py`, `ui/media.py`)
+- [x] DONE 25.2 Harden `NiriMacroStore` atomic `0600` persistence & IPC cleanup (`core/niri_hub.py`, `ui/niri_hub.py`)
+
+## Round 26 — Frontend State Diffing & Media/OCR Smoothness
+- [x] DONE 26.1 Eliminate `JSON.stringify` diffing in `ui/web/media.js` & tighten `ui/web/ocr.js` preview/history DOM updates
+
+## Round 27 — Liquid Glass Contrast, Elevation & Micro-Interaction Polish
+- [x] DONE 27.1 Refine Media/OCR/Niri/Vault focus rings, active control contrast & reduced-motion transitions across all 5 themes
+
+## Audit 9 (After Round 27)
+- [x] DONE A9 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 28 — Core Imaging & Subprocess Pipe Hygiene
+- [x] DONE 28.1 Close alpha channel PIL intermediate in `core/screen_ocr.py` `_flatten_on_white` & guard `_run_command` pipe close
+- [x] DONE 28.2 Harden `core/auto_click.py` & `core/vesktop_cdp.py` edge-case timeouts & cleanup
+
+## Round 29 — Local Drop Zero-JSON Diffing & Thumbnail Memory Hygiene
+- [x] DONE 29.1 Replace remaining `JSON.stringify` diffing in `ui/web/drop.js`, release old thumb `src` & guard redundant DOM writes
+
+## Round 30 — Liquid Glass Elevation & Keyboard Accessibility Polish
+- [x] DONE 30.1 Refine Local Drop / Clipboard Vault / Auto Chat card transitions, hairline borders & keyboard focus contrast across all 5 themes
+
+## Audit 10 (After Round 30)
+- [x] DONE A10 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 31 — IPC, Local Drop & Core Edge-Case Hardening
+- [x] DONE 31.1 Harden `core/ipc.py` stale-socket race handling & `core/local_drop.py` error/cleanup edge cases
+- [x] DONE 31.2 Harden `ui/window.py` hibernation/shutdown edge cases & controller teardown order
+
+## Round 32 — Frontend Accessibility, Keyboard Navigation & Render Efficiency
+- [x] DONE 32.1 Audit `ui/web/vault.js` and `ui/web/niri_hub.js` DOM write guards, focus preservation & empty-state ergonomics
+
+## Round 33 — Liquid Glass Motion, Print/Scroll & Theme Contrast Polish
+- [x] DONE 33.1 Polish Matcha Light & dark-theme hairline contrast, scrollbars and interactive states across remaining controls
+
+## Audit 11 (After Round 33)
+- [x] DONE A11 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 34 — Studio & Local Drop Controller Lifecycle Polish
+- [x] DONE 34.1 Close blank-page PIL buffer with `closing()` in `ui/studio.py`, add `Gio.Cancellable` dialog cancellation & localize picker titles
+- [x] DONE 34.2 Return `False` from `LocalDropController._on_server_event`, guard `push_state` on closing & cancel open file dialogs on `stop()`
+
+## Round 35 — Studio & Core UI Zero-Churn DOM Write Guards
+- [x] DONE 35.1 Guard redundant DOM writes in `ui/web/studio.js` `summary()` / `renderPasswordControls()` and `ui/web/app.js` `renderStats()`
+
+## Round 36 — Liquid Glass Input, Switch & Scrollbar Contrast Polish
+- [x] DONE 36.1 Refine custom switches, inputs, disabled states & Matcha Light contrast in `ui/web/style.css`
+
+## Audit 12 (After Round 36)
+- [x] DONE A12 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 37 — Idle Callback Return Hygiene & Window Lifecycle Guards
+- [ ] 37.1 Ensure `GLib.idle_add` callbacks in `ui/window.py` (`drive_event`, `event`, `log`, `publish`) and `ui/studio.py` (`_prune_thumbs`) return `False` explicitly + tests
+- [ ] 37.2 Audit `ui/window.py` timer/polling/hibernation closing guards & error recovery edge cases
+
+## Round 38 — Frontend DOM Write Guards for Chat Rules, Drive & Studio Preview
+- [ ] 38.1 Guard redundant DOM writes in `ui/web/app.js` (`renderChannelLock`, `renderGuard`, `renderRules`, `renderDrive`) and `ui/web/studio.js` (`updatePreview`, `updateBadges`, `renderStatusAndMessage`)
+
+## Round 39 — Liquid Glass Popover, Help & Dialog Contrast Polish
+- [ ] 39.1 Polish popover panel, dialog/toast rim highlights, help card borders & Matcha Light contrast in `ui/web/style.css`
+
+## Audit 13 (After Round 39)
+- [ ] A13 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Auto Chat v3 — Rounds 40–45 (independent of Rounds 37–39)
+- [x] 40. Offline timeline simulation for up to ten messages with preflight validation.
+- [x] 41. Rule drag-and-drop and keyboard-accessible reorder buttons.
+- [x] 42. Session-only local start and stop times, cancellation and pause handling.
+- [x] 43. Sequential mode, parallel default and session counters.
+- [x] 44. Per-preset message templates and validated append-only JSON exchange.
+- [x] 45. VI/EN controls, documentation and offline scheduler/controller tests.
+- [ ] Verify native WebKit rendering and Vesktop integration manually. Automated checks use simulated endpoints.

@@ -3,7 +3,7 @@
   <h1>Niri Auto Tool</h1>
   <p>
     <strong>Bộ công cụ desktop gọn nhẹ cho Fedora Linux + Niri (Wayland)</strong><br />
-    Auto Chat nền trên Vesktop · Auto Click · Tải PDF Drive · PDF Studio · Local Drop qua QR LAN
+    Auto Chat trên Vesktop · Auto Click · Tải PDF Drive · PDF Studio · Local Drop · Media Studio · Screen OCR · Kho Clipboard · Niri Hub
   </p>
   <p>
     <img src="https://img.shields.io/badge/Fedora-Linux-51A2DA?style=flat-square&logo=fedora&logoColor=white" alt="Fedora Linux" />
@@ -20,19 +20,23 @@
 
 | Phím tắt | Công cụ | Tính năng nổi bật |
 | :---: | :--- | :--- |
-| `Ctrl+1` | **Auto Chat** | Đa kịch bản chạy ngầm qua Vesktop CDP bền vững (`{count}`, `{time}`, `{date}`, `{rand:a\|b\|c}`). **Tự dừng an toàn** theo từ khóa (tự lọc ký tự ẩn `\u200b`) kèm thông báo khẩn cấp. |
-| `Ctrl+2` | **Auto Click** | Click trái/phải/giữa qua `ydotool` / `dotool` (pipe bền vững, không spawn tiến trình lặp), chỉnh chu kỳ `ms`, độ lệch ngẫu nhiên, đếm ngược và giới hạn tự dừng. |
-| `Ctrl+3` | **Tải Drive** | Dán link/ID tải PDF view-only (`2x` / `1x`), stream từng trang ra đĩa siêu nhẹ RAM, tự giải phóng Chromium trước khi ghép, đẩy 1 chạm sang PDF Studio hoặc Local Drop. |
-| `Ctrl+4` | **PDF Studio** | Kéo thả mượt vật lý FLIP, chọn nhanh (`Shift+Click`, Chẵn/Lẻ/Đảo chọn, dải `1-5, 8`), **Undo/Redo 30 bước**, **Quick Preview Lightbox** (`Space`/nhấp đúp), xoay giữ nguyên chữ, nén Ghostscript, tách mỗi `N` trang, đóng dấu số trang `1 / N` & watermark chéo, xuất PDF ↔ ảnh. |
-| `Ctrl+5` | **Local Drop** | Truyền tệp & ghi chú 2 chiều Laptop ↔ Điện thoại qua **QR Wi-Fi / Hotspot LAN** hoàn toàn offline, giữ chất lượng gốc, không cần cài app hay Internet, mở thẳng tệp nhận vào PDF Studio. |
+| `Ctrl+1` | **Auto Chat** | Đa kịch bản chạy ngầm qua Vesktop CDP, khóa kênh, **Tạm dừng / Tiếp tục** giữ bộ đếm. **Regex Stop Guard** hỗ trợ `re:...` và `/pattern/i`. Biến mẫu gồm `{count}`, `{time}`, `{date}`, `{rand:a\|b\|c}`, `{rand_num:min-max}`. |
+| `Ctrl+2` | **Auto Click** | Gom lệnh click theo lô với `ydotool`, hỗ trợ `dotool`, khóa theo cửa sổ đang focus trên Niri. Chế độ Click đơn / Double-click / Hold / Auto Key, có chu kỳ, độ lệch ngẫu nhiên và giới hạn tự dừng. |
+| `Ctrl+3` | **Tải Drive** | Hàng đợi nhiều link/ID PDF view-only, chọn dải trang, tự thử lại từng trang. Ghi từng trang ra đĩa ở mức `1x` / `2x`, chuyển tệp sang PDF Studio hoặc Local Drop. |
+| `Ctrl+4` | **PDF Studio** | Kéo thả FLIP, chọn theo dải, Undo/Redo 30 bước, xem nhanh và chèn trang trắng. Xuất ảnh song song, lọc **Clean Scan / Grayscale**, đặt và gỡ mật khẩu bằng `gs`, ghép **N-up (2-in-1 / 4-in-1)**, nhớ thư mục lưu. Hỗ trợ nén, tách, đánh số trang và watermark. |
+| `Ctrl+5` | **Local Drop v3** | Truyền tệp gốc và ghi chú hai chiều qua mã QR trên Wi-Fi hoặc hotspot, không cần Internet. Có ảnh thu nhỏ, đồng bộ clipboard một chạm và mở tệp nhận trong PDF Studio. Hỗ trợ mã PIN và phê duyệt thiết bị trên Wi-Fi công cộng. |
+| `Ctrl+6` | **Image / Media Studio** | Nén và chuyển đổi hàng loạt ảnh PNG, JPG, WebP, AVIF, đổi kích thước và xóa EXIF. Cắt và nén video, âm thanh bằng `ffmpeg`. Chuyển kết quả sang Local Drop hoặc PDF Studio bằng một thao tác. |
+| `Ctrl+7` | **Screen OCR & Quick Snip** | Chụp vùng hoặc toàn màn hình trên Wayland bằng `grim` và `slurp`, hoặc lấy ảnh từ clipboard. Nhận dạng tiếng Việt và tiếng Anh bằng `tesseract`, tự đảo ngược ảnh nền tối trước khi nhận dạng, hỗ trợ nhận dạng lại (Re-OCR), lịch sử và chuyển kết quả sang Local Drop, Media Studio hoặc PDF Studio. |
+| `Ctrl+8` | **Clipboard Vault & Snippets** | Lưu lịch sử clipboard cục bộ quyền `0600`, chống trùng lặp, ghim mục quan trọng, lọc khóa bí mật/token, tìm kiếm tiếng Việt không dấu, snippet động (`{date}`, `{time}`, `{year}`, `{weekday}`), theo dõi clipboard Wayland (`wl-paste --watch`) và đẩy nhanh sang Local Drop. |
+| `Ctrl+9` | **Niri Workspace & Window Hub** | Ảnh chụp nhanh Workspace / Cửa sổ / Màn hình từ Niri IPC, lọc theo tên ứng dụng hoặc tiêu đề, chuyển/đặt tên workspace, Focus / Float / Move / Close cửa sổ, chạy thao tác Niri an toàn (`toggle-overview`, `center-column`, `maximize-column`, `fullscreen-window`) và lưu **Macro Niri** nhanh (chuyển workspace hoặc focus/mở ứng dụng). |
 
 ---
 
 ## Điểm nhấn thiết kế & hiệu năng
 
-- **Liquid Glass UI:** Thanh điều hướng nổi gọn gàng, 5 bảng màu (*Nordic, Forest, Amber, Monochrome, Matcha Light*), chuyển nhanh **Glass / Matte**, quản lý **Hồ sơ (Presets)** và song ngữ **VI / EN**.
-- **Nhẹ RAM & mượt khi chạy lâu:** Thumbnail PDF Studio lưu đĩa qua scheme cục bộ `niri-thumb://` (không nhồi Base64 trong RAM), tự **ngủ đông WebKit** khi đóng về nền hoặc mất focus sau 3 phút (khi bật **Chạy ngầm**) trong khi tác vụ nền vẫn hoạt động bình thường.
-- **Chuẩn hệ sinh thái Wayland:** Thông báo trực tiếp qua `org.freedesktop.Notifications` (tương thích `inir-shell`, `mako`, `dunst`, `swaync`) và điều khiển không cần mở cửa sổ qua Unix socket IPC.
+- **Liquid Glass UI** với Dock v2 trượt mượt & hiệu ứng mờ mép cuộn, **Command Palette** (`Ctrl+K`), 5 bảng màu tối ưu tương phản (kể cả **Matcha Light** & dialog backdrop), chế độ **Glass / Matte**, CSS layout containment, hồ sơ và song ngữ **VI / EN**.
+- **Nhẹ RAM & khởi động nhanh** nhờ trì hoãn nạp các thư viện nặng (`PIL`, `playwright`, `websockets`, `zipfile`) tới khi dùng, giải phóng tức thì bộ đệm ảnh Pillow qua `contextlib.closing`, thumbnail PDF Studio / OCR lưu trên đĩa qua `niri-thumb://`, cập nhật & diff DOM theo từng vùng trên tab đang mở, tạm ngưng poll nền rảnh rỗi và tạm ngưng hiệu ứng khi mất focus. Khi bật **Chạy ngầm**, WebKit ngủ đông sau 3 phút mất focus hoặc khi đóng về nền, còn tác vụ nền vẫn chạy.
+- **Chuẩn hệ sinh thái Wayland & An toàn cục bộ:** Lưu cấu hình nguyên tử chuẩn quyền `0600`, thông báo trực tiếp qua `org.freedesktop.Notifications` (tương thích `inir-shell`, `mako`, `dunst`, `swaync`) và điều khiển không cần mở cửa sổ qua Unix socket IPC.
 
 ---
 
@@ -53,9 +57,15 @@ niri-auto-tool        # Khởi chạy ứng dụng (hoặc mở từ Fuzzel / Ro
 # Lõi ứng dụng
 sudo dnf install python3 python3-gobject gtk4 libadwaita webkitgtk6.0 python3-websockets
 
-# Tùy chọn cho PDF Studio & Tải Drive
+# Xử lý ảnh, PDF và tải Drive
 sudo dnf install python3-pillow poppler-utils ghostscript
 python3 -m playwright install chromium
+
+# Image / Media Studio (AVIF, video và âm thanh)
+sudo dnf install ffmpeg
+
+# Screen OCR & Quick Snip
+sudo dnf install tesseract tesseract-langpack-vie grim slurp wl-clipboard
 ```
 
 </details>
@@ -64,13 +74,15 @@ python3 -m playwright install chromium
 
 ## Tích hợp Niri & Waybar
 
-CLI hỗ trợ điều khiển trực tiếp từ phím tắt hệ thống: `--toggle-chat`, `--toggle-click`, `--stop-all`, `--status --json`.
+CLI hỗ trợ điều khiển trực tiếp từ phím tắt hệ thống: `--toggle-chat`, `--toggle-click`, `--toggle-drop`, `--ocr-snip`, `--share-drop <PATH...>`, `--stop-all`, `--status --json`.
 
 ```kdl
 // ~/.config/niri/config.kdl
 binds {
     Mod+Shift+F8  { spawn "niri-auto-tool" "--toggle-chat"; }
     Mod+Shift+F9  { spawn "niri-auto-tool" "--toggle-click"; }
+    Mod+Shift+D   { spawn "niri-auto-tool" "--toggle-drop"; }
+    Mod+Shift+O   { spawn "niri-auto-tool" "--ocr-snip"; }
     Mod+Shift+F10 { spawn "niri-auto-tool" "--stop-all"; }
 }
 ```
@@ -95,9 +107,20 @@ binds {
 
 | Tổ hợp | Thao tác |
 | :--- | :--- |
-| `Ctrl+1` – `Ctrl+5` | Chuyển nhanh giữa Auto Chat, Auto Click, Tải Drive, PDF Studio, Local Drop |
-| `Ctrl+Enter` | Bắt đầu / Dừng (hoặc Tải PDF / Xuất PDF / Bật Local Drop theo tab hiện tại) |
+| `Ctrl+1` – `Ctrl+9` | Chuyển tab theo thứ tự Auto Chat, Auto Click, Tải Drive, PDF Studio, Local Drop, Media Studio, Screen OCR, Clipboard Vault, Niri Hub |
+| `Ctrl+K` | Mở / đóng Command Palette. Dùng `↑` / `↓` để chọn lệnh, `Enter` để chạy, `Esc` để đóng |
+| `/` / `Esc` | Tập trung nhanh ô tìm kiếm / chọn dải trang trên tab hiện tại (`Vault`, `Niri Hub`, `Logs`, `PDF Studio`); nhấn `Esc` trong ô tìm kiếm để xóa bộ lọc hoặc rời ô |
+| `Ctrl+Enter` | Tùy tab, bật/tắt Auto Chat, Auto Click hoặc Local Drop (hoặc gửi ghi chú / lưu snippet khi đang nhập), tải hàng đợi Drive, xuất PDF, chạy/hủy tác vụ Media Studio, chụp vùng/hủy Screen OCR, lưu clipboard vào Vault, hoặc làm mới Niri Hub |
 | `Space` / Nhấp đúp | Mở nhanh **Quick Preview Lightbox** trong PDF Studio (`←/→`, `L/R`, `S`, `Del`, `Esc`) |
+| `Ctrl+A` / `Delete` | Chọn hoặc bỏ chọn tất cả trang, và xóa các trang đang chọn trong **PDF Studio** |
 | `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` | Hoàn tác / Làm lại trong PDF Studio |
 | `Ctrl+L` | Mở / quay lại từ Nhật ký hoạt động |
 | `Ctrl+Q` | Dừng toàn bộ tác vụ và thoát hẳn |
+
+### Auto Chat v3
+
+- Trong **Lịch gửi**, để trống giờ bắt đầu để chạy ngay hoặc chọn ngày giờ địa phương rồi bấm **Bắt đầu**. Giữ ứng dụng chạy. Giờ kết thúc vẫn có hiệu lực khi tạm dừng. Hẹn giờ chỉ áp dụng cho lần chạy từ giao diện, không lưu vào hồ sơ và không áp dụng cho lệnh IPC.
+- Mặc định các kịch bản chạy song song. Khi bật **Chạy tuần tự**, đặt giới hạn số tin cho mọi kịch bản đang bật trừ kịch bản cuối. Kéo nút ⠿ hoặc dùng ↑ ↓ để đổi thứ tự.
+- **Kiểm tra & xem trước** mô phỏng tối đa 10 tin từ đầu phiên, không kết nối Discord. Thời gian thực tế phụ thuộc độ lệch, kết nối và khóa kênh. Xem số tin đã gửi, số kịch bản hoàn tất và lỗi gửi trên thanh Lịch gửi.
+- Trong **Thư viện mẫu & JSON**, chọn kịch bản nguồn và đặt tên để lưu nội dung vào hồ sơ hiện tại. Thêm từ mẫu tạo một kịch bản mới đang tắt.
+- **Xuất JSON** tạo văn bản để sao chép. Dán văn bản rồi bấm **Nhập thêm** để thêm các kịch bản ở trạng thái tắt. Định dạng auto-chat/1 chỉ chứa kịch bản, không chứa cổng CDP, khóa kênh, Stop Guard hay lịch hẹn. Giới hạn nhập 1 MiB và tối đa 200 kịch bản sau nhập. Kiểm tra nội dung trước khi bật.

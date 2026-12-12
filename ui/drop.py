@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from heapq import nsmallest
+import re
 import subprocess
 import threading
+from heapq import nsmallest
 from pathlib import Path
 
 import gi
@@ -12,6 +13,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, GLib, Gtk
 
+from core.config import AppConfig, save_config
 from core.gdrive_pdf import open_saved
 from core.local_drop import LocalDropServer, valid_http_url
 from .notify import send_desktop_notification
@@ -20,27 +22,43 @@ from .notify import send_desktop_notification
 class LocalDropController:
     def __init__(self, window) -> None:
         self.window = window
+        self.auto_copy_clipboard = False
+        self._dialogs = Gio.Cancellable()
+        cfg = getattr(window, "cfg", None)
+        save_dir = cfg.drop.save_dir if isinstance(cfg, AppConfig) else ""
         self.server = LocalDropServer(
-            save_dir=Path.home() / "Downloads" / "LocalDrop",
+            save_dir=Path(save_dir) if save_dir.strip() else Path.home() / "Downloads" / "LocalDrop",
             on_event=lambda event, payload: GLib.idle_add(self._on_server_event, event, payload),
-            lang=window.cfg.lang,
+            lang=cfg.lang if isinstance(cfg, AppConfig) else "vi",
+            require_pin=cfg.drop.require_pin if isinstance(cfg, AppConfig) else False,
+            approve_clients=cfg.drop.approve_clients if isinstance(cfg, AppConfig) else False,
         )
 
     @property
     def is_running(self) -> bool:
         return self.server.is_running
 
+    def resolve_thumb_bytes(self, name: str) -> bytes | None:
+        match = re.fullmatch(r"drop/(shared|received)/([0-9a-f]{12})\.jpg", name)
+        if match is None:
+            return None
+        return self.server.get_thumbnail(*match.groups())
+
     def set_lang(self, lang: str) -> None:
         self.server.set_lang(lang)
         self.push_state()
 
     def push_state(self, *, show: bool = False) -> None:
+        if self.window.closing:
+            return
         snap = self.server.snapshot()
+        snap["auto_copy_clipboard"] = self.auto_copy_clipboard
         if show:
             snap["show"] = True
         self.window.emit("drop", snap)
 
     def stop(self) -> None:
+        self._dialogs.cancel()
         self.server.stop()
 
     def share_paths(self, paths: list[str], *, switch_tab: bool = True) -> None:
@@ -50,7 +68,7 @@ class LocalDropController:
         self.push_state(show=switch_tab)
         self.window.publish()
 
-    def share_dropped_paths(self, paths: list[str]) -> None:
+    def share_dropped_paths(self, paths: list[str], *, switch_tab: bool = True) -> None:
         collected = {}
         for raw in paths:
             if not raw or not Path(raw).is_absolute():
@@ -73,7 +91,7 @@ class LocalDropController:
             self.window.emit("drop_notice", "dropNoShareableFiles")
             return
         try:
-            self.share_paths(list(collected), switch_tab=False)
+            self.share_paths(list(collected), switch_tab=switch_tab)
         except (OSError, ValueError) as exc:
             self.window.log(str(exc), True)
         else:
@@ -92,32 +110,50 @@ class LocalDropController:
             start_dir = target if target.is_dir() else target.parent
             if start_dir.is_dir():
                 dialog.set_initial_folder(Gio.File.new_for_path(str(start_dir)))
-            dialog.select_folder(self.window, None, self._picked, True)
+            dialog.select_folder(self.window, self._dialogs, self._picked, True)
         else:
-            dialog.open_multiple(self.window, None, self._picked, False)
+            dialog.open_multiple(self.window, self._dialogs, self._picked, False)
 
     def _picked(self, dialog, result, folder: bool) -> None:
+        if self.window.closing:
+            return
         try:
             if folder:
                 path = dialog.select_folder_finish(result).get_path()
                 if path:
-                    self.server.set_save_dir(Path(path))
+                    directory = Path(path)
+                    self.server.set_save_dir(directory)
                     self.push_state()
+                    cfg = getattr(self.window, "cfg", None)
+                    if isinstance(cfg, AppConfig):
+                        cfg.drop.save_dir = str(directory)
+                        save_config(cfg)
             else:
                 paths = [f.get_path() for f in dialog.open_multiple_finish(result) if f.get_path()]
                 if paths:
                     self.share_paths(paths, switch_tab=False)
         except GLib.Error as exc:
-            if not exc.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
+            if (not exc.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED)
+                    and not exc.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED)):
                 self.window.log(exc.message, True)
+        except OSError as exc:
+            self.window.log(str(exc), True)
 
-    def _on_server_event(self, event: str, payload: dict) -> None:
+    def _on_server_event(self, event: str, payload: dict) -> bool:
         if self.window.closing:
-            return
+            return False
         if event == "transfer_progress":
             self.window.emit("drop_transfer", payload)
-            return
-        if event == "received_file":
+            return False
+        if event == "client_pending":
+            send_desktop_notification(
+                self.window.tr("Local Drop · Yêu cầu kết nối", "Local Drop · Connection Request"),
+                self.window.tr(f"Thiết bị {payload['ip']} đang chờ phê duyệt.",
+                               f"Device {payload['ip']} is waiting for approval."),
+                app=self.window.get_application(),
+                notification_id=f"drop-client-{payload['id']}",
+            )
+        elif event == "received_file":
             name = payload.get("name", "")
             self.window.log(f"[Local Drop] + {name}")
             send_desktop_notification(
@@ -135,8 +171,20 @@ class LocalDropController:
                 app=self.window.get_application(),
                 notification_id="drop",
             )
+        elif event == "clipboard_sync":
+            text = payload.get("text", "")
+            self.window.log(f"[Local Drop] Clipboard · {text[:80]}")
+            if self.auto_copy_clipboard and payload.get("sender") == "phone" and text:
+                self.window.get_clipboard().set(text)
+            send_desktop_notification(
+                self.window.tr("Local Drop · Đã đồng bộ Clipboard", "Local Drop · Clipboard Synced"),
+                text[:140],
+                app=self.window.get_application(),
+                notification_id="drop",
+            )
         self.push_state()
         self.window.publish()
+        return False
 
     def _paste_and_send(self, clipboard, result):
         if self.window.closing:
@@ -150,6 +198,25 @@ class LocalDropController:
             self.window.emit("drop_notice", "dropClipboardEmpty")
             return
         self.handle({"action": "drop_send_text", "text": text})
+
+    def _clip_pushed(self, clipboard, result) -> None:
+        if self.window.closing:
+            return
+        try:
+            text = clipboard.read_text_finish(result)
+        except GLib.Error:
+            self.window.emit("drop_notice", "dropClipboardError")
+            return
+        try:
+            self.server.set_clipboard(text or "", sender="laptop")
+        except UnicodeError:
+            self.window.emit("drop_notice", "dropClipboardError")
+            return
+        except ValueError:
+            self.window.emit("drop_notice", "dropClipboardEmpty")
+            return
+        self.push_state()
+        self.window.emit("drop_notice", "dropClipPushed")
 
     def handle(self, data: dict) -> None:
         action = data["action"]
@@ -165,10 +232,31 @@ class LocalDropController:
             self.window.publish()
         elif action == "drop_toggle":
             self.handle({"action": "drop_stop" if self.is_running else "drop_start"})
+        elif action == "drop_set_security":
+            settings = {key: data[key] for key in ("require_pin", "approve_clients")
+                        if isinstance(data.get(key), bool)}
+            self.server.set_security(**settings)
+            cfg = getattr(self.window, "cfg", None)
+            if isinstance(cfg, AppConfig):
+                cfg.drop.require_pin = self.server.require_pin
+                cfg.drop.approve_clients = self.server.approve_clients
+                save_config(cfg)
+            self.push_state()
+        elif action == "drop_regen_pin":
+            self.server.regenerate_pin()
+            self.push_state()
+        elif action in ("drop_approve_client", "drop_deny_client"):
+            if action == "drop_approve_client":
+                self.server.approve_client(data["id"])
+            else:
+                self.server.deny_client(data["id"])
+            self.push_state()
         elif action == "drop_pick_files":
             self._pick(False)
         elif action == "drop_set_ip":
-            self.window.emit("drop", self.server.set_lan_ip(data["ip"]))
+            snap = self.server.set_lan_ip(data["ip"])
+            snap["auto_copy_clipboard"] = self.auto_copy_clipboard
+            self.window.emit("drop", snap)
         elif action == "drop_pick_dir":
             self._pick(True)
         elif action == "drop_share_paths":
@@ -200,6 +288,17 @@ class LocalDropController:
             threading.Thread(target=proc.wait, daemon=True).start()
         elif action == "drop_paste_send":
             self.window.get_clipboard().read_text_async(None, self._paste_and_send)
+        elif action == "drop_clip_push":
+            self.window.get_clipboard().read_text_async(None, self._clip_pushed)
+        elif action == "drop_clip_copy":
+            if self.server.clipboard_text:
+                self.window.get_clipboard().set(self.server.clipboard_text)
+                self.window.emit("drop_notice", "dropClipCopied")
+            else:
+                self.window.emit("drop_notice", "dropClipboardEmpty")
+        elif action == "drop_clip_auto":
+            self.auto_copy_clipboard = bool(data.get("enabled"))
+            self.push_state()
         elif action == "drop_send_text":
             note = self.server.add_text(data["text"], sender="laptop")
             self.window.log(f"[Local Drop] -> {note['text'][:80]}")

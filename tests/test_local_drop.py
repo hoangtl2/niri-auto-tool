@@ -6,6 +6,7 @@ import base64
 import http.cookiejar
 import io
 import json
+import socket
 import tempfile
 import threading
 import unittest
@@ -16,8 +17,11 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from PIL import Image
+
 from core import local_drop as drop
 from core import qr
+from core.config import AppConfig, DropConfig, load_config, save_config
 
 
 def _decode_and_verify_qr(matrix: list[list[bool]]) -> str:
@@ -126,6 +130,55 @@ class QrCodeTests(unittest.TestCase):
             self.assertIn("<path ", svg)
 
 
+class PinFailureTests(unittest.TestCase):
+    def test_pin_failure_buckets_are_bounded_and_evict_least_recent(self):
+        server = drop.LocalDropServer(save_dir=Path("."), require_pin=True, approve_clients=True)
+        httpd = Mock(server_address=("127.0.0.1", 8080))
+        self.addCleanup(server.stop)
+        with (patch.object(drop, "_QuietThreadingHTTPServer", return_value=httpd) as start,
+              patch.object(drop, "list_lan_ips", return_value=[])):
+            server.start(bind_host="127.0.0.1")
+
+        handler = object.__new__(start.call_args.args[1])
+        handler.path = "/api/pin"
+        handler.command = "POST"
+        body = b'{"pin":"wrong"}'
+        handler.headers = {"Content-Length": str(len(body)), "X-Drop-Token": server.token}
+        handler._send_json = Mock()
+
+        def attempt(ip):
+            handler.client_address = (ip, 12345)
+            handler.rfile = io.BytesIO(body)
+            handler.do_POST()
+            self.assertEqual(handler._send_json.call_args.args[0], 403)
+            self.assertLessEqual(len(server._pin_failures), drop._PIN_FAILURE_BUCKETS_MAX)
+
+        ips = [f"10.0.{i // 256}.{i % 256}" for i in range(320)]
+        limit = drop._PIN_FAILURE_BUCKETS_MAX
+        with patch.object(drop.time, "monotonic", return_value=100.0) as clock:
+            for ip in ips[:limit]:
+                attempt(ip)
+            attempt(ips[0])
+            attempt(ips[limit])
+            self.assertIn(ips[0], server._pin_failures)
+            self.assertNotIn(ips[1], server._pin_failures)
+            for ip in ips[limit + 1:]:
+                attempt(ip)
+            lru_order = ips[1:limit] + [ips[0]] + ips[limit:]
+            self.assertEqual(list(server._pin_failures), lru_order[-limit:])
+            self.assertEqual(len(server.pending_clients), drop._CLIENT_TRACKING_MAX)
+            self.assertEqual(len(server.connected_clients), drop._CLIENT_TRACKING_MAX)
+
+            server.deny_client(f"ip:{ips[0]}")
+            attempt(ips[-1])
+            self.assertIn(f"ip:{ips[-1]}", server.pending_clients)
+            self.assertEqual(server._access_reason(f"ip:{ips[0]}", ""), "approval_denied")
+
+            clock.return_value += drop._PIN_WINDOW_SECONDS
+            attempt(ips[-1])
+            self.assertEqual(list(server._pin_failures), [ips[-1]])
+
+
 class LocalDropServerTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -143,6 +196,151 @@ class LocalDropServerTests(unittest.TestCase):
     def _opener(self):
         jar = http.cookiejar.CookieJar()
         return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+    def _pin(self, opener, pin):
+        return opener.open(self.base + "/api/pin", json.dumps({"pin": pin}).encode(), timeout=2)
+
+    def _auth_status(self, opener):
+        with opener.open(self.base + "/api/auth/status", timeout=2) as response:
+            return json.load(response)
+
+    def _assert_protected_routes(self, opener, reason):
+        for route, body in (
+            ("/api/state", None), ("/api/clipboard", None), ("/api/events", None),
+            ("/api/upload", b"file"), ("/api/text", b'{"text":"note"}'), ("/api/clipboard", b"{}"),
+            ("/api/thumb/shared/0123456789ab", None), ("/api/thumb/received/0123456789ab", None),
+            ("/api/download/file", None), ("/api/download-all.zip", None),
+        ):
+            with self.subTest(route=route, reason=reason):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    opener.open(self.base + route, body, timeout=2)
+                with caught.exception as response:
+                    self.assertEqual(response.code, 403)
+                    self.assertEqual(json.load(response), {"error": "Forbidden", "reason": reason})
+
+    def test_pin_gate_and_session_rotation(self):
+        self.assertRegex(self.snap["pin_code"], r"^[0-9]{6}$")
+        with patch("core.local_drop.secrets.randbelow", side_effect=[7, 314159, 7]):
+            self.server.set_security(require_pin=True)
+            self.server.set_clipboard("private clipboard")
+            self.server.add_text("private note")
+            opener = self._opener()
+            with opener.open(self.snap["url"], timeout=2) as response:
+                cookies = response.headers.get_all("Set-Cookie")
+                self.assertEqual(len(cookies), 2)
+                self.assertTrue(all("; HttpOnly; SameSite=Strict; Path=/" in cookie for cookie in cookies))
+                self.assertTrue(any(cookie.startswith("ld_client=") for cookie in cookies))
+                page = response.read().decode()
+                self.assertIn("Nhập mã PIN", page)
+                for secret in ("private clipboard", "private note", "pin_code", self.server.pin_token):
+                    self.assertNotIn(secret, page)
+                self.assertNotIn("000007", page)
+            self.assertEqual(self.server.snapshot()["pin_code"], "000007")
+            self.assertEqual(self._auth_status(opener), {"ok": False, "reason": "pin_required"})
+            self._assert_protected_routes(opener, "pin_required")
+            with self._pin(opener, "000007") as response:
+                cookie = response.headers["Set-Cookie"]
+                self.assertRegex(cookie, r"^ld_pin_ok=[^;]+; HttpOnly; SameSite=Strict; Path=/$")
+                self.assertNotEqual(cookie.split(";", 1)[0], "ld_pin_ok=000007")
+                self.assertEqual(json.load(response), {"ok": True})
+            self.assertEqual(self._auth_status(opener), {"ok": True, "reason": None})
+            with opener.open(self.base + "/api/state", timeout=2) as response:
+                state = json.load(response)
+                self.assertNotIn("pin_code", state)
+                self.assertEqual(state["clipboard"]["text"], "private clipboard")
+            with opener.open(self.base + "/api/events", timeout=2) as stream:
+                self.assertEqual(stream.readline(), b"event: state\n")
+                self.assertNotIn(b"pin_code", stream.readline())
+                self.assertEqual(stream.readline(), b"\n")
+                self.server.regenerate_pin()
+                self.assertEqual(self.server.snapshot()["pin_code"], "314159")
+                self.assertEqual(stream.read(), b"")
+            self.assertEqual(self._auth_status(opener)["reason"], "pin_required")
+            self.server.set_security(require_pin=False)
+            self.assertTrue(self._auth_status(opener)["ok"])
+            self.assertIsNone(self.server.snapshot()["pin_code"])
+            self.server.set_security(require_pin=True)
+            self.assertEqual(self.server.snapshot()["pin_code"], "000007")
+            self.assertEqual(self._auth_status(opener)["reason"], "pin_required")
+
+    def test_pin_lockout_shares_ip_budget_and_expires(self):
+        with patch("core.local_drop.secrets.randbelow", return_value=42):
+            self.server.set_security(require_pin=True)
+        opener, second_browser = self._authenticated(), self._authenticated()
+
+        def attempt(client, pin, status):
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                self._pin(client, pin)
+            with caught.exception as response:
+                self.assertEqual(response.code, status)
+                return json.load(response), response.headers.get("Retry-After")
+
+        with patch("core.local_drop.time.monotonic", return_value=100.0) as clock:
+            attempt(opener, "000000", 403)
+            with self._pin(opener, "000042"):
+                pass
+            for i in range(5):
+                attempt(opener if i % 2 else second_browser, 42, 403)
+            for elapsed, retry in ((0, 60), (59.1, 1)):
+                clock.return_value = 100 + elapsed
+                payload, header = attempt(second_browser, "000042", 429)
+                self.assertEqual(payload["retry_after"], retry)
+                self.assertEqual(header, str(retry))
+            clock.return_value = 160.0
+            with self._pin(second_browser, "000042") as response:
+                self.assertEqual(response.status, 200)
+
+    def test_client_approval_deny_and_revoke(self):
+        self.server.set_security(approve_clients=True)
+        opener = self._authenticated()
+        self.assertEqual(self._auth_status(opener), {"ok": False, "reason": "approval_pending"})
+        self._assert_protected_routes(opener, "approval_pending")
+        first, = self.server.snapshot()["pending_clients"]
+        self.assertEqual(first["ip"], "127.0.0.1")
+        self.assertEqual(set(first), {"id", "ip", "agent", "requested_at"})
+        self.assertEqual([p for e, p in self.events if e == "client_pending"], [first])
+        self.server.approve_client(first["id"])
+        self.assertEqual(self.server.snapshot()["approved_clients"], [first])
+        self.assertTrue(self._auth_status(opener)["ok"])
+
+        other = self._opener()
+        with other.open(self.base + "/api/auth/status?t=" + self.server.token, timeout=2) as response:
+            self.assertTrue(any(cookie.startswith("ld_client=") for cookie in response.headers.get_all("Set-Cookie")))
+            self.assertEqual(json.load(response)["reason"], "approval_pending")
+        second, = self.server.snapshot()["pending_clients"]
+        self.assertNotEqual(first["id"], second["id"])
+        self.server.deny_client(second["id"])
+        self._assert_protected_routes(other, "approval_denied")
+        with opener.open(self.base + "/api/events", timeout=2) as stream:
+            for _ in range(3):
+                self.assertTrue(stream.readline())
+            self.server.deny_client(first["id"])
+            self.assertEqual(stream.read(), b"")
+        self.assertEqual(self._auth_status(opener)["reason"], "approval_denied")
+        self.assertEqual(self.server.snapshot()["approved_clients"], [])
+        self.assertEqual(self.server.snapshot()["pending_clients"], [])
+
+    def test_combined_gate_and_explicit_token_ip_fallback(self):
+        self.server.set_security(require_pin=True, approve_clients=True)
+        opener = self._authenticated()
+        browser, = self.server.snapshot()["pending_clients"]
+        with self._pin(opener, self.server.snapshot()["pin_code"]):
+            pass
+        self.assertEqual(self._auth_status(opener)["reason"], "approval_pending")
+        self.server.approve_client(browser["id"])
+        self.assertTrue(self._auth_status(opener)["ok"])
+
+        request = urllib.request.Request(self.base + "/api/state", headers={"X-Drop-Token": self.server.token})
+        self.server.set_security(require_pin=False)
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=2)
+        with caught.exception as response:
+            self.assertEqual(json.load(response)["reason"], "approval_pending")
+        fallback, = self.server.snapshot()["pending_clients"]
+        self.assertEqual(fallback["id"], "ip:127.0.0.1")
+        self.server.approve_client(fallback["id"])
+        with urllib.request.urlopen(request, timeout=2) as response:
+            self.assertEqual(response.status, 200)
 
     def test_auth_cookie_upload_download_and_notes(self):
         # Unauthenticated requests must fail with 403
@@ -242,6 +440,132 @@ class LocalDropServerTests(unittest.TestCase):
         opener.open(self.snap["url"], timeout=2).close()
         return opener
 
+    def test_clipboard_http(self):
+        url = self.base + "/api/clipboard"
+        text = "  Đồng bộ 📋\nsecond line\n"
+        request = urllib.request.Request(url, data=json.dumps({"text": text}).encode("utf-8"),
+                                         headers={"Content-Type": "application/json"})
+        for call in (url, request):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(call, timeout=2)
+            with ctx.exception as response:
+                self.assertEqual(response.code, 403)
+
+        opener = self._authenticated()
+        empty = {"text": "", "sender": "", "updated_at": ""}
+        with opener.open(url, timeout=2) as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(json.load(response), empty)
+
+        laptop = self.server.set_clipboard("x" * (drop._MAX_TEXT_CHARS + 1), sender="other")
+        self.assertEqual(len(laptop["text"]), drop._MAX_TEXT_CHARS)
+        self.assertEqual(laptop["sender"], "laptop")
+        with opener.open(url, timeout=2) as response:
+            self.assertEqual(json.load(response), laptop)
+
+        with opener.open(request, timeout=2) as response:
+            self.assertEqual(response.status, 200)
+            payload = json.load(response)
+        self.assertEqual(payload, {"text": text, "sender": "phone", "updated_at": payload["updated_at"]})
+        self.assertRegex(payload["updated_at"], r"^\d{2}:\d{2}:\d{2}$")
+        self.assertIn(("clipboard_sync", payload), self.events)
+        self.assertEqual(self.server.snapshot()["clipboard"], payload)
+        with opener.open(url, timeout=2) as response:
+            self.assertEqual(json.load(response), payload)
+
+        nested = b'{"a":' * 1100 + b"1" + b"}" * 1100
+        for body in (b"", b"{}", b'{"text":""}', b'{"text":"  "}', b"[]", b"x" * 131073, nested):
+            with self.subTest(body=body[:30]):
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    opener.open(url, data=body, timeout=2)
+                with ctx.exception as response:
+                    self.assertEqual(response.code, 400)
+        self.assertEqual(self.server.snapshot()["clipboard"], payload)
+
+        import http.client
+        parsed = urllib.parse.urlsplit(self.base)
+        for bad_len in ("invalid", "-5"):
+            conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=2)
+            try:
+                conn.request("POST", "/api/upload", headers={"X-Drop-Token": self.server.token,
+                                                            "Content-Length": bad_len})
+                resp = conn.getresponse()
+                self.assertEqual(resp.status, 400)
+            finally:
+                conn.close()
+
+        with socket.create_connection((parsed.hostname, parsed.port), timeout=2) as sock:
+            sock.sendall(
+                f"POST /api/text HTTP/1.1\r\nHost: {parsed.netloc}\r\n"
+                f"X-Drop-Token: {self.server.token}\r\n"
+                "Content-Length: 40\r\n\r\n{\"text\":\"cut".encode("utf-8")
+            )
+            sock.shutdown(socket.SHUT_WR)
+            chunks = []
+            while chunk := sock.recv(4096):
+                chunks.append(chunk)
+            reply = b"".join(chunks).decode("utf-8", errors="replace")
+        self.assertIn("400", reply)
+        self.assertIn("Incomplete payload", reply)
+
+        self.server.clear_history()
+        with opener.open(url, timeout=2) as response:
+            self.assertEqual(json.load(response), empty)
+        self.server.set_clipboard("Cleared on stop")
+        self.server.stop()
+        self.assertEqual(self.server.snapshot()["clipboard"], empty)
+
+        # Stopping must still close the listening socket when httpd.shutdown() fails.
+        fake_httpd = Mock()
+        fake_httpd.shutdown.side_effect = RuntimeError("shutdown boom")
+        self.server._httpd = fake_httpd
+        self.server._thread = None
+        self.server.stop()
+        fake_httpd.server_close.assert_called_once()
+
+    def _upload(self, opener, name, body):
+        request = urllib.request.Request(self.base + "/api/upload", data=body,
+                                         headers={"X-File-Name": name})
+        with opener.open(request, timeout=2) as response:
+            return json.load(response)
+
+    def test_thumbnail_http_auth_and_responses(self):
+        opener = self._authenticated()
+        path = self.root / "preview.png"
+        Image.new("RGB", (48, 32), "green").save(path)
+        notes = self.root / "notes.txt"
+        notes.write_text("text")
+        shared = self.server.share_files([str(path), str(notes)])
+        received = [self._upload(opener, p.name, p.read_bytes()) for p in (path, notes)]
+        with opener.open(self.base + "/api/state", timeout=2) as response:
+            state = json.load(response)
+
+        for kind, (image, text) in [("shared", shared), ("received", received)]:
+            with self.subTest(kind=kind):
+                self.assertEqual({item["id"]: item["has_preview"] for item in state[kind]},
+                                 {image["id"]: True, text["id"]: False})
+                prefix = self.base + f"/api/thumb/{kind}/"
+                url = prefix + image["id"]
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(url, timeout=2)
+                with ctx.exception as response:
+                    self.assertEqual(response.code, 403)
+                with opener.open(url, timeout=2) as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.headers.get_content_type(), "image/jpeg")
+                    self.assertEqual(response.headers["Cache-Control"], "private, max-age=60")
+                    self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+                    body = response.read()
+                    self.assertEqual(len(body), int(response.headers["Content-Length"]))
+                with Image.open(io.BytesIO(body)) as thumbnail:
+                    self.assertEqual(thumbnail.format, "JPEG")
+                for file_id in (text["id"], "000000000000"):
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        opener.open(prefix + file_id, timeout=2)
+                    with ctx.exception as response:
+                        self.assertEqual(response.code, 404)
+                        self.assertEqual(json.load(response), {"error": "Not found"})
+
     def test_interface_choices(self):
         output = """1: tailscale0 inet 100.64.0.1/32 scope global
 2: eth0 inet 10.0.0.2/24 scope global
@@ -279,7 +603,13 @@ class LocalDropServerTests(unittest.TestCase):
                 self.assertEqual(stream.readline(), b"\n")
                 return json.loads(line[6:])
 
-            self.assertEqual(state()["notes"], [])
+            initial = state()
+            self.assertEqual(initial["notes"], [])
+            self.assertEqual(initial["clipboard"], {"text": "", "sender": "", "updated_at": ""})
+            clipboard = self.server.set_clipboard("Live clipboard")
+            self.assertEqual(state()["clipboard"], clipboard)
+            self.server.clear_history()
+            self.assertEqual(state()["clipboard"], initial["clipboard"])
             note = self.server.add_text("Read https://example.com/a.")
             self.assertEqual(state()["notes"][0]["url"], "https://example.com/a")
             file = self.root / "shared.txt"
@@ -363,7 +693,207 @@ class LocalDropServerTests(unittest.TestCase):
         self.assertEqual(drop.sanitize_drop_filename(""), "file.bin")
 
 
+class ThumbnailTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.server = drop.LocalDropServer(self.root)
+        self.addCleanup(self.server.stop)
+
+    def test_thumbnail_formats(self):
+        png = self.root / "transparent.PNG"
+        Image.new("RGBA", (320, 160), (255, 0, 0, 0)).save(png)
+        jpg = self.root / "portrait.jpg"
+        exif = Image.Exif()
+        exif[274] = 6
+        Image.new("RGB", (80, 320), "blue").save(jpg, exif=exif)
+        gif = self.root / "picture.gif"
+        Image.new("RGB", (60, 40), "green").save(gif)
+        pdf = self.root / "document.pdf"
+        page = Image.new("RGB", (320, 160), "red")
+        page.save(pdf, save_all=True, append_images=[Image.new("RGB", (160, 320), "blue")])
+
+        for path, size in [(png, (160, 80)), (jpg, (160, 40)), (gif, (60, 40)), (pdf, (160, 80))]:
+            with self.subTest(path=path.name):
+                item, = self.server.share_files([str(path)])
+                self.assertTrue(item["has_preview"])
+                result = self.server.get_thumbnail("shared", item["id"])
+                self.assertIsInstance(result, bytes)
+                with Image.open(io.BytesIO(result)) as thumbnail:
+                    self.assertEqual(thumbnail.format, "JPEG")
+                    self.assertEqual(thumbnail.mode, "RGB")
+                    self.assertEqual(thumbnail.size, size)
+                    if path == png:
+                        self.assertEqual(thumbnail.getpixel((0, 0)), (255, 255, 255))
+
+        for name, has_preview in [("corrupt.png", True), ("notes.txt", False)]:
+            with self.subTest(name=name):
+                path = self.root / name
+                path.write_text("text")
+                item, = self.server.share_files([str(path)])
+                self.assertEqual(item["has_preview"], has_preview)
+                self.assertIsNone(self.server.get_thumbnail("shared", item["id"]))
+
+        with patch.object(drop.subprocess, "run", side_effect=FileNotFoundError):
+            self.assertIsNone(drop._render_thumbnail(pdf))
+
+    def test_thumbnail_cache_eviction(self):
+        path = self.root / "cache.png"
+        Image.new("RGB", (32, 32), "blue").save(path)
+        received = drop.ReceivedFile("012345abcdef", path.name, str(path), path.stat().st_size,
+                                     "12:00:00", is_studio_compatible=True, has_preview=True)
+
+        def share():
+            item, = self.server.share_files([str(path)])
+            key = ("shared", item["id"])
+            self.assertIsNotNone(self.server.get_thumbnail(*key))
+            return key
+
+        def receive():
+            self.server.received_files.append(received)
+            key = ("received", received.id)
+            self.assertIsNotNone(self.server.get_thumbnail(*key))
+            return key
+
+        shared_key, received_key = share(), receive()
+        self.assertEqual(list(self.server._thumb_cache), [shared_key, received_key])
+
+        self.server.unshare_file(shared_key[1])
+        self.assertNotIn(shared_key, self.server._thumb_cache)
+        self.assertIsNone(self.server.get_thumbnail(*shared_key))
+        self.assertTrue(self.server.remove_received(received.id))
+        self.assertNotIn(received_key, self.server._thumb_cache)
+        self.assertIsNone(self.server.get_thumbnail(*received_key))
+
+        share()
+        received_key = receive()
+        self.server.clear_shared()
+        self.assertEqual(list(self.server._thumb_cache), [received_key])
+        shared_key = share()
+        self.server.clear_history()
+        self.assertEqual(list(self.server._thumb_cache), [shared_key])
+        self.server._pin_failures["10.0.0.9"] = drop.deque([1.0, 2.0])
+        self.server.stop()
+        self.assertFalse(self.server._thumb_cache)
+        self.assertFalse(self.server._pin_failures)
+
+    def test_render_thumbnail_closes_intermediate_pil_images(self):
+        from PIL import ImageOps
+
+        png = self.root / "rgba.png"
+        Image.new("RGBA", (320, 160), (255, 0, 0, 128)).save(png)
+        closed = []
+        orig_close = Image.Image.close
+
+        def spy_close(img):
+            closed.append(id(img))
+            return orig_close(img)
+
+        with patch.object(Image.Image, "close", autospec=True, side_effect=spy_close):
+            with patch.object(ImageOps, "exif_transpose", side_effect=lambda im: im):
+                thumb = drop._render_thumbnail(png)
+        self.assertIsNotNone(thumb)
+        self.assertGreaterEqual(len(set(closed)), 3)
+
+    def test_thumbnail_render_in_progress_does_not_repopulate_cache(self):
+        path = self.root / "cache.png"
+        path.touch()
+        for remove in (self.server.unshare_file, lambda _: self.server.stop()):
+            item, = self.server.share_files([str(path)])
+
+            def render(_):
+                remove(item["id"])
+                return b"jpeg"
+
+            with patch.object(drop, "_render_thumbnail", side_effect=render):
+                self.assertIsNone(self.server.get_thumbnail("shared", item["id"]))
+            self.assertFalse(self.server._thumb_cache)
+
+    def test_thumbnail_cache_is_bounded_and_refreshes_on_hit(self):
+        paths = [self.root / f"{i}.jpg" for i in range(49)]
+        for path in paths:
+            path.touch()
+        keys = [("shared", item["id"]) for item in self.server.share_files([str(p) for p in paths])]
+        with patch.object(drop, "_render_thumbnail", return_value=b"jpeg") as render:
+            for key in keys[:48]:
+                self.assertEqual(self.server.get_thumbnail(*key), b"jpeg")
+            self.assertEqual(self.server.get_thumbnail(*keys[0]), b"jpeg")
+            self.assertEqual(self.server.get_thumbnail(*keys[-1]), b"jpeg")
+        self.assertEqual(render.call_count, 49)
+        self.assertEqual(len(self.server._thumb_cache), 48)
+        self.assertIn(keys[0], self.server._thumb_cache)
+        self.assertNotIn(keys[1], self.server._thumb_cache)
+
+        paths[0].unlink()
+        self.assertIsNone(self.server.get_thumbnail(*keys[0]))
+        self.assertNotIn(keys[0], self.server._thumb_cache)
+        self.assertIsNone(self.server.get_thumbnail("other", keys[-1][1]))
+
 class NoteActionsTests(unittest.TestCase):
+    def test_security_config_round_trip(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "config.json"
+        path.write_text(json.dumps({"drop": {"save_dir": "/tmp/legacy-drop"}}))
+        cfg = load_config(path)
+        self.assertEqual(cfg.drop, DropConfig("/tmp/legacy-drop"))
+        cfg.drop.require_pin = cfg.drop.approve_clients = True
+        save_config(cfg, path)
+        self.assertEqual(load_config(path).drop, DropConfig("/tmp/legacy-drop", True, True))
+        self.assertEqual(set(json.loads(path.read_text())["drop"]), {"save_dir", "require_pin", "approve_clients"})
+
+    def test_security_controller_actions_and_notification(self):
+        from ui.drop import LocalDropController
+
+        cfg = AppConfig(drop=DropConfig(require_pin=True))
+        cfg.lang = "en"
+        win = Mock(cfg=cfg, closing=False, tr=lambda vi, en: en)
+        controller = LocalDropController(win)
+        self.assertTrue(controller.server.require_pin)
+        self.assertFalse(controller.server.approve_clients)
+        initial_pin_token = controller.server.pin_token
+        with patch("ui.drop.save_config") as persist:
+            controller.handle({"action": "drop_set_security", "approve_clients": True})
+        persist.assert_called_once_with(cfg)
+        self.assertTrue(cfg.drop.require_pin)
+        self.assertTrue(cfg.drop.approve_clients)
+        self.assertEqual(controller.server.pin_token, initial_pin_token)
+        with patch("core.local_drop.secrets.randbelow", return_value=23):
+            controller.handle({"action": "drop_regen_pin"})
+        self.assertNotEqual(controller.server.pin_token, initial_pin_token)
+        self.assertEqual(win.emit.call_args.args[1]["pin_code"], "000023")
+
+        client = {"id": "test-device", "ip": "192.168.1.23", "agent": "Phone", "requested_at": "12:00:00"}
+        controller.server.pending_clients[client["id"]] = client
+        with patch("ui.drop.send_desktop_notification") as notify:
+            controller._on_server_event("client_pending", client)
+        notify.assert_called_once_with("Local Drop · Connection Request", "Device 192.168.1.23 is waiting for approval.",
+                                       app=win.get_application(), notification_id="drop-client-test-device")
+        controller.handle({"action": "drop_approve_client", "id": client["id"]})
+        self.assertEqual(win.emit.call_args.args[1]["approved_clients"], [client])
+        controller.handle({"action": "drop_deny_client", "id": client["id"]})
+        self.assertEqual(win.emit.call_args.args[1]["approved_clients"], [])
+        self.assertIn(client["id"], controller.server.denied_clients)
+
+    def test_resolve_thumb_bytes_accepts_only_drop_thumbnail_names(self):
+        from ui.drop import LocalDropController
+
+        controller = LocalDropController(Mock())
+        file_id = "012345abcdef"
+        controller.server.get_thumbnail = Mock(return_value=b"jpeg")
+        for kind in ("shared", "received"):
+            self.assertEqual(controller.resolve_thumb_bytes(f"drop/{kind}/{file_id}.jpg"), b"jpeg")
+            controller.server.get_thumbnail.assert_called_with(kind, file_id)
+        controller.server.get_thumbnail.reset_mock()
+
+        for name in (
+            f"../drop/shared/{file_id}.jpg", f"drop/shared/../{file_id}.jpg",
+            f"drop/shared/%2e%2e/{file_id}.jpg", f"drop/other/{file_id}.jpg",
+            f"drop/shared/{file_id.upper()}.jpg", f"drop/shared/{file_id[:-1]}.jpg",
+            f"drop/received/{file_id}.png", f"drop/shared/{file_id}.jpg\n",
+            f"drop/shared/{file_id}.jpg/extra", f"{file_id}.jpg",
+        ):
+            with self.subTest(name=name):
+                self.assertIsNone(controller.resolve_thumb_bytes(name))
+        controller.server.get_thumbnail.assert_not_called()
+
     def test_drop_routing_and_directory_contents(self):
         from ui.drop import LocalDropController
         from ui.studio import Studio
@@ -394,6 +924,25 @@ class NoteActionsTests(unittest.TestCase):
         ctrl.share_dropped_paths([None, "", "relative", str(root / "missing")])
         win.emit.assert_called_with("drop_notice", "dropNoShareableFiles")
         ctrl.share_paths.assert_called_once()
+
+    def test_save_directory_restored_and_persisted_on_pick(self):
+        from ui.drop import LocalDropController
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        initial = root / "previous downloads"
+        cfg = AppConfig(drop=DropConfig(str(initial)))
+        controller = LocalDropController(Mock(cfg=cfg, closing=False))
+        self.assertEqual(controller.server.save_dir, initial)
+
+        directory = root / "new downloads"
+        dialog = Mock()
+        dialog.select_folder_finish.return_value.get_path.return_value = str(directory)
+        config_path = root / "config.json"
+        with patch("ui.drop.save_config", side_effect=lambda cfg: save_config(cfg, config_path)) as persist:
+            controller._picked(dialog, None, folder=True)
+        persist.assert_called_once_with(cfg)
+        self.assertEqual(controller.server.save_dir, directory)
+        self.assertEqual(load_config(config_path).drop.save_dir, str(directory))
 
     def test_open_save_directory(self):
         from ui.drop import LocalDropController
@@ -430,3 +979,89 @@ class NoteActionsTests(unittest.TestCase):
         callback(clipboard, None)
         note, = controller.server.notes
         self.assertEqual((note.sender, note.url), ("laptop", "https://example.com/a"))
+
+
+class ClipboardActionsTests(unittest.TestCase):
+    def setUp(self):
+        from ui.drop import LocalDropController
+
+        self.win = Mock(closing=False, tr=lambda vi, en: en)
+        self.controller = LocalDropController(self.win)
+        self.clipboard = self.win.get_clipboard.return_value
+
+    def test_push_and_copy(self):
+        self.controller.handle({"action": "drop_clip_copy"})
+        self.win.emit.assert_called_with("drop_notice", "dropClipboardEmpty")
+        self.clipboard.set.assert_not_called()
+
+        self.controller.handle({"action": "drop_clip_push"})
+        self.clipboard.read_text_async.assert_called_once_with(None, self.controller._clip_pushed)
+        callback = self.clipboard.read_text_async.call_args.args[1]
+        result = object()
+        for text in (None, " "):
+            self.clipboard.read_text_finish.return_value = text
+            callback(self.clipboard, result)
+            self.win.emit.assert_called_with("drop_notice", "dropClipboardEmpty")
+        text = "  Laptop text\n"
+        self.clipboard.read_text_finish.return_value = text
+        callback(self.clipboard, result)
+        self.clipboard.read_text_finish.assert_called_with(result)
+        self.win.emit.assert_called_with("drop_notice", "dropClipPushed")
+        event, snapshot = self.win.emit.call_args_list[-2].args
+        self.assertEqual(event, "drop")
+        self.assertEqual(snapshot["clipboard"]["text"], text)
+        self.assertEqual(snapshot["clipboard"]["sender"], "laptop")
+
+        self.controller.handle({"action": "drop_clip_copy"})
+        self.clipboard.set.assert_called_once_with(text)
+        self.win.emit.assert_called_with("drop_notice", "dropClipCopied")
+
+    def test_phone_event_respects_auto_copy_switch(self):
+        def set_auto(enabled):
+            self.controller.handle({"action": "drop_clip_auto", "enabled": enabled})
+            event, snapshot = self.win.emit.call_args.args
+            self.assertEqual(event, "drop")
+            self.assertIs(snapshot["auto_copy_clipboard"], enabled)
+
+        self.assertFalse(self.controller.auto_copy_clipboard)
+        phone = self.controller.server.set_clipboard("Phone text", sender="phone")
+        with patch("ui.drop.send_desktop_notification") as notify:
+            self.controller._on_server_event("clipboard_sync", phone)
+            self.clipboard.set.assert_not_called()
+            self.win.log.assert_called_once_with("[Local Drop] Clipboard · Phone text")
+            notify.assert_called_once_with("Local Drop · Clipboard Synced", "Phone text",
+                                           app=self.win.get_application(), notification_id="drop")
+            set_auto(True)
+            self.controller._on_server_event("clipboard_sync", {"text": "Laptop text", "sender": "laptop"})
+            self.controller._on_server_event("clipboard_sync", {"text": "", "sender": "phone"})
+            self.clipboard.set.assert_not_called()
+            self.controller._on_server_event("clipboard_sync", phone)
+            self.clipboard.set.assert_called_once_with("Phone text")
+            set_auto(False)
+            self.controller._on_server_event("clipboard_sync", phone)
+            self.clipboard.set.assert_called_once()
+
+    def test_controller_lifecycle_guards_and_stop_cancels_dialogs(self):
+        from ui.drop import LocalDropController
+
+        win = Mock(closing=False, tr=lambda vi, en: en)
+        controller = LocalDropController(win)
+        self.assertIs(controller._on_server_event("transfer_progress", {"id": "a"}), False)
+        self.assertIs(controller._on_server_event("received_text", {"text": "hi"}), False)
+
+        win.closing = True
+        win.emit.reset_mock()
+        controller.push_state()
+        win.emit.assert_not_called()
+        self.assertIs(controller._on_server_event("received_text", {"text": "ignored"}), False)
+        win.emit.assert_not_called()
+
+        dialog = Mock()
+        controller._picked(dialog, None, folder=True)
+        controller._picked(dialog, None, folder=False)
+        dialog.select_folder_finish.assert_not_called()
+        dialog.open_multiple_finish.assert_not_called()
+
+        self.assertFalse(controller._dialogs.is_cancelled())
+        controller.stop()
+        self.assertTrue(controller._dialogs.is_cancelled())

@@ -9,7 +9,7 @@ import struct
 import threading
 from pathlib import Path
 
-COMMANDS = ("toggle-chat", "toggle-click", "toggle-drop", "share-drop", "stop-all", "status")
+COMMANDS = ("toggle-chat", "toggle-click", "toggle-drop", "share-drop", "ocr-snip", "stop-all", "status")
 
 
 def socket_path() -> Path:
@@ -25,6 +25,7 @@ def status(chat=None, click=None, drop=None) -> dict:
         if worker else {"running": False, "count": 0}
         for key, worker in (("chat", chat), ("click", click))
     }
+    states["chat"]["paused"] = getattr(chat, "is_paused", False) is True
     active = [key.title() for key, state in states.items() if state["running"]]
     drop_state = {"running": bool(drop and drop.is_running),
                   "received": len(drop.server.received_files) if drop else 0,
@@ -84,6 +85,8 @@ class _Handler(socketserver.StreamRequestHandler):
             args = None
             if command.startswith("{"):
                 packet = json.loads(command)
+                if not isinstance(packet, dict):
+                    raise ValueError("Invalid command packet")
                 command = packet.get("command")
                 args = packet.get("args")
                 if args is not None and (command != "share-drop" or not isinstance(args, list)
@@ -106,6 +109,7 @@ class IPCServer(socketserver.ThreadingUnixStreamServer):
     def __init__(self, dispatch, path: Path | None = None):
         self.path = path or socket_path()
         self.dispatch = dispatch
+        self.thread: threading.Thread | None = None
         super().__init__(str(self.path), _Handler, bind_and_activate=False)
         try:
             self._remove_stale()
@@ -128,6 +132,8 @@ class IPCServer(socketserver.ThreadingUnixStreamServer):
             probe.settimeout(0.5)
             try:
                 probe.connect(str(self.path))
+            except FileNotFoundError:
+                return
             except ConnectionRefusedError:
                 self._unlink_owned(info)
                 return
@@ -147,4 +153,6 @@ class IPCServer(socketserver.ThreadingUnixStreamServer):
     def stop(self):
         self.shutdown()
         self.server_close()
+        if getattr(self, "thread", None) is not None and self.thread.is_alive():
+            self.thread.join(timeout=1.5)
         self._unlink_owned(self.identity)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import ipaddress
 import json
+import math
 import re
 import secrets
 import socket
@@ -12,14 +13,15 @@ import subprocess
 import threading
 import time
 import urllib.parse
-import zipfile
-from tempfile import TemporaryDirectory
+from collections import OrderedDict, deque
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from http import HTTPStatus
-from http.cookies import SimpleCookie
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import BinaryIO, Callable
 from uuid import uuid4
 
@@ -27,9 +29,17 @@ from .pdf_studio import IMAGE_TYPES
 from .qr import qr_svg_data_url
 
 STUDIO_EXTENSIONS = IMAGE_TYPES | {".pdf"}
+PREVIEW_IMAGE_EXTS = IMAGE_TYPES | {".gif"}
+PREVIEW_EXTS = PREVIEW_IMAGE_EXTS | {".pdf"}
+_THUMB_CACHE_SIZE = 48
 _CHUNK_SIZE = 65536
 _MAX_NOTES = 30
 _MAX_TEXT_CHARS = 65536
+_PIN_FAILURE_LIMIT = 5
+_PIN_WINDOW_SECONDS = 60
+_PIN_FAILURE_BUCKETS_MAX = 256
+_CLIENT_TRACKING_MAX = 256
+_COOKIE_ATTRIBUTES = "; HttpOnly; SameSite=Strict; Path=/"
 _VIRTUAL_IFACE_PREFIXES = ("lo", "docker", "virbr", "br-", "veth", "tailscale", "wg", "tun", "zt")
 
 
@@ -165,6 +175,7 @@ class SharedFile:
     path: str
     size_bytes: int
     added_at: str
+    has_preview: bool = False
 
 
 @dataclass
@@ -175,6 +186,7 @@ class ReceivedFile:
     size_bytes: int
     received_at: str
     is_studio_compatible: bool
+    has_preview: bool = False
 
 
 @dataclass
@@ -186,17 +198,87 @@ class DropNote:
     url: str | None = None
 
 
-def _render_mobile_html(lang: str, host_label: str) -> str:
+def _render_thumbnail(path: Path) -> bytes | None:
+    suffix = path.suffix.lower()
+    if suffix in PREVIEW_IMAGE_EXTS:
+        try:
+            from contextlib import closing
+            from PIL import Image, ImageOps
+        except ImportError:
+            return None
+
+        image = converted = background = None
+        try:
+            with closing(Image.open(path)) as source:
+                image = ImageOps.exif_transpose(source)
+                if image is source:
+                    image = source.copy()
+            if image.has_transparency_data:
+                if image.mode != "RGBA":
+                    converted = image.convert("RGBA")
+            elif image.mode != "RGB":
+                converted = image.convert("RGB")
+            current = converted or image
+            current.thumbnail((160, 160), Image.Resampling.LANCZOS)
+            if current.mode == "RGBA":
+                background = Image.new("RGB", current.size, "white")
+                background.paste(current, mask=current.getchannel("A"))
+                current = background
+            with BytesIO() as output:
+                current.save(output, format="JPEG", quality=76)
+                return output.getvalue()
+        except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError):
+            return None
+        finally:
+            for stage in (background, converted, image):
+                if stage is not None:
+                    stage.close()
+    if suffix == ".pdf":
+        try:
+            with TemporaryDirectory() as tmp:
+                output = Path(tmp) / "thumb"
+                subprocess.run(
+                    ["pdftoppm", "-f", "1", "-l", "1", "-singlefile", "-jpeg",
+                     "-jpegopt", "quality=76", "-scale-to", "160", str(path), str(output)],
+                    check=True, timeout=5, stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                return output.with_suffix(".jpg").read_bytes()
+        except (OSError, subprocess.SubprocessError):
+            return None
+    return None
+
+
+def _render_mobile_html(lang: str, host_label: str, reason: str | None = None) -> str:
     en = lang == "en"
     copy = {
         "title": "Local Drop · Niri Auto Tool",
-        "subtitle": f"Connected to {host_label}",
+        "subtitle": f"Connected to {host_label}" if en else f"Đã kết nối với {host_label}",
+        "gateTitle": "Public Wi-Fi Protection" if en else "Bảo vệ trên Wi-Fi công cộng",
+        "checkingAccess": "Checking access…" if en else "Đang kiểm tra quyền truy cập…",
+        "pin_required": "Enter the 6-digit PIN shown on the laptop." if en else "Nhập mã PIN 6 chữ số hiển thị trên laptop.",
+        "approval_pending": "Waiting for laptop approval…" if en else "Đang chờ laptop phê duyệt…",
+        "approval_denied": "The laptop denied access." if en else "Laptop đã từ chối quyền truy cập.",
+        "pinLabel": "PIN" if en else "Mã PIN",
+        "pinSubmit": "Unlock" if en else "Mở khóa",
+        "pinInvalid": "Incorrect PIN." if en else "Mã PIN không đúng.",
+        "pinRetry": "Too many attempts. Try again in {seconds} s." if en else "Quá nhiều lần thử. Hãy thử lại sau {seconds} giây.",
+        "accessError": "Connection unavailable. If Local Drop was restarted, scan the new QR code." if en else "Không thể kết nối. Nếu Local Drop đã khởi động lại, hãy quét mã QR mới.",
         "sendTitle": "Send files to Laptop" if en else "Gửi tệp lên Laptop",
         "sendHint": "Original quality · Photos, videos, PDFs, any file" if en else "Giữ nguyên chất lượng gốc · Ảnh, video, PDF, mọi tệp",
         "pickBtn": "Choose files or photos" if en else "Chọn ảnh hoặc tệp",
         "textTitle": "Quick Text / Link" if en else "Gửi nhanh chữ / liên kết",
         "textPh": "Paste a link or short note to send to Laptop…" if en else "Dán liên kết hoặc ghi chú để gửi lên Laptop…",
         "sendText": "Send" if en else "Gửi",
+        "clipTitle": "Clipboard Sync" if en else "Đồng bộ Clipboard",
+        "clipEmpty": "No clipboard text synced yet." if en else "Chưa có nội dung Clipboard được đồng bộ.",
+        "clipCopy": "Copy Laptop Clipboard" if en else "Sao chép từ Laptop",
+        "clipSend": "Send Phone Clipboard" if en else "Gửi Clipboard điện thoại",
+        "clipPaste": "Paste clipboard text here" if en else "Dán nội dung Clipboard vào đây",
+        "clipBlank": "The clipboard contains no text." if en else "Bộ nhớ tạm không có văn bản.",
+        "clipCopyError": "Could not copy to the clipboard." if en else "Không thể sao chép vào bộ nhớ tạm.",
+        "clipSendError": "Could not sync the clipboard." if en else "Không thể đồng bộ Clipboard.",
+        "clipSent": "Clipboard synced." if en else "Đã đồng bộ Clipboard.",
         "fromLaptop": "Files from Laptop" if en else "Tệp từ Laptop",
         "emptyShared": "No files shared from Laptop yet." if en else "Laptop chưa chia sẻ tệp nào.",
         "download": "Download" if en else "Tải về",
@@ -212,7 +294,7 @@ def _render_mobile_html(lang: str, host_label: str) -> str:
         "phone": "Phone" if en else "Điện thoại",
         "laptop": "Laptop",
     }
-    strings_json = json.dumps(copy, ensure_ascii=False)
+    strings_json = json.dumps(copy, ensure_ascii=False).replace("<", "\\u003c")
     safe_title = html.escape(copy["title"])
     safe_sub = html.escape(copy["subtitle"])
     return f"""<!doctype html>
@@ -269,15 +351,43 @@ def _render_mobile_html(lang: str, host_label: str) -> str:
   }}
   .row {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,0.08); }}
   .row:first-child {{ border-top: 0; padding-top: 2px; }}
+  .thumb {{
+    width: 44px; height: 44px; flex: none; object-fit: cover;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
+  }}
   .meta {{ min-width: 0; flex: 1; }}
   .name {{ font-weight: 600; overflow-wrap: anywhere; }}
   .sub {{ color: var(--muted); font-size: 12px; }}
   .progress-wrap {{ margin-top: 12px; display: grid; gap: 6px; }}
-  [hidden] {{ display: none; }}
+  [hidden] {{ display: none !important; }}
   .track {{ height: 6px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }}
   .bar {{ height: 100%; width: 0%; background: var(--accent); transition: width 0.12s linear; }}
+  @media (prefers-reduced-motion: reduce) {{ .bar {{ transition: none; }} }}
   .pill {{ display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(112,181,217,0.18); color: var(--accent); margin-right: 6px; }}
   .status-msg {{ margin-top: 8px; font-size: 13px; min-height: 18px; }}
+  .clip-preview {{ padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: rgba(0,0,0,.22); }}
+  .clip-text {{ margin: 0; max-height: 5.92em; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }}
+  .clip-preview .pill {{ margin-bottom: 5px; }}
+  .clip-preview .pill.phone {{ color: var(--green); background: rgba(108,196,155,.16); }}
+  .clip-actions {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }}
+  .clip-actions .btn {{ flex: 1 1 12rem; font-size: 13px; }}
+  .clip-actions .btn.primary {{ width: auto; margin-top: 0; }}
+  .clip-actions .btn:disabled {{ opacity: .5; cursor: default; }}
+  #clipPasteBox {{ margin-top: 10px; }}
+  #clipInput {{ margin-top: 4px; }}
+  #clipStatus:empty {{ display: none; }}
+  .gate {{
+    background: linear-gradient(145deg, rgba(112,181,217,.16), var(--panel) 65%);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 16px 36px rgba(0,0,0,.22);
+  }}
+  #pinForm {{ margin-top: 12px; }}
+  #pinInput {{
+    display: block; width: 100%; margin-top: 4px; padding: 10px 12px;
+    border: 1px solid var(--border); border-radius: 12px; background: rgba(0,0,0,.28);
+    color: var(--text); font: 600 20px ui-monospace, monospace; letter-spacing: .16em;
+  }}
+  #pinStatus {{ margin-bottom: 0; color: var(--red); }}
+  #pinStatus:empty {{ display: none; }}
 </style>
 </head>
 <body>
@@ -287,6 +397,19 @@ def _render_mobile_html(lang: str, host_label: str) -> str:
     <p class="muted">{safe_sub}</p>
   </section>
 
+  <section id="accessGate" class="card gate" aria-labelledby="gateTitle">
+    <h2 id="gateTitle">{html.escape(copy["gateTitle"])}</h2>
+    <p id="accessStatus" class="muted" role="status">{html.escape(copy[reason or "checkingAccess"])}</p>
+    <form id="pinForm"{"" if reason == "pin_required" else " hidden"}>
+      <label for="pinInput" class="muted">{html.escape(copy["pinLabel"])}</label>
+      <input id="pinInput" type="password" inputmode="numeric" autocomplete="off"
+             pattern="[0-9]{{6}}" maxlength="6" required>
+      <button id="pinSubmit" class="btn primary" type="submit">{html.escape(copy["pinSubmit"])}</button>
+      <p id="pinStatus" class="status-msg" role="status"></p>
+    </form>
+  </section>
+
+  <div id="dropContent" class="wrap" hidden>
   <section class="card">
     <h2>{html.escape(copy["sendTitle"])}</h2>
     <p class="muted">{html.escape(copy["sendHint"])}</p>
@@ -297,6 +420,23 @@ def _render_mobile_html(lang: str, host_label: str) -> str:
       <div class="track"><div class="bar" id="progBar"></div></div>
     </div>
     <div id="uploadMsg" class="status-msg muted"></div>
+  </section>
+
+  <section class="card" aria-labelledby="clipTitle">
+    <h2 id="clipTitle">{html.escape(copy["clipTitle"])}</h2>
+    <div id="clipPreview" class="clip-preview">
+      <span id="clipSender" class="pill" hidden></span>
+      <p id="clipText" class="clip-text muted">{html.escape(copy["clipEmpty"])}</p>
+    </div>
+    <div id="clipPasteBox" hidden>
+      <label for="clipInput" class="muted">{html.escape(copy["clipPaste"])}</label>
+      <textarea id="clipInput" rows="2"></textarea>
+    </div>
+    <div class="clip-actions">
+      <button id="clipCopyBtn" class="btn" type="button" disabled>{html.escape(copy["clipCopy"])}</button>
+      <button id="clipSendBtn" class="btn primary" type="button">{html.escape(copy["clipSend"])}</button>
+    </div>
+    <div id="clipStatus" class="status-msg muted" role="status"></div>
   </section>
 
   <section class="card">
@@ -315,35 +455,41 @@ def _render_mobile_html(lang: str, host_label: str) -> str:
     <h2>{html.escape(copy["notesTitle"])}</h2>
     <div id="notesList"></div>
   </section>
+  </div>
 </div>
 <script>
 const T = {strings_json};
 const $ = id => document.getElementById(id);
 const fmtSize = b => b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(2) + " MB";
 
-function copyText(text, btn) {{
-  const done = () => {{
-    const old = btn.textContent;
-    btn.textContent = T.copied;
-    setTimeout(() => {{ btn.textContent = old; }}, 1500);
-  }};
-  if (navigator.clipboard && navigator.clipboard.writeText) {{
-    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
-  }} else {{
-    fallbackCopy(text, done);
-  }}
+async function copyText(text) {{
+  try {{
+    if (navigator.clipboard?.writeText) {{
+      await navigator.clipboard.writeText(text);
+      return true;
+    }}
+  }} catch {{}}
+  return fallbackCopy(text);
 }}
 
-function fallbackCopy(text, done) {{
+function fallbackCopy(text) {{
   const ta = document.createElement("textarea");
   ta.value = text;
+  ta.readOnly = true;
   ta.style.position = "fixed";
   ta.style.opacity = "0";
+  const focused = document.activeElement;
   document.body.appendChild(ta);
   ta.focus();
   ta.select();
-  try {{ document.execCommand("copy"); done(); }} catch {{}}
-  ta.remove();
+  try {{
+    return document.execCommand("copy");
+  }} catch {{
+    return false;
+  }} finally {{
+    ta.remove();
+    focused?.focus();
+  }}
 }}
 
 function uploadOne(file, idx, total) {{
@@ -359,8 +505,8 @@ function uploadOne(file, idx, total) {{
       $("progBar").style.width = pct + "%";
       $("progLabel").textContent = `${{T.uploading}} (${{idx + 1}}/${{total}}): ${{file.name}} · ${{pct}}% · ${{fmtSize(speed)}}/s`;
     }};
-    xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(xhr.statusText || "HTTP " + xhr.status));
-    xhr.onerror = () => reject(new Error("Network error"));
+    xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject();
+    xhr.onerror = () => reject();
     xhr.send(file);
   }});
 }}
@@ -382,9 +528,9 @@ $("fileInput").onchange = async () => {{
     $("progBar").style.width = "100%";
     $("uploadMsg").style.color = "var(--green)";
     $("uploadMsg").textContent = `${{T.uploadedOk}} (${{ok}}/${{files.length}})`;
-  }} catch (err) {{
+  }} catch {{
     $("uploadMsg").style.color = "var(--red)";
-    $("uploadMsg").textContent = `${{T.uploadErr}}: ${{err.message}}`;
+    $("uploadMsg").textContent = T.uploadErr;
   }} finally {{
     $("fileInput").value = "";
   }}
@@ -408,15 +554,65 @@ $("sendNoteBtn").onclick = async () => {{
   }}
 }};
 
-async function loadState() {{
+let syncedClipboard = "";
+$("clipCopyBtn").onclick = async () => {{
+  if (!syncedClipboard) return;
+  $("clipStatus").textContent = await copyText(syncedClipboard) ? T.copied : T.clipCopyError;
+}};
+
+$("clipSendBtn").onclick = async () => {{
+  const send = $("clipSendBtn");
+  const pasteBox = $("clipPasteBox");
+  const input = $("clipInput");
+  const status = $("clipStatus");
+  send.disabled = true;
+  status.textContent = "";
   try {{
-    const res = await fetch("/api/state", {{cache: "no-store"}});
-    if (!res.ok) return;
-    applyState(await res.json());
-  }} catch {{}}
-}}
+    let text;
+    if (!pasteBox.hidden) {{
+      text = input.value;
+    }} else {{
+      try {{
+        text = await navigator.clipboard.readText();
+      }} catch {{
+        pasteBox.hidden = false;
+        input.focus();
+        return;
+      }}
+    }}
+    if (!text.trim()) {{
+      status.textContent = T.clipBlank;
+      return;
+    }}
+    const res = await fetch("/api/clipboard", {{
+      method: "POST",
+      headers: {{"Content-Type": "application/json"}},
+      body: JSON.stringify({{text}}),
+    }});
+    if (!res.ok) throw new Error();
+    input.value = "";
+    pasteBox.hidden = true;
+    status.textContent = T.clipSent;
+  }} catch {{
+    status.textContent = T.clipSendError;
+  }} finally {{
+    send.disabled = false;
+  }}
+}};
 
 function applyState(data) {{
+    const clip = data.clipboard;
+    syncedClipboard = clip?.text || "";
+    const sender = $("clipSender");
+    sender.hidden = !syncedClipboard;
+    sender.classList.toggle("phone", clip?.sender === "phone");
+    sender.textContent = clip?.sender === "phone" ? T.phone : T.laptop;
+    const preview = $("clipText");
+    preview.classList.toggle("muted", !syncedClipboard);
+    preview.textContent = syncedClipboard.length > 360
+      ? syncedClipboard.slice(0, 360) + "…" : syncedClipboard || T.clipEmpty;
+    $("clipCopyBtn").disabled = !syncedClipboard;
+
     $("downloadAll").hidden = data.shared.length < 2;
     const sharedBox = $("sharedList");
     sharedBox.replaceChildren();
@@ -429,6 +625,15 @@ function applyState(data) {{
       for (const f of data.shared) {{
         const row = document.createElement("div");
         row.className = "row";
+        if (f.has_preview) {{
+          const thumb = document.createElement("img");
+          thumb.className = "thumb";
+          thumb.loading = "lazy";
+          thumb.decoding = "async";
+          thumb.alt = "";
+          thumb.src = "/api/thumb/shared/" + encodeURIComponent(f.id);
+          row.append(thumb);
+        }}
         const meta = document.createElement("div");
         meta.className = "meta";
         const name = document.createElement("div");
@@ -471,7 +676,11 @@ function applyState(data) {{
         btn.className = "btn sm";
         btn.type = "button";
         btn.textContent = T.copyBtn;
-        btn.onclick = () => copyText(n.text, btn);
+        btn.onclick = async () => {{
+          if (!await copyText(n.text)) return;
+          btn.textContent = T.copied;
+          setTimeout(() => {{ btn.textContent = T.copyBtn; }}, 1500);
+        }};
         row.append(meta, btn);
         if (n.url) {{
           const link = document.createElement("a");
@@ -487,28 +696,79 @@ function applyState(data) {{
     }}
 }}
 
-async function subscribe() {{
-  await loadState();
-  if (window.EventSource) {{
-    const stream = new EventSource("/api/events");
-    let failures = 0;
-    stream.addEventListener("state", ev => {{
-      failures = 0;
-      applyState(JSON.parse(ev.data));
+function showGate(reason) {{
+  if (!$("dropContent").hidden) {{
+    $("dropContent").hidden = true;
+    applyState({{shared: [], notes: []}});
+    $("clipStatus").textContent = "";
+  }}
+  $("accessGate").hidden = false;
+  $("accessStatus").textContent = T[reason] || T.accessError;
+  $("pinForm").hidden = reason !== "pin_required";
+}}
+
+$("pinForm").onsubmit = async event => {{
+  event.preventDefault();
+  const button = $("pinSubmit");
+  const input = $("pinInput");
+  const status = $("pinStatus");
+  button.disabled = true;
+  status.textContent = "";
+  try {{
+    const res = await fetch("/api/pin", {{
+      method: "POST",
+      headers: {{"Content-Type": "application/json"}},
+      body: JSON.stringify({{pin: input.value}}),
     }});
-    stream.onerror = () => {{
-      if (++failures >= 3) {{
-        stream.close();
-        pollState();
-      }}
-    }};
-  }} else pollState();
+    if (res.ok) {{
+      input.value = "";
+    }} else if (res.status === 429) {{
+      const data = await res.json();
+      status.textContent = T.pinRetry.replace("{{seconds}}", data.retry_after);
+    }} else {{
+      status.textContent = res.status === 403 ? T.pinInvalid : T.accessError;
+    }}
+  }} catch {{
+    status.textContent = T.accessError;
+  }} finally {{
+    button.disabled = false;
+  }}
+}};
+
+async function connect(allowStream = true) {{
+  try {{
+    const auth = await fetch("/api/auth/status", {{cache: "no-store"}});
+    if (!auth.ok) throw new Error();
+    const access = await auth.json();
+    if (access.ok) {{
+      const res = await fetch("/api/state", {{cache: "no-store"}});
+      const state = await res.json();
+      if (res.ok) {{
+        applyState(state);
+        $("accessGate").hidden = true;
+        $("dropContent").hidden = false;
+        if (allowStream && window.EventSource) {{
+          const stream = new EventSource("/api/events");
+          let receivedState = false;
+          stream.addEventListener("state", ev => {{
+            receivedState = true;
+            applyState(JSON.parse(ev.data));
+          }});
+          stream.onerror = () => {{
+            stream.close();
+            showGate("checkingAccess");
+            setTimeout(() => connect(receivedState), 1500);
+          }};
+          return;
+        }}
+      }} else showGate(state.reason);
+    }} else showGate(access.reason);
+  }} catch {{
+    showGate();
+  }}
+  setTimeout(() => connect(allowStream), 1500);
 }}
-async function pollState() {{
-  await loadState();
-  setTimeout(pollState, 1500);
-}}
-subscribe();
+connect();
 </script>
 </body>
 </html>"""
@@ -530,11 +790,16 @@ class LocalDropServer:
         save_dir: Path,
         on_event: Callable[[str, dict], None] | None = None,
         lang: str = "vi",
+        *,
+        require_pin: bool = False,
+        approve_clients: bool = False,
     ) -> None:
         self._lock = threading.RLock()
         self._cond = threading.Condition(self._lock)
         self._state_version = 0
         self._transfers = {}
+        self._thumb_cache: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+        self._thumb_generation = 0
         self.save_dir = Path(save_dir).expanduser()
         self._emit = on_event or (lambda _event, _payload: None)
         self.lang = "en" if lang == "en" else "vi"
@@ -546,9 +811,22 @@ class LocalDropServer:
         self.shared_files: list[SharedFile] = []
         self.received_files: list[ReceivedFile] = []
         self.notes: list[DropNote] = []
+        self.clipboard_text = ""
+        self.clipboard_sender = ""
+        self.clipboard_updated_at = ""
         self.connected_clients: set[str] = set()
+        self.require_pin = require_pin
+        self.approve_clients = approve_clients
+        self.pin_code = ""
+        self.pin_token = ""
+        self.pending_clients: dict[str, dict] = {}
+        self.approved_clients: dict[str, dict] = {}
+        self.denied_clients: set[str] = set()
+        self._pin_failures: OrderedDict[str, deque[float]] = OrderedDict()
         self._httpd: _QuietThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+        if require_pin:
+            self.regenerate_pin()
 
     @property
     def is_running(self) -> bool:
@@ -568,6 +846,55 @@ class LocalDropServer:
             self.lang = "en" if lang == "en" else "vi"
             self._notify_state_changed()
 
+    def set_security(self, *, require_pin: bool | None = None, approve_clients: bool | None = None) -> None:
+        with self._lock:
+            if require_pin is not None and require_pin != self.require_pin:
+                self.require_pin = require_pin
+                if require_pin:
+                    self.regenerate_pin()
+                else:
+                    self.pin_code = self.pin_token = ""
+            if approve_clients is not None and approve_clients != self.approve_clients:
+                self.approve_clients = approve_clients
+                self._clear_clients()
+            self._notify_state_changed()
+
+    def regenerate_pin(self) -> None:
+        with self._lock:
+            if self.is_running or self.require_pin:
+                self.pin_code = f"{secrets.randbelow(1_000_000):06d}"
+                self.pin_token = secrets.token_urlsafe(32)
+                self._notify_state_changed()
+
+    def approve_client(self, client_id: str) -> None:
+        with self._lock:
+            client = self.pending_clients.pop(client_id, None)
+            if client is not None:
+                self.approved_clients[client_id] = client
+                self._notify_state_changed()
+
+    def deny_client(self, client_id: str) -> None:
+        with self._lock:
+            if (self.pending_clients.pop(client_id, None) is not None
+                    or self.approved_clients.pop(client_id, None) is not None):
+                self.denied_clients.add(client_id)
+                self._notify_state_changed()
+
+    def _clear_clients(self) -> None:
+        self.pending_clients.clear()
+        self.approved_clients.clear()
+        self.denied_clients.clear()
+
+    def _access_reason(self, client_id: str, pin_cookie: str) -> str | None:
+        if self.approve_clients and client_id in self.denied_clients:
+            return "approval_denied"
+        if self.require_pin and not (self.pin_token and pin_cookie.isascii()
+                                     and secrets.compare_digest(pin_cookie, self.pin_token)):
+            return "pin_required"
+        if self.approve_clients and client_id not in self.approved_clients:
+            return "approval_pending"
+        return None
+
     def share_files(self, paths: list[str]) -> list[dict]:
         with self._lock:
             existing_paths = {item.path: item for item in self.shared_files}
@@ -585,6 +912,7 @@ class LocalDropServer:
                     path=resolved,
                     size_bytes=p.stat().st_size,
                     added_at=datetime.now().strftime("%H:%M:%S"),
+                    has_preview=p.suffix.lower() in PREVIEW_EXTS,
                 )
 
                 existing_paths[resolved] = entry
@@ -597,6 +925,7 @@ class LocalDropServer:
     def unshare_file(self, file_id: str) -> None:
         with self._lock:
             self.shared_files = [item for item in self.shared_files if item.id != file_id]
+            self._thumb_cache.pop(("shared", file_id), None)
             self._notify_state_changed()
 
     def add_text(self, text: str, sender: str = "laptop") -> dict:
@@ -616,8 +945,30 @@ class LocalDropServer:
             self._notify_state_changed()
         return asdict(note)
 
+    def set_clipboard(self, text: str, sender: str = "laptop") -> dict:
+        cleaned = str(text)[:_MAX_TEXT_CHARS]
+        if not cleaned.strip():
+            raise ValueError("Bộ nhớ tạm đang trống.")
+        cleaned.encode("utf-8")  # Reject invalid Unicode before it reaches JSON responses or SSE.
+        with self._lock:
+            self.clipboard_text = cleaned
+            self.clipboard_sender = "phone" if sender == "phone" else "laptop"
+            self.clipboard_updated_at = datetime.now().strftime("%H:%M:%S")
+            self._notify_state_changed()
+            return self._clipboard_state()
+
+    def _clipboard_state(self) -> dict:
+        with self._lock:
+            return {
+                "text": self.clipboard_text,
+                "sender": self.clipboard_sender,
+                "updated_at": self.clipboard_updated_at,
+            }
+
     def clear_shared(self) -> None:
         with self._lock:
+            for item in self.shared_files:
+                self._thumb_cache.pop(("shared", item.id), None)
             self.shared_files.clear()
             self._notify_state_changed()
 
@@ -631,33 +982,79 @@ class LocalDropServer:
             return False
 
     def remove_received(self, file_id: str) -> bool:
-        return self._remove_item(self.received_files, file_id)
+        with self._lock:
+            self._thumb_cache.pop(("received", file_id), None)
+            return self._remove_item(self.received_files, file_id)
 
     def remove_note(self, note_id: str) -> bool:
         return self._remove_item(self.notes, note_id)
 
     def clear_history(self) -> None:
         with self._lock:
+            for item in self.received_files:
+                self._thumb_cache.pop(("received", item.id), None)
             self.received_files.clear()
             self.notes.clear()
+            self.clipboard_text = self.clipboard_sender = self.clipboard_updated_at = ""
             self._notify_state_changed()
 
     def get_received(self, file_id: str) -> ReceivedFile | None:
         with self._lock:
             return next((item for item in self.received_files if item.id == file_id), None)
 
+    def get_thumbnail(self, kind: str, file_id: str) -> bytes | None:
+        if kind not in ("shared", "received"):
+            return None
+        key = (kind, file_id)
+        with self._lock:
+            items = self.shared_files if kind == "shared" else self.received_files
+            item = next((item for item in items if item.id == file_id), None)
+            if item is None or not item.has_preview:
+                return None
+            path = Path(item.path)
+            try:
+                exists = path.is_file()
+            except OSError:
+                exists = False
+            if not exists:
+                self._thumb_cache.pop(key, None)
+                return None
+            cached = self._thumb_cache.get(key)
+            if cached is not None:
+                self._thumb_cache.move_to_end(key)
+                return cached
+            generation = self._thumb_generation
+
+        rendered = _render_thumbnail(path)
+        if rendered is None:
+            return None
+
+        with self._lock:
+            # A render in progress must not repopulate the cache after removal or stop.
+            items = self.shared_files if kind == "shared" else self.received_files
+            if generation != self._thumb_generation or item not in items:
+                return None
+            thumbnail = self._thumb_cache.setdefault(key, rendered)
+            self._thumb_cache.move_to_end(key)
+            if len(self._thumb_cache) > _THUMB_CACHE_SIZE:
+                self._thumb_cache.popitem(last=False)
+            return thumbnail
+
     def _public_state(self) -> dict:
         with self._lock:
             return {
                 "shared": [
-                    {"id": f.id, "name": f.name, "size_bytes": f.size_bytes, "added_at": f.added_at}
+                    {"id": f.id, "name": f.name, "size_bytes": f.size_bytes, "added_at": f.added_at,
+                     "has_preview": f.has_preview}
                     for f in self.shared_files
                 ],
                 "received": [
-                    {"id": f.id, "name": f.name, "size_bytes": f.size_bytes, "received_at": f.received_at}
+                    {"id": f.id, "name": f.name, "size_bytes": f.size_bytes, "received_at": f.received_at,
+                     "has_preview": f.has_preview}
                     for f in self.received_files[:20]
                 ],
                 "notes": [asdict(n) for n in self.notes],
+                "clipboard": self._clipboard_state(),
             }
 
     def set_lan_ip(self, ip: str) -> dict:
@@ -686,8 +1083,14 @@ class LocalDropServer:
                 "shared": [asdict(f) for f in self.shared_files],
                 "received": [asdict(f) for f in self.received_files],
                 "notes": [asdict(n) for n in self.notes],
+                "clipboard": self._clipboard_state(),
                 "transfer": next(reversed(self._transfers.values()), None),
                 "connected_clients": len(self.connected_clients),
+                "require_pin": self.require_pin,
+                "approve_clients": self.approve_clients,
+                "pin_code": self.pin_code or None,
+                "pending_clients": [dict(client) for client in self.pending_clients.values()],
+                "approved_clients": [dict(client) for client in self.approved_clients.values()],
             }
 
     def start(self, bind_host: str = "0.0.0.0", port: int = 0) -> dict:
@@ -703,40 +1106,153 @@ class LocalDropServer:
                 def log_message(self, format, *args) -> None:  # noqa: A002, ARG002
                     return
 
-                def _check_auth(self) -> bool:
+                def _check_auth(self, *, bootstrap=False, protected=True) -> bool:
                     parsed = urllib.parse.urlsplit(self.path)
                     query_token = urllib.parse.parse_qs(parsed.query).get("t", [""])[0]
                     header_token = self.headers.get("X-Drop-Token", "")
-                    cookie_token = ""
-                    raw_cookie = self.headers.get("Cookie", "")
-                    if raw_cookie:
-                        jar = SimpleCookie()
-                        try:
-                            jar.load(raw_cookie)
-                            if "ld_token" in jar:
-                                cookie_token = jar["ld_token"].value
-                        except Exception:
-                            cookie_token = ""
-                    for candidate in (query_token, header_token, cookie_token):
-                        if candidate and secrets.compare_digest(candidate, token):
-                            ip = str(self.client_address[0])
-                            with server_ref._lock:
-                                newly_seen = ip not in server_ref.connected_clients
-                                server_ref.connected_clients.add(ip)
-                            if newly_seen:
-                                server_ref._emit("client", {"ip": ip})
-                            return True
-                    self._send_json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
-                    return False
+                    cookies = SimpleCookie()
+                    try:
+                        cookies.load(self.headers.get("Cookie", ""))
+                    except CookieError:
+                        cookies.clear()
 
-                def _send_json(self, status_code: HTTPStatus, payload: dict) -> None:
+                    def cookie(name):
+                        return cookies[name].value if name in cookies else ""
+
+                    def valid(candidate):
+                        return bool(candidate and candidate.isascii() and secrets.compare_digest(candidate, token))
+
+                    explicit = valid(query_token) or valid(header_token)
+                    self.has_token_cookie = valid(cookie("ld_token"))
+                    if not (explicit or self.has_token_cookie):
+                        self._forbidden()
+                        return False
+
+                    self.ip = str(self.client_address[0])
+                    self.pin_cookie = cookie("ld_pin_ok")
+                    self.client_id = cookie("ld_client")
+                    if not re.fullmatch(r"[0-9a-f]{32}", self.client_id):
+                        self.client_id = ""
+                    self.new_client_cookie = ""
+                    if bootstrap and not self.client_id:
+                        self.client_id = self.new_client_cookie = uuid4().hex
+                    elif "ld_client" not in cookies and explicit:
+                        self.client_id = f"ip:{self.ip}"
+
+                    pending = None
+                    with server_ref._lock:
+                        live = server_ref._httpd is httpd
+                        if live:
+                            newly_seen = (len(server_ref.connected_clients) < _CLIENT_TRACKING_MAX
+                                          and self.ip not in server_ref.connected_clients)
+                            if newly_seen:
+                                server_ref.connected_clients.add(self.ip)
+                            if (server_ref.approve_clients and self.client_id
+                                    and len(server_ref.pending_clients) < _CLIENT_TRACKING_MAX
+                                    and self.client_id not in server_ref.pending_clients
+                                    and self.client_id not in server_ref.approved_clients
+                                    and self.client_id not in server_ref.denied_clients):
+                                pending = {"id": self.client_id, "ip": self.ip,
+                                           "agent": self.headers.get("User-Agent", "")[:256],
+                                           "requested_at": datetime.now().isoformat(timespec="seconds")}
+                                server_ref.pending_clients[self.client_id] = pending
+                            reason = self._access_reason() if protected else None
+                            self.pin_session = server_ref.pin_token
+                    if not live:
+                        self._forbidden()
+                        return False
+                    if pending is not None:
+                        server_ref._emit("client_pending", dict(pending))
+                    elif newly_seen:
+                        server_ref._emit("client", {"ip": self.ip})
+                    if reason:
+                        self._forbidden(reason)
+                        return False
+                    return True
+
+                def _access_reason(self):
+                    return server_ref._access_reason(self.client_id, self.pin_cookie)
+
+                def _forbidden(self, reason=None):
+                    # An early POST rejection leaves the request body unread.
+                    if self.command == "POST":
+                        self.close_connection = True
+                    payload = {"error": "Forbidden"}
+                    if reason:
+                        payload["reason"] = reason
+                    self._send_json(HTTPStatus.FORBIDDEN, payload)
+
+                def _cookie_header(self, name, value):
+                    return ("Set-Cookie", f"{name}={value}{_COOKIE_ATTRIBUTES}")
+
+                def _bootstrap_headers(self, *, refresh_token=False):
+                    headers = []
+                    if refresh_token or not self.has_token_cookie:
+                        headers.append(self._cookie_header("ld_token", token))
+                    if self.new_client_cookie:
+                        headers.append(self._cookie_header("ld_client", self.new_client_cookie))
+                    return headers
+
+                def _send_json(self, status_code: HTTPStatus, payload: dict, *, headers=()) -> None:
                     raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                     self.send_response(status_code)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.send_header("Content-Length", str(len(raw)))
                     self.send_header("Cache-Control", "no-store")
+                    for key, value in headers:
+                        self.send_header(key, value)
                     self.end_headers()
                     self.wfile.write(raw)
+
+                def _verify_pin(self):
+                    try:
+                        length = int(self.headers.get("Content-Length", "0"))
+                    except ValueError:
+                        length = 0
+                    if not 0 < length <= 1024:
+                        self.close_connection = True
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid PIN payload size"})
+                        return
+                    try:
+                        body = json.loads(self.rfile.read(length))
+                        pin = body.get("pin") if isinstance(body, dict) else None
+                    except (ValueError, RecursionError):
+                        pin = None
+
+                    headers = ()
+                    with server_ref._lock:
+                        if server_ref._httpd is not httpd:
+                            status, payload = HTTPStatus.FORBIDDEN, {"error": "Forbidden"}
+                        elif not server_ref.require_pin:
+                            status, payload = HTTPStatus.OK, {"ok": True}
+                        else:
+                            now = time.monotonic()
+                            cutoff = now - _PIN_WINDOW_SECONDS
+                            failures = server_ref._pin_failures
+                            while failures and next(iter(failures.values()))[-1] <= cutoff:
+                                failures.popitem(last=False)
+                            attempts = failures.get(self.ip, deque())
+                            while attempts and attempts[0] <= cutoff:
+                                attempts.popleft()
+                            if len(attempts) >= _PIN_FAILURE_LIMIT:
+                                retry = math.ceil(attempts[0] - cutoff)
+                                status = HTTPStatus.TOO_MANY_REQUESTS
+                                payload = {"error": "Too many PIN attempts", "retry_after": retry}
+                                headers = (("Retry-After", str(retry)),)
+                            elif (isinstance(pin, str) and re.fullmatch(r"[0-9]{6}", pin)
+                                  and secrets.compare_digest(pin, server_ref.pin_code)):
+                                failures.pop(self.ip, None)
+                                status, payload = HTTPStatus.OK, {"ok": True}
+                                headers = (self._cookie_header("ld_pin_ok", server_ref.pin_token),)
+                            else:
+                                if self.ip not in failures and len(failures) >= _PIN_FAILURE_BUCKETS_MAX:
+                                    failures.popitem(last=False)
+                                attempts.append(now)
+                                failures[self.ip] = attempts
+                                failures.move_to_end(self.ip)
+                                status = HTTPStatus.FORBIDDEN
+                                payload = {"error": "Forbidden", "reason": "pin_required"}
+                    self._send_json(status, payload, headers=headers)
 
                 def _events(self):
                     self.close_connection = True
@@ -754,7 +1270,8 @@ class LocalDropServer:
                                     lambda: server_ref._httpd is not httpd or server_ref._state_version != version,
                                     timeout=15.0,
                                 )
-                                if server_ref._httpd is not httpd:
+                                if (server_ref._httpd is not httpd or server_ref.pin_token != self.pin_session
+                                        or self._access_reason()):
                                     return
                                 state = None
                                 if version != server_ref._state_version:
@@ -810,6 +1327,8 @@ class LocalDropServer:
                         path = Path(tmp) / "bundle.zip"
                         used = set()
                         try:
+                            import zipfile
+
                             with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED, strict_timestamps=False) as archive:
                                 for item in items:
                                     base = Path(sanitize_drop_filename(item.name))
@@ -838,16 +1357,31 @@ class LocalDropServer:
                             pass
 
                 def do_GET(self) -> None:  # noqa: N802
-                    if not self._check_auth():
-                        return
                     route = urllib.parse.urlsplit(self.path).path
+                    bootstrap = route in ("/", "/api/auth/status")
+                    if not self._check_auth(bootstrap=bootstrap, protected=not bootstrap):
+                        return
+                    if route == "/api/auth/status":
+                        with server_ref._lock:
+                            live = server_ref._httpd is httpd
+                            reason = self._access_reason()
+                        if live:
+                            self._send_json(HTTPStatus.OK, {"ok": reason is None, "reason": reason},
+                                            headers=self._bootstrap_headers())
+                        else:
+                            self._forbidden()
+                        return
                     if route == "/":
-                        body = _render_mobile_html(server_ref.lang, server_ref.lan_ip).encode("utf-8")
+                        with server_ref._lock:
+                            reason = self._access_reason()
+                            lang, host = server_ref.lang, server_ref.lan_ip
+                        body = _render_mobile_html(lang, host, reason).encode("utf-8")
                         self.send_response(HTTPStatus.OK)
                         self.send_header("Content-Type", "text/html; charset=utf-8")
                         self.send_header("Content-Length", str(len(body)))
                         self.send_header("Cache-Control", "no-store")
-                        self.send_header("Set-Cookie", f"ld_token={token}; HttpOnly; SameSite=Strict; Path=/")
+                        for key, value in self._bootstrap_headers(refresh_token=True):
+                            self.send_header(key, value)
                         self.end_headers()
                         self.wfile.write(body)
                         return
@@ -856,8 +1390,33 @@ class LocalDropServer:
                         return self._events()
                     if route == "/api/download-all.zip":
                         return self._download_all()
-                    if route == "/api/state":
-                        self._send_json(HTTPStatus.OK, server_ref._public_state())
+                    if route in ("/api/state", "/api/clipboard"):
+                        with server_ref._lock:
+                            live = server_ref._httpd is httpd
+                            reason = self._access_reason()
+                            if live and not reason:
+                                payload = (server_ref._public_state() if route == "/api/state"
+                                           else server_ref._clipboard_state())
+                        if live and not reason:
+                            self._send_json(HTTPStatus.OK, payload)
+                        else:
+                            self._forbidden(reason)
+                        return
+
+                    thumb_route = re.fullmatch(r"/api/thumb/(shared|received)/([0-9a-f]{12})", route)
+                    if thumb_route:
+                        body = server_ref.get_thumbnail(*thumb_route.groups())
+                        if body is None:
+                            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+                            return
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "image/jpeg")
+                        self.send_header("Content-Length", str(len(body)))
+                        restricted = server_ref.require_pin or server_ref.approve_clients
+                        self.send_header("Cache-Control", "no-store" if restricted else "private, max-age=60")
+                        self.send_header("X-Content-Type-Options", "nosniff")
+                        self.end_headers()
+                        self.wfile.write(body)
                         return
 
                     if route.startswith("/api/download/"):
@@ -889,17 +1448,21 @@ class LocalDropServer:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
                 def do_POST(self) -> None:  # noqa: N802
-                    if not self._check_auth():
-                        return
                     route = urllib.parse.urlsplit(self.path).path
+                    if not self._check_auth(protected=route != "/api/pin"):
+                        return
+                    if route == "/api/pin":
+                        return self._verify_pin()
                     if route == "/api/upload":
                         raw_len = self.headers.get("Content-Length")
                         try:
                             total = int(raw_len or "")
                         except ValueError:
+                            self.close_connection = True
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
                             return
                         if total < 0:
+                            self.close_connection = True
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
                             return
 
@@ -914,6 +1477,7 @@ class LocalDropServer:
                                 self._stream_file(self.rfile, stream, "upload", dest.name, total)
                         except Exception as exc:
                             dest.unlink(missing_ok=True)
+                            self.close_connection = True
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                             return
 
@@ -924,34 +1488,61 @@ class LocalDropServer:
                             size_bytes=total,
                             received_at=datetime.now().strftime("%H:%M:%S"),
                             is_studio_compatible=dest.suffix.lower() in STUDIO_EXTENSIONS,
+                            has_preview=dest.suffix.lower() in PREVIEW_EXTS,
                         )
                         payload = asdict(entry)
                         with server_ref._lock:
-                            server_ref.received_files.insert(0, entry)
-                            server_ref._notify_state_changed()
+                            live = server_ref._httpd is httpd
+                            reason = self._access_reason()
+                            if live and not reason:
+                                server_ref.received_files.insert(0, entry)
+                                server_ref._notify_state_changed()
+                        if not live or reason:
+                            dest.unlink(missing_ok=True)
+                            self._forbidden(reason)
+                            return
                         server_ref._emit("received_file", payload)
                         self._send_json(HTTPStatus.OK, payload)
                         return
 
-                    if route == "/api/text":
+                    if route in ("/api/text", "/api/clipboard"):
                         raw_len = self.headers.get("Content-Length")
                         try:
                             total = int(raw_len or "0")
                         except ValueError:
+                            self.close_connection = True
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
                             return
                         if not 0 < total <= 131072:
+                            self.close_connection = True
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid text payload size"})
                             return
                         raw_body = self.rfile.read(total)
+                        if len(raw_body) != total:
+                            self.close_connection = True
+                            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Incomplete payload"})
+                            return
                         try:
                             data = json.loads(raw_body.decode("utf-8"))
-                            note = server_ref.add_text(data.get("text", ""), sender="phone")
-                        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+                            if not isinstance(data, dict):
+                                raise ValueError("Expected a JSON object")
+                            with server_ref._lock:
+                                live = server_ref._httpd is httpd
+                                reason = self._access_reason()
+                                if live and not reason:
+                                    if route == "/api/clipboard":
+                                        payload = server_ref.set_clipboard(data.get("text", ""), sender="phone")
+                                        server_ref._emit("clipboard_sync", payload)
+                                    else:
+                                        payload = server_ref.add_text(data.get("text", ""), sender="phone")
+                                        server_ref._emit("received_text", payload)
+                            if not live or reason:
+                                self._forbidden(reason)
+                                return
+                        except (ValueError, RecursionError) as exc:
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                             return
-                        server_ref._emit("received_text", note)
-                        self._send_json(HTTPStatus.OK, note)
+                        self._send_json(HTTPStatus.OK, payload)
                         return
 
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
@@ -959,6 +1550,7 @@ class LocalDropServer:
             httpd = _QuietThreadingHTTPServer((bind_host, port), Handler)
             self._httpd = httpd
             self.token = token
+            self.regenerate_pin()
             self.port = int(httpd.server_address[1])
             self._set_address(detect_lan_ip() if bind_host == "0.0.0.0" else bind_host)
             self.connected_clients.clear()
@@ -977,6 +1569,9 @@ class LocalDropServer:
             httpd = self._httpd
             thread = self._thread
             self._httpd = None
+            self.clipboard_text = self.clipboard_sender = self.clipboard_updated_at = ""
+            self._thumb_cache.clear()
+            self._thumb_generation += 1
             if self._transfers:
                 self._transfers.clear()
                 self._emit("transfer_progress", {"active": False})
@@ -987,12 +1582,19 @@ class LocalDropServer:
             self.qr_data_url = ""
             self.port = 0
             self.connected_clients.clear()
+            self._clear_clients()
+            self._pin_failures.clear()
+            self.pin_code = self.pin_token = ""
         if httpd is not None:
             try:
                 httpd.shutdown()
-                httpd.server_close()
             except Exception:
                 pass
+            finally:
+                try:
+                    httpd.server_close()
+                except Exception:
+                    pass
             if thread is not None and thread.is_alive():
                 thread.join(timeout=1.5)
             self._emit("stopped", {})

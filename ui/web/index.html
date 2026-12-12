@@ -9,6 +9,11 @@
 <script defer src="i18n.js"></script>
 <script defer src="studio.js"></script>
 <script defer src="drop.js"></script>
+<script defer src="media.js"></script>
+<script defer src="ocr.js"></script>
+<script defer src="palette.js"></script>
+<script defer src="vault.js"></script>
+<script defer src="niri_hub.js"></script>
 <script defer src="app.js"></script>
 </head>
 <body>
@@ -22,16 +27,22 @@
     </div>
 
     <nav class="glass-dock" aria-label="Main navigation">
-      <button data-view="chat" class="active" data-i18n="navChat">Auto Chat</button>
-      <button data-view="click" data-i18n="navClick">Auto Click</button>
-      <button data-view="drive" data-i18n="navDrive">Tải Drive</button>
-      <button data-view="studio" data-i18n="navStudio">PDF Studio</button>
-      <button data-view="drop" data-i18n="navDrop">Local Drop</button>
+      <span class="dock-indicator" aria-hidden="true"></span>
+      <button data-view="chat" class="active" data-i18n="navChat" aria-keyshortcuts="Control+1"><i data-icon="chat" aria-hidden="true"></i></button>
+      <button data-view="click" data-i18n="navClick" aria-keyshortcuts="Control+2"><i data-icon="mouse" aria-hidden="true"></i></button>
+      <button data-view="drive" data-i18n="navDrive" aria-keyshortcuts="Control+3"><i data-icon="drive" aria-hidden="true"></i></button>
+      <button data-view="studio" data-i18n="navStudio" aria-keyshortcuts="Control+4"><i data-icon="studio" aria-hidden="true"></i></button>
+      <button data-view="drop" data-i18n="navDrop" aria-keyshortcuts="Control+5"><i data-icon="send" aria-hidden="true"></i></button>
+      <button data-view="media" data-i18n="navMedia" aria-keyshortcuts="Control+6"><i data-icon="media" aria-hidden="true"></i></button>
+      <button data-view="ocr" data-i18n="navOcr" aria-keyshortcuts="Control+7"><i data-icon="ocr" aria-hidden="true"></i></button>
+      <button data-view="vault" data-i18n="navVault" aria-keyshortcuts="Control+8"><i data-icon="vault" aria-hidden="true"></i></button>
+      <button data-view="niri" data-i18n="navNiriHub" aria-keyshortcuts="Control+9"><i data-icon="niri" aria-hidden="true"></i></button>
+      <span class="dock-sep" aria-hidden="true"></span>
       <button data-view="log" data-i18n="navLog">Nhật ký</button>
-      <button data-view="help" data-i18n="navHelp">Niri</button>
     </nav>
 
     <div class="header-right">
+      <button id="cmdTrigger" type="button" class="glass-pill cmd-trigger" data-i18n-title="cmdTriggerTitle" data-i18n-aria="cmdTriggerTitle" aria-haspopup="dialog" aria-controls="cmdPalette" aria-keyshortcuts="Control+K"><i data-icon="search" aria-hidden="true"></i><kbd>Ctrl+K</kbd></button>
       <details id="presetMenu" class="preset-popover">
         <summary class="glass-pill preset-trigger" data-i18n-title="presetMenuTitle">
           <i data-icon="layers"></i>
@@ -72,6 +83,8 @@
         <button id="glass" class="glass-pill" data-i18n-title="glassTitle">Glass</button>
         <button id="lang" class="glass-pill" data-i18n-title="langTitle">VI</button>
         <label class="bg-switch" data-i18n-title="bgTitle"><input type="checkbox" id="background"><span data-i18n="bgLabel">Chạy ngầm</span></label>
+        <button id="helpTrigger" class="icon-btn" type="button" data-view="help" data-i18n="navHelp"
+                data-i18n-title="shortcutsTitle" data-i18n-aria="shortcutsTitle"><i data-icon="keys" aria-hidden="true"></i></button>
         <button id="quit" class="icon-btn" data-i18n-title="quitTitle" data-i18n-aria="quitTitle"><i data-icon="power"></i></button>
         <button id="close" class="icon-btn" data-i18n-title="closeTitle" data-i18n-aria="closeTitle"><i data-icon="close"></i></button>
       </div>
@@ -81,7 +94,13 @@
   <main>
     <article id="chat">
       <section class="hero glass-panel">
-        <div class="hero-main"></div>
+        <div class="hero-main">
+          <div class="hero-actions">
+            <label class="hero-limit"><span data-i18n="autoStopMin"></span><input data-field="chat.max_duration_min" type="number" min="0" max="1000000"></label>
+            <button id="chatPause" type="button" hidden></button>
+            <button class="primary" type="button"></button>
+          </div>
+        </div>
         <div class="cdp-strip">
           <div class="cdp-info">
             <span class="pill" id="cdp">CDP offline</span>
@@ -92,6 +111,17 @@
             <button id="restart" data-i18n-title="restartCdpTitle" title="Khởi động lại &amp; Kết nối Vesktop (CDP)">Kết nối lại CDP</button>
             <button id="check">Kiểm tra</button>
           </div>
+        </div>
+        <div class="channel-lock-bar">
+          <label for="channelLock">
+            <i data-icon="shield" aria-hidden="true"></i>
+            <span data-i18n="channelLockLabel">Khóa kênh</span>
+          </label>
+          <input id="channelLock" type="text" data-field="chat.target_channel_lock" maxlength="120"
+                 data-i18n-ph="channelLockPh" placeholder="Tên, ID hoặc URL kênh">
+          <button id="lockCurrentChannel" type="button" data-i18n="channelLockCurrent" disabled>Khóa kênh này</button>
+          <button id="clearChannelLock" type="button" data-i18n="channelLockClear" disabled>Bỏ khóa</button>
+          <span id="channelLockPill" class="pill" role="status" hidden></span>
         </div>
         <div class="track"><div></div></div>
       </section>
@@ -111,9 +141,41 @@
             </label>
           </div>
         </div>
-        <p class="guard-hint" data-i18n="guardHint">Tự động dừng Auto Chat và gửi thông báo ngay khi kênh có tin nhắn mới chứa một trong các từ khóa dưới đây (mỗi dòng một từ khóa, không phân biệt hoa thường).</p>
-        <textarea id="guardKeywords" data-field="chat.stop_keywords" rows="2" data-i18n-ph="guardKeywordsPh" placeholder="Ví dụ:&#10;captcha&#10;verify&#10;are you human"></textarea>
+        <p class="guard-hint" data-i18n="guardHint">Dừng Auto Chat và gửi thông báo khi tin nhắn mới khớp quy tắc. Mỗi dòng là một từ khóa không phân biệt hoa thường hoặc một regex dạng re:... hay /pattern/i.</p>
+        <textarea id="guardKeywords" data-field="chat.stop_keywords" rows="2" data-i18n-ph="guardKeywordsPh" placeholder="Ví dụ:&#10;captcha&#10;re:verify.*account&#10;/are you human/i"></textarea>
+        <div id="guardRegexHint" class="guard-regex-hint" hidden></div>
         <div id="guardAlert" class="guard-alert" hidden></div>
+      </section>
+
+      <section id="chatPlan" class="glass-panel">
+        <div class="section-bar"><h3><i data-icon="pulse"></i><span data-i18n="planTitle"></span></h3>
+          <small id="planStats" aria-live="polite"></small></div>
+        <fieldset id="planControls">
+          <div class="actions">
+            <label><input type="checkbox" data-field="chat.sequential"><span data-i18n="planSeq"></span></label>
+            <label><span data-i18n="planStart"></span><input type="datetime-local" id="planStart"></label>
+            <label><span data-i18n="planEnd"></span><input type="datetime-local" id="planEnd"></label>
+            <button id="planClear" data-i18n="planClear"></button>
+            <button id="planCheck" data-i18n="planCheck"></button>
+          </div>
+          <p class="muted" data-i18n="planInfo"></p>
+          <details><summary data-i18n="planLibrary"></summary>
+            <div class="actions">
+              <select id="planSource" data-i18n-aria="planSource"></select>
+              <input id="planName" maxlength="80" data-i18n-ph="planName" data-i18n-aria="planName">
+              <button id="planSave" data-i18n="planSave"></button>
+            </div>
+            <div class="actions">
+              <select id="planTemplates" data-i18n-aria="planSelect"></select>
+              <button id="planInsert" data-i18n="planInsert"></button>
+              <button id="planForget" data-i18n="planForget"></button>
+            </div>
+            <label><small data-i18n="planRaw"></small><textarea id="planRaw" rows="3" spellcheck="false"></textarea></label>
+            <div class="actions"><button id="planExport" data-i18n="planExport"></button>
+              <button id="planImport" data-i18n="planImport"></button></div>
+          </details>
+        </fieldset>
+        <div id="planResults" hidden><small data-i18n="planSample"></small><ol id="planTimeline"></ol></div>
       </section>
 
       <div class="section-bar ruleHeading">
@@ -125,13 +187,16 @@
       <template id="ruleTemplate">
         <section class="rule glass-panel">
           <div class="actions rule-top">
+            <span draggable="true" class="ruleGrip" data-i18n-title="planDrag">⠿</span>
+            <button class="ruleUp" data-i18n-aria="planUp">↑</button>
+            <button class="ruleDown" data-i18n-aria="planDown">↓</button>
             <input type="checkbox" data-key="enabled" data-i18n-aria="enableRuleAria" aria-label="Bật kịch bản">
             <input class="ruleName" data-key="name" maxlength="80" data-i18n-ph="ruleNamePh" placeholder="Tên kịch bản">
             <span class="pill"></span>
           </div>
           <textarea data-key="messages" rows="3" data-i18n-ph="ruleMsgPh" placeholder="Mỗi dòng một tin nhắn…"></textarea>
-          <div class="token-row tokens"><button>{count}</button><button>{time}</button><button>{date}</button><button>{rand:a|b|c}</button></div>
-          <div class="preview"><i data-icon="eye"></i><span></span></div>
+          <div class="token-row tokens"><button>{count}</button><button>{time}</button><button>{date}</button><button>{rand:a|b|c}</button><button>{rand_num:1-100}</button></div>
+          <button type="button" class="preview" data-i18n-title="previewRerollTitle"><i data-icon="eye"></i><span></span></button>
           <div class="choices speeds"><button>5s</button><button>15s</button><button>30s</button><button>60s</button></div>
           <div class="fields">
             <label><span data-i18n="intervalSec">Chu kỳ (s)</span><input data-key="interval_sec" type="number" min="1" max="3600" step="0.1" required></label>
@@ -150,7 +215,9 @@
 
     <article id="click" hidden>
       <section class="hero glass-panel">
-        <div class="hero-main"></div>
+        <div class="hero-main">
+          <div class="hero-actions"><button class="primary" type="button"></button></div>
+        </div>
         <div class="track"><div></div></div>
       </section>
       <div class="click-layout">
@@ -183,7 +250,7 @@
           <button id="download" class="primary">Tải PDF</button>
         </div>
         <div class="drive-url-row">
-          <input id="url" data-i18n-ph="urlPh" placeholder="Liên kết Google Drive hoặc ID tệp">
+          <textarea id="url" rows="2" data-i18n-ph="urlPh" data-i18n-aria="urlPh" placeholder="Liên kết Google Drive hoặc ID tệp, mỗi dòng một mục"></textarea>
           <button id="paste" data-i18n="paste">Dán</button>
         </div>
         <div class="drive-meta-row">
@@ -199,6 +266,7 @@
           <h3 data-i18n="linkOptions">Tùy chọn lưu</h3>
           <label><span data-i18n="outputDir">Thư mục lưu</span><input data-field="gdrive.output_dir" placeholder="~/Downloads"></label>
           <label><span data-i18n="pdfTitleOpt">Tên PDF (tùy chọn)</span><input id="filename" data-i18n-ph="pdfTitlePh" placeholder="Dùng tên tài liệu gốc"></label>
+          <label><span data-i18n="drivePageRange"></span><input id="drivePageRange" data-i18n-ph="drivePageRangePh" maxlength="100"></label>
           <div class="choices"><button data-scale="2" data-i18n="scaleHigh">2x Nét cao</button><button data-scale="1" data-i18n="scaleFast">1x Nhanh &amp; nhẹ</button></div>
         </section>
         <section class="glass-panel">
@@ -214,10 +282,11 @@
           <div class="studio-title-wrap">
             <h2 data-i18n="studioTitle">PDF Studio</h2>
             <span id="studioStatus" class="pill">Sẵn sàng</span>
-            <span class="studio-count"><b id="pageCount" class="mono">0</b> <span data-i18n="pagesWord">trang</span> · <span id="pageSummary">0 trang PDF · 0 ảnh</span></span>
+            <span class="studio-count"><b id="pageCount" class="mono">0</b> <span data-i18n="pagesWord">trang</span> · <span id="pageSummary">0 trang PDF · 0 ảnh · 0 trang trắng</span></span>
           </div>
           <div class="actions">
             <button id="pickPages" class="primary" data-i18n="addFiles">＋ Thêm PDF / Ảnh</button>
+            <button id="addBlankPage" data-i18n="addBlankPage"></button>
             <button id="makePdf" data-i18n="exportPdf">Xuất PDF</button>
             <button id="makeImages" data-i18n="exportImages">Xuất thành Ảnh</button>
             <button id="clearPages" data-i18n="clearAll">Xóa tất cả</button>
@@ -278,12 +347,24 @@
         <div class="export-grid">
           <div class="export-col">
             <label><span data-i18n="pdfFilename">Tên tệp PDF</span><input id="pdfName" value="merged-document.pdf" maxlength="180"></label>
+            <fieldset><legend data-i18n="nupLegend">Số trang trên mỗi tờ PDF</legend>
+              <div class="choices" data-option="nup">
+                <button value="1" data-i18n="nup1">1 trang</button>
+                <button value="2" data-i18n="nup2">2 trong 1</button>
+                <button value="4" data-i18n="nup4">4 trong 1</button>
+              </div>
+            </fieldset>
             <fieldset><legend data-i18n="splitLegend">Chia PDF</legend>
               <div class="choices" data-option="split"><button value="single" data-i18n="splitSingle">Một tệp PDF</button><button value="every" data-i18n="splitEvery">Chia mỗi N trang</button></div>
               <label id="splitSizeLabel" hidden><span data-i18n="splitSize">Số trang mỗi tệp</span><input id="splitSize" type="number" value="1" min="1" max="10000"></label>
             </fieldset>
             <label><input id="pdfPageNumbers" type="checkbox"><span data-i18n="pageNumbers">Đánh số trang (1 / N)</span></label>
             <label><span data-i18n="watermarkLabel">Chữ chìm</span><input id="pdfWatermark" maxlength="64" data-i18n-ph="watermarkPh"></label>
+            <label for="pdfPassword" data-i18n="pdfPasswordLabel">Mật khẩu PDF</label>
+            <div class="actions pdf-password-row">
+              <input id="pdfPassword" type="password" maxlength="64" autocomplete="off" data-i18n-ph="pdfPasswordPh">
+              <button id="togglePdfPassword" type="button" aria-controls="pdfPassword">Hiện mật khẩu</button>
+            </div>
             <label for="pdfFolder" data-i18n="outputDir">Thư mục lưu</label>
             <div class="actions"><input id="pdfFolder" placeholder="~/Downloads"><button id="pickFolder" data-i18n="chooseFolder">Chọn thư mục</button></div>
           </div>
@@ -294,12 +375,25 @@
             <fieldset><legend data-i18n="compressLegend">Nén PDF</legend>
               <div class="choices" data-option="compress"><button value="none" data-i18n="compNone">Không nén</button><button value="printer" data-i18n="compPrinter">Nét cao (Printer)</button><button value="ebook" data-i18n="compEbook">Cân bằng (Ebook)</button><button value="screen" data-i18n="compScreen">Nhẹ nhất (Screen)</button></div>
             </fieldset>
+            <fieldset><legend data-i18n="scanFilterLegend"></legend>
+              <div class="choices" data-option="scan_filter"><button value="none" data-i18n="filterNone"></button><button value="grayscale" data-i18n="filterGrayscale"></button><button value="clean_scan" data-i18n="filterCleanScan"></button></div>
+            </fieldset>
             <div class="actions">
               <fieldset><legend data-i18n="imgFormatLegend">Định dạng ảnh</legend><div class="choices" data-option="format"><button value="png">PNG</button><button value="jpg">JPG</button></div></fieldset>
               <fieldset><legend data-i18n="dpiLegend">Độ phân giải (DPI)</legend><div class="choices" data-option="dpi"><button>150</button><button>200</button><button>300</button></div></fieldset>
             </div>
           </div>
         </div>
+        <section class="studio-unlock" aria-labelledby="unlockPdfLegend">
+          <h4 id="unlockPdfLegend" data-i18n="unlockPdfLegend">Gỡ mật khẩu PDF</h4>
+          <div class="actions studio-unlock-row">
+            <button id="pickUnlockPdf" type="button" data-i18n="unlockPickFile">Chọn tệp PDF</button>
+            <span id="unlockPdfName" aria-live="polite">Chưa chọn tệp</span>
+            <input id="unlockPdfPassword" type="password" maxlength="64" autocomplete="off"
+                   data-i18n-ph="unlockPdfPh" data-i18n-aria="pdfPasswordLabel">
+            <button id="unlockPdfRun" type="button" data-i18n="unlockPdfBtn" disabled>Gỡ mật khẩu</button>
+          </div>
+        </section>
       </section>
     </article>
 
@@ -352,6 +446,29 @@
             </div>
           </section>
 
+          <section class="glass-panel drop-security" aria-labelledby="dropSecurityHeading">
+            <h3 id="dropSecurityHeading" data-i18n="dropSecurityHeading"></h3>
+            <label class="switch-row">
+              <input id="dropRequirePin" type="checkbox" role="switch">
+              <span data-i18n="dropRequirePin"></span>
+            </label>
+            <div id="dropPinRow" class="actions drop-pin-row" hidden>
+              <span data-i18n="dropPinLabel"></span>
+              <strong id="dropPinCode" class="mono"></strong>
+              <button id="dropRegenPin" type="button" data-i18n="dropRegenPin"></button>
+            </div>
+            <label class="switch-row">
+              <input id="dropApproveClients" type="checkbox" role="switch">
+              <span data-i18n="dropApproveClients"></span>
+            </label>
+            <div id="dropClientLists" hidden>
+              <h4 data-i18n="dropPendingClients"></h4>
+              <div id="dropPendingList" class="drop-list"></div>
+              <h4 data-i18n="dropApprovedClients"></h4>
+              <div id="dropApprovedList" class="drop-list"></div>
+            </div>
+          </section>
+
           <section class="glass-panel">
             <h3>
               <i data-icon="send"></i>
@@ -373,6 +490,27 @@
             <div id="dropReceivedList" class="drop-list"></div>
           </section>
 
+          <section class="glass-panel drop-clip-card" aria-labelledby="dropClipHeading">
+            <div class="drop-clip-head">
+              <h3 id="dropClipHeading" data-i18n="dropClipHeading">Đồng bộ Clipboard</h3>
+              <label class="switch-row">
+                <input id="dropClipAuto" type="checkbox" role="switch">
+                <span data-i18n="dropClipAuto">Tự chép từ điện thoại</span>
+              </label>
+            </div>
+            <div class="drop-clip-well">
+              <div id="dropClipMeta" class="drop-note-head" hidden>
+                <span id="dropClipSender" class="pill"></span>
+                <small id="dropClipTime" class="muted"></small>
+              </div>
+              <p id="dropClipPreview" class="drop-note-body muted">Chưa có nội dung Clipboard được đồng bộ.</p>
+            </div>
+            <div class="actions drop-clip-actions">
+              <button id="dropClipPush" class="accent-btn" type="button" data-i18n="dropClipPush">Đẩy Clipboard lên Drop</button>
+              <button id="dropClipCopy" type="button" data-i18n="dropClipCopy" disabled>Chép về máy</button>
+            </div>
+          </section>
+
           <section class="glass-panel">
             <h3><i data-icon="chat"></i><span data-i18n="dropNotesHeading">Ghi chú / Liên kết 2 chiều</span></h3>
             <div class="drop-note-composer">
@@ -385,8 +523,294 @@
       </div>
     </article>
 
+    <article id="media" class="view" hidden>
+      <section class="hero glass-panel">
+        <div class="hero-main">
+          <div class="title-row">
+            <h2 data-i18n="mediaTitle"></h2>
+            <span id="mediaStatus" class="pill" role="status" data-i18n="stateIdle"></span>
+          </div>
+          <div class="hero-actions">
+            <button id="mediaRun" class="primary" type="button" data-i18n="mediaRun" disabled></button>
+            <button id="mediaCancel" type="button" data-i18n="cancel" disabled></button>
+          </div>
+        </div>
+        <p id="mediaError" class="muted" role="alert" hidden></p>
+        <div id="mediaProgress" class="track" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+             aria-valuenow="0" data-i18n-aria="mediaProgress"><div></div></div>
+      </section>
+
+      <div class="media-grid">
+        <section class="glass-panel">
+          <h3><span data-i18n="mediaQueue"></span><button id="mediaClear" type="button" data-i18n="clear" disabled></button></h3>
+          <button id="mediaAdd" class="media-dropzone" type="button">
+            <strong><i data-icon="plus" aria-hidden="true"></i><span data-i18n="mediaAdd"></span></strong>
+            <small data-i18n="mediaDropHint"></small>
+          </button>
+          <div id="mediaQueue" class="drop-list"></div>
+          <label for="mediaDir" class="drop-dir-label" data-i18n="outputDir"></label>
+          <div class="actions media-folder">
+            <input id="mediaDir" readonly>
+            <button id="mediaPickDir" type="button" data-i18n="chooseFolder"></button>
+            <button id="mediaOpenDir" type="button" data-i18n="openFolder"></button>
+          </div>
+        </section>
+
+        <section class="glass-panel">
+          <h3 data-i18n="mediaSettings"></h3>
+          <div class="choices" role="group" data-i18n-aria="mediaMode">
+            <button type="button" data-media-mode="images" class="active" aria-pressed="true" data-i18n="mediaImages"></button>
+            <button type="button" data-media-mode="media" aria-pressed="false" data-i18n="mediaClips"></button>
+          </div>
+          <div id="mediaImages">
+            <div class="fields">
+              <label><span data-i18n="mediaFormat"></span>
+                <select data-media-setting="image_format">
+                  <option value="webp">WebP</option><option value="jpg">JPEG</option>
+                  <option value="png">PNG</option><option value="avif">AVIF</option>
+                </select>
+              </label>
+              <label><span data-i18n="mediaQuality"></span>
+                <input data-media-setting="image_quality" type="number" min="1" max="100" required>
+              </label>
+              <label><span data-i18n="mediaMaxWidth"></span>
+                <input data-media-setting="max_width" type="number" min="0" max="16384" required>
+              </label>
+              <label><span data-i18n="mediaMaxHeight"></span>
+                <input data-media-setting="max_height" type="number" min="0" max="16384" required>
+              </label>
+            </div>
+            <small class="muted" data-i18n="mediaResizeHint"></small>
+            <label class="switch-row"><input data-media-setting="strip_exif" type="checkbox" role="switch">
+              <span data-i18n="mediaStripExif"></span></label>
+          </div>
+          <div id="mediaClips" hidden>
+            <label class="media-source"><span data-i18n="mediaSource"></span><select id="mediaSource"></select></label>
+            <div class="fields">
+              <label><span data-i18n="mediaPreset"></span>
+                <select data-media-setting="media_preset">
+                  <option value="mp4">MP4</option><option value="webm">WebM</option>
+                  <option value="mp3">MP3</option><option value="m4a">M4A</option><option value="opus">Opus</option>
+                </select>
+              </label>
+              <label><span data-i18n="mediaCrf"></span>
+                <input data-media-setting="media_crf" type="number" min="0" max="51" required>
+              </label>
+              <label><span data-i18n="mediaMaxHeight"></span>
+                <select data-media-setting="media_max_height">
+                  <option value="0" data-i18n="mediaOriginal"></option><option value="1080">1080</option>
+                  <option value="720">720</option><option value="480">480</option>
+                </select>
+              </label>
+              <label><span data-i18n="mediaBitrate"></span>
+                <input data-media-setting="audio_bitrate" type="text" pattern="0*[1-9][0-9]{0,5}[kKmM]" required>
+              </label>
+              <label><span data-i18n="mediaTrimStart"></span><input id="mediaStart" type="text" placeholder="0:00"></label>
+              <label><span data-i18n="mediaTrimEnd"></span><input id="mediaEnd" type="text" placeholder="0:00"></label>
+            </div>
+            <small class="muted" data-i18n="mediaTrimHint"></small>
+            <label class="switch-row"><input id="mediaMute" type="checkbox" role="switch">
+              <span data-i18n="mediaMute"></span></label>
+          </div>
+        </section>
+      </div>
+
+      <section class="glass-panel media-outputs">
+        <h3><span data-i18n="mediaOutputs"></span><span id="mediaSavings" class="pill" hidden></span></h3>
+        <p id="mediaEmptyOutputs" class="muted" data-i18n="mediaEmptyOutputs"></p>
+        <div id="mediaOutputs" class="drop-list"></div>
+        <ul id="mediaFailures" class="muted" hidden></ul>
+        <div class="actions">
+          <button id="mediaToDrop" type="button" data-i18n="mediaToDrop"></button>
+          <button id="mediaToStudio" type="button" data-i18n="mediaToStudio"></button>
+        </div>
+      </section>
+    </article>
+
+    <article id="ocr" class="view" hidden>
+      <section class="hero glass-panel">
+        <div class="hero-main">
+          <div class="title-row">
+            <h2 data-i18n="navOcr"></h2>
+            <span id="ocrStatus" class="pill" role="status"></span>
+          </div>
+          <div class="hero-actions">
+            <button id="ocrSnip" class="primary" type="button" data-i18n="ocrSnip"></button>
+            <button id="ocrFullscreen" type="button" data-i18n="ocrFullscreen"></button>
+            <button id="ocrClipboard" type="button" data-i18n="ocrClipboard"></button>
+            <button id="ocrPickFile" type="button" data-i18n="ocrPickFile"></button>
+            <button id="ocrCancel" type="button" data-i18n="cancel" disabled></button>
+          </div>
+        </div>
+        <p id="ocrError" class="error" role="alert" hidden></p>
+      </section>
+
+      <div class="ocr-grid">
+        <section class="glass-panel">
+          <h3><span data-i18n="ocrPreview"></span><button id="ocrReocr" type="button" data-i18n="ocrReocr" disabled></button></h3>
+          <div class="ocr-preview">
+            <img id="ocrImage" alt="" hidden>
+            <p id="ocrEmptyImage" class="muted" data-i18n="ocrDropHint"></p>
+          </div>
+          <p id="ocrImageMeta" class="muted" hidden></p>
+          <div class="fields ocr-options">
+            <label><span data-i18n="ocrLanguage"></span><select data-ocr-setting="lang"></select></label>
+            <label><span data-i18n="ocrPsm"></span>
+              <select data-ocr-setting="psm">
+                <option value="3" data-i18n="ocrPsmAuto"></option>
+                <option value="6" data-i18n="ocrPsmBlock"></option>
+                <option value="7" data-i18n="ocrPsmLine"></option>
+                <option value="11" data-i18n="ocrPsmSparse"></option>
+              </select>
+            </label>
+          </div>
+          <div class="ocr-flags">
+            <label class="switch-row"><input type="checkbox" role="switch" data-ocr-setting="preprocess"><span data-i18n="ocrPreprocess"></span></label>
+            <label class="switch-row"><input type="checkbox" role="switch" data-ocr-setting="join_lines"><span data-i18n="ocrJoinLines"></span></label>
+            <label class="switch-row"><input type="checkbox" role="switch" data-ocr-setting="auto_copy"><span data-i18n="ocrAutoCopy"></span></label>
+            <label class="switch-row"><input type="checkbox" role="switch" data-ocr-setting="save_snips"><span data-i18n="ocrSaveSnips"></span></label>
+          </div>
+          <label for="ocrDir" class="drop-dir-label" data-i18n="ocrSaveDir"></label>
+          <div class="actions media-folder">
+            <input id="ocrDir" readonly>
+            <button id="ocrPickDir" type="button" data-i18n="chooseFolder"></button>
+          </div>
+        </section>
+
+        <section class="glass-panel ocr-result">
+          <h3><label for="ocrText" data-i18n="ocrResult"></label><small id="ocrCount" class="muted"></small></h3>
+          <textarea id="ocrText" rows="10" dir="auto" data-i18n-ph="ocrTextPlaceholder"></textarea>
+          <div class="actions">
+            <button id="ocrCopy" type="button" data-i18n="copy" disabled></button>
+            <button id="ocrTextToDrop" type="button" data-i18n="ocrTextToDrop" disabled></button>
+            <button id="ocrSnipToDrop" type="button" data-i18n="ocrSnipToDrop" disabled></button>
+            <button id="ocrToMedia" type="button" data-i18n="ocrToMedia" disabled></button>
+            <button id="ocrToStudio" type="button" data-i18n="ocrToStudio" disabled></button>
+          </div>
+        </section>
+      </div>
+
+      <section class="glass-panel ocr-history">
+        <h3><span data-i18n="ocrHistory"></span><button id="ocrClear" type="button" data-i18n="clear" disabled></button></h3>
+        <p id="ocrEmptyHistory" class="muted" data-i18n="ocrEmptyHistory"></p>
+        <ol id="ocrHistory"></ol>
+      </section>
+    </article>
+
+    <article id="vault" class="view" hidden>
+      <section class="hero glass-panel">
+        <div class="hero-main">
+          <div class="title-row">
+            <h2 data-i18n="navVault"></h2>
+            <span id="vaultStatus" class="pill" role="status"></span>
+          </div>
+          <div class="hero-actions">
+            <button id="vaultCapture" class="primary" type="button" data-i18n="vaultCapture"></button>
+            <button id="vaultClearUnpinned" type="button" data-i18n="vaultClearUnpinned" disabled></button>
+          </div>
+        </div>
+        <div class="vault-settings">
+          <label class="switch-row"><input type="checkbox" role="switch" data-vault-setting="watch_clipboard"><span data-i18n="vaultWatch"></span></label>
+          <label class="switch-row"><input type="checkbox" role="switch" data-vault-setting="ignore_sensitive"><span data-i18n="vaultIgnoreSensitive"></span></label>
+          <label class="vault-limit"><span data-i18n="vaultMaxItems"></span><input type="number" min="10" max="500" step="1" required data-vault-setting="max_items"></label>
+        </div>
+        <p id="vaultError" class="error" role="alert" hidden></p>
+      </section>
+
+      <section class="glass-panel vault-toolbar">
+        <input id="vaultSearch" type="search" data-i18n-ph="vaultSearchPh" data-i18n-aria="vaultSearchPh">
+        <div class="choices" role="group">
+          <button type="button" class="active" data-vault-filter="all" data-i18n="vaultFilterAll" aria-pressed="true"></button>
+          <button type="button" data-vault-filter="pinned" data-i18n="vaultFilterPinned" aria-pressed="false"></button>
+          <button type="button" data-vault-filter="snippets" data-i18n="vaultFilterSnippets" aria-pressed="false"></button>
+        </div>
+      </section>
+
+      <div class="vault-grid">
+        <section id="vaultHistoryPanel" class="glass-panel">
+          <h3><i data-icon="vault"></i><span data-i18n="vaultHistoryHeading"></span></h3>
+          <div id="vaultHistoryList" class="vault-list"></div>
+          <p id="vaultHistoryEmpty" class="muted" data-i18n="vaultEmptyHistory"></p>
+        </section>
+
+        <section id="vaultSnippetsPanel" class="glass-panel">
+          <h3><i data-icon="edit"></i><span data-i18n="vaultSnippetsHeading"></span></h3>
+          <div class="vault-composer">
+            <div class="vault-composer-row">
+              <input id="vaultSnippetTitle" maxlength="120" required data-i18n-ph="vaultSnippetTitlePh">
+              <input id="vaultSnippetTag" maxlength="40" data-i18n-ph="vaultSnippetTagPh">
+            </div>
+            <textarea id="vaultSnippetBody" rows="3" required data-i18n-ph="vaultSnippetBodyPh"></textarea>
+            <div class="actions vault-composer-foot">
+              <small class="muted" data-i18n="vaultTemplateHint"></small>
+              <button id="vaultSnippetCancel" type="button" data-i18n="cancel" hidden></button>
+              <button id="vaultSnippetSave" class="primary" type="button" data-i18n="vaultAddSnippet"></button>
+            </div>
+          </div>
+          <div id="vaultSnippetList" class="vault-list"></div>
+          <p id="vaultSnippetsEmpty" class="muted" data-i18n="vaultEmptySnippets"></p>
+        </section>
+      </div>
+    </article>
+
+    <article id="niri" class="view" hidden>
+      <section class="hero glass-panel">
+        <div class="hero-main">
+          <div class="title-row">
+            <h2 data-i18n="navNiriHub"></h2>
+            <span id="niriStatus" class="pill" role="status"></span>
+          </div>
+          <div class="hero-actions">
+            <button id="niriRefresh" class="primary" type="button" data-i18n="niriRefresh"></button>
+            <button type="button" data-niri-action="toggle-overview" data-i18n="niriOverview"></button>
+            <button type="button" data-niri-action="center-column" data-i18n="niriCenterCol"></button>
+            <button type="button" data-niri-action="maximize-column" data-i18n="niriMaxCol"></button>
+            <button type="button" data-niri-action="fullscreen-window" data-i18n="niriFullscreen"></button>
+          </div>
+        </div>
+        <div class="niri-ws-rename">
+          <input id="niriWsName" maxlength="80" data-i18n-ph="niriWsNamePh">
+          <button id="niriWsRename" type="button" data-i18n="niriWsRename"></button>
+        </div>
+        <p id="niriError" class="error" role="alert" hidden></p>
+      </section>
+
+      <section class="glass-panel">
+        <h3><i data-icon="niri"></i><span data-i18n="niriWorkspaces"></span></h3>
+        <div id="niriWorkspaces" class="niri-ws-strip"></div>
+        <p id="niriWsEmpty" class="muted" data-i18n="niriWsEmpty"></p>
+      </section>
+
+      <div class="niri-grid">
+        <section id="niriWindowsPanel" class="glass-panel">
+          <h3><i data-icon="layers"></i><span data-i18n="niriWindowsHeading"></span></h3>
+          <input id="niriSearch" type="search" data-i18n-ph="niriSearchPh" data-i18n-aria="niriSearchPh">
+          <div id="niriWindowsList" class="niri-list"></div>
+          <p id="niriWindowsEmpty" class="muted" data-i18n="niriNoWindows"></p>
+        </section>
+
+        <section id="niriMacrosPanel" class="glass-panel">
+          <h3><i data-icon="pulse"></i><span data-i18n="niriMacrosHeading"></span></h3>
+          <div class="niri-macro-form">
+            <input id="niriMacroName" maxlength="80" required data-i18n-ph="niriMacroNamePh">
+            <div class="niri-macro-row">
+              <input id="niriMacroWs" maxlength="80" data-i18n-ph="niriMacroWsPh">
+              <input id="niriMacroApp" maxlength="120" data-i18n-ph="niriMacroAppPh">
+            </div>
+            <input id="niriMacroCmd" maxlength="512" data-i18n-ph="niriMacroCmdPh">
+            <div class="actions">
+              <button id="niriMacroCancel" type="button" data-i18n="cancel" hidden></button>
+              <button id="niriMacroSave" class="primary" type="button" data-i18n="niriMacroSave"></button>
+            </div>
+          </div>
+          <div id="niriMacrosList" class="niri-list"></div>
+          <p id="niriMacrosEmpty" class="muted" data-i18n="niriMacrosEmpty"></p>
+        </section>
+      </div>
+    </article>
+
     <article id="log" hidden><section class="glass-panel"><h3><i data-icon="log"></i><span data-i18n="logTitle">Nhật ký hoạt động</span><button id="clear" data-i18n="clear">Xóa</button></h3>
-      <input type="search" id="filter" data-i18n-ph="filterPh" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
+      <input type="search" id="filter" data-i18n-ph="filterPh" data-i18n-aria="filterPh" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
 
     <article id="help" hidden>
       <section class="glass-panel"><h3 data-i18n="shortcutsTitle">Phím tắt</h3>
@@ -394,9 +818,17 @@
         <p data-i18n="scStudio">Ctrl+4　 PDF Studio</p>
         <p data-i18n="scPreview">Nhấp đúp / Phím cách　 Xem nhanh trang PDF Studio</p>
         <p data-i18n="scStudioUndo">Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y　 Hoàn tác / Làm lại trong PDF Studio</p>
+        <p data-i18n="scStudioSelect"></p>
+        <p data-i18n="scStudioDelete"></p>
         <p data-i18n="scDrop">Ctrl+5　 Local Drop</p>
+        <p data-i18n="scMedia"></p>
+        <p data-i18n="scOcr"></p>
+        <p data-i18n="scVault"></p>
+        <p data-i18n="scNiriHub"></p>
+        <p data-i18n="scQuickSearch"></p>
         <p data-i18n="scEnter">Ctrl+Enter　 Bắt đầu / Dừng</p>
         <p data-i18n="scLog">Ctrl+L　 Nhật ký</p>
+        <p data-i18n="scPalette"></p>
         <p data-i18n="scQuit">Ctrl+Q　 Thoát hẳn</p>
       </section>
       <section class="glass-panel"><h3>~/.config/niri/config.kdl<button data-copy="kdl" data-i18n="copy">Sao chép</button></h3>
@@ -404,6 +836,7 @@
     Mod+Shift+F8 { spawn "niri-auto-tool" "--toggle-chat"; }
     Mod+Shift+F9 { spawn "niri-auto-tool" "--toggle-click"; }
     Mod+Shift+D { spawn "niri-auto-tool" "--toggle-drop"; }
+    Mod+Shift+O { spawn "niri-auto-tool" "--ocr-snip"; }
     Mod+Shift+F10 { spawn "niri-auto-tool" "--stop-all"; }
 }</pre></section>
       <section class="glass-panel"><h3>Waybar<button data-copy="waybar" data-i18n="copy">Sao chép</button></h3>
@@ -436,5 +869,19 @@
 </dialog>
 <dialog id="presetDialog"><form><h3 id="heading"></h3><input id="name" maxlength="48" data-i18n-ph="presetNamePh" placeholder="Tên hồ sơ" autocomplete="off"><p id="hint"></p>
 <div class="actions"><button type="button" id="cancel" data-i18n="cancel">Hủy</button><button class="primary" id="confirm">Lưu</button></div></form></dialog>
-<output hidden></output>
+<dialog id="cmdPalette" class="cmd-palette glass-panel" data-i18n-aria="cmdPaletteAria">
+  <div class="cmd-head">
+    <i data-icon="search" aria-hidden="true"></i>
+    <input id="cmdInput" type="search" autocomplete="off" autofocus role="combobox" aria-autocomplete="list" aria-controls="cmdList" aria-expanded="false" data-i18n-ph="cmdSearchPh" data-i18n-aria="cmdSearchPh">
+    <kbd>Esc</kbd>
+  </div>
+  <div id="cmdList" class="cmd-list" role="listbox" data-i18n-aria="cmdPaletteAria"></div>
+  <p id="cmdEmpty" class="cmd-empty" role="status" data-i18n="cmdEmpty" hidden></p>
+  <footer class="cmd-foot">
+    <span><kbd>↑↓</kbd> <span data-i18n="cmdFooterNav"></span></span>
+    <span><kbd>Enter</kbd> <span data-i18n="cmdFooterRun"></span></span>
+    <span><kbd>Esc</kbd> <span data-i18n="cmdFooterClose"></span></span>
+  </footer>
+</dialog>
+<output role="status" aria-live="polite" hidden></output>
 </body></html>

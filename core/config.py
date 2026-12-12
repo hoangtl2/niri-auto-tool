@@ -3,13 +3,23 @@
 from __future__ import annotations
 
 import json
+import math
+import os
+import re
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
+
+from .autoclick import normalize_key_name
+from .clipboard_vault import DEFAULT_MAX_ITEMS, MAX_ITEMS_LIMIT, MIN_MAX_ITEMS
+from .media_studio import IMAGE_FORMATS, MEDIA_PRESETS
+from .screen_ocr import OcrOptions
 
 CONFIG_DIR = Path.home() / ".config" / "niri-auto-tool"
 CONFIG_FILE = CONFIG_DIR / "config.json"
+CLICK_MODES = ("single", "double", "hold", "key")
 
 
 @dataclass
@@ -43,17 +53,28 @@ class ChatConfig:
     max_duration_min: int
     stop_guard_enabled: bool
     stop_keywords: list[str]
+    target_channel_lock: str
     rules: list[ChatRule]
+    sequential: bool
+    templates: dict[str, list[str]]
+    # Runtime only, never persisted in presets.
+    start_at = 0.
+    stop_at = 0.
 
     def __init__(self, cdp_host="127.0.0.1", cdp_port=9222, messages=None,
                  interval_sec=15., jitter_sec=2., random_order=False, max_count=0,
-                 max_duration_min=0, *, rules=None,
-                 stop_guard_enabled=False, stop_keywords=None):
+                 max_duration_min=0, *, rules=None, sequential=False, templates=None,
+                 stop_guard_enabled=False, stop_keywords=None, target_channel_lock: str = ""):
+        self.sequential = sequential is True
+        self.templates = {k: v for k, v in templates.items()
+                          if isinstance(k, str) and isinstance(v, list) and all(isinstance(m, str) for m in v)
+                          } if isinstance(templates, dict) else {}
         self.cdp_host = cdp_host
         self.cdp_port = cdp_port
         self.max_duration_min = max(0, int(max_duration_min))
         self.stop_guard_enabled = bool(stop_guard_enabled)
         self.stop_keywords = [str(k) for k in (stop_keywords or [])][:50]
+        self.target_channel_lock = str(target_channel_lock).strip()[:120]
         self.rules = rules or [ChatRule(
             id="rule-1", messages=["Xin chào mọi người!"] if messages is None else messages,
             interval_sec=interval_sec, jitter_sec=jitter_sec,
@@ -90,6 +111,118 @@ class GDriveConfig:
 
 
 @dataclass
+class StudioConfig:
+    output_dir: str = field(default_factory=lambda: str(Path.home() / "Downloads"))
+
+
+MEDIA_LIMITS = {
+    "image_quality": (1, 100),
+    "max_width": (0, 16384),
+    "max_height": (0, 16384),
+    "media_crf": (0, 51),
+}
+MEDIA_CHOICES = {
+    "image_format": IMAGE_FORMATS,
+    "media_preset": MEDIA_PRESETS,
+    "media_max_height": (0, 480, 720, 1080),
+}
+
+
+@dataclass
+class MediaConfig:
+    output_dir: str = field(default_factory=lambda: str(Path.home() / "Downloads" / "MediaStudio"))
+    image_format: str = "webp"
+    image_quality: int = 85
+    max_width: int = 0
+    max_height: int = 0
+    strip_exif: bool = True
+    media_preset: str = "mp4"
+    media_crf: int = 26
+    media_max_height: int = 0
+    audio_bitrate: str = "128k"
+
+    def update(self, key, value):
+        if key in MEDIA_LIMITS:
+            lo, hi = MEDIA_LIMITS[key]
+            value = _config_integer(value)
+            if not lo <= value <= hi:
+                raise ValueError(f"{key}: {lo}–{hi}")
+        elif key in MEDIA_CHOICES:
+            if key == "media_max_height":
+                value = _config_integer(value)
+            if not isinstance(value, (str, int)) or value not in MEDIA_CHOICES[key]:
+                raise ValueError(key)
+        elif key == "output_dir":
+            if not isinstance(value, str) or not value.strip() or "\0" in value:
+                raise ValueError(key)
+        elif key == "audio_bitrate":
+            if not isinstance(value, str) or not re.fullmatch(r"0*[1-9][0-9]{0,5}[kKmM]", value):
+                raise ValueError(key)
+        elif key != "strip_exif" or type(value) is not bool:
+            raise ValueError(key)
+        setattr(self, key, value)
+
+
+def _config_integer(value):
+    if type(value) not in (int, float, str):
+        raise ValueError("Expected an integer")
+    try:
+        number = int(value)
+    except (ValueError, OverflowError) as exc:
+        raise ValueError("Expected an integer") from exc
+    if isinstance(value, float) and (not math.isfinite(value) or number != value):
+        raise ValueError("Expected an integer")
+    return number
+
+
+@dataclass
+class OcrConfig:
+    lang: str = "vie+eng"
+    psm: int = 3
+    preprocess: bool = True
+    auto_copy: bool = True
+    join_lines: bool = False
+    save_snips: bool = False
+    save_dir: str = field(default_factory=lambda: str(Path.home() / "Pictures" / "NiriSnips"))
+
+    def update(self, key, value):
+        if key == "lang":
+            OcrOptions(lang=value).validate()
+        elif key == "psm":
+            value = _config_integer(value)
+            OcrOptions(psm=value).validate()
+        elif key == "save_dir":
+            if not isinstance(value, str) or not value.strip() or "\0" in value:
+                raise ValueError(key)
+        elif key not in ("preprocess", "auto_copy", "join_lines", "save_snips") or type(value) is not bool:
+            raise ValueError(key)
+        setattr(self, key, value)
+
+
+@dataclass
+class VaultConfig:
+    watch_clipboard: bool = False
+    max_items: int = DEFAULT_MAX_ITEMS
+    ignore_sensitive: bool = True
+
+    def update(self, key, value):
+        if key == "max_items":
+            value = _config_integer(value)
+            if not MIN_MAX_ITEMS <= value <= MAX_ITEMS_LIMIT:
+                raise ValueError(f"max_items: {MIN_MAX_ITEMS}–{MAX_ITEMS_LIMIT}")
+        elif key not in ("watch_clipboard", "ignore_sensitive") or type(value) is not bool:
+            raise ValueError(key)
+        setattr(self, key, value)
+
+
+@dataclass
+class DropConfig:
+    save_dir: str = field(default_factory=lambda: str(Path.home() / "Downloads" / "LocalDrop"))
+    require_pin: bool = False
+    approve_clients: bool = False
+
+
+@dataclass
 class ClickConfig:
     button: str = "left"  # left | right | middle
     interval_ms: int = 100
@@ -97,6 +230,25 @@ class ClickConfig:
     start_delay_sec: int = 3
     max_clicks: int = 0  # 0 = unlimited
     max_duration_min: int = 0
+    window_lock_enabled: bool = False
+    window_lock_app_id: str = ""
+    mode: str = "single"
+    key_name: str = "space"
+    hold_duration_ms: int = 200
+
+    def __post_init__(self):
+        self.window_lock_enabled = bool(self.window_lock_enabled)
+        self.window_lock_app_id = str(self.window_lock_app_id).strip()[:120]
+        if self.mode not in CLICK_MODES:
+            self.mode = "single"
+        try:
+            self.key_name = normalize_key_name(str(self.key_name))
+        except ValueError:
+            self.key_name = "space"
+        try:
+            self.hold_duration_ms = min(10000, max(20, int(self.hold_duration_ms)))
+        except (TypeError, ValueError, OverflowError):
+            self.hold_duration_ms = 200
 
 
 @dataclass
@@ -114,9 +266,20 @@ class AppConfig:
     theme: int = 0
     lang: str = "vi"
     gdrive: GDriveConfig = field(default_factory=GDriveConfig)
+    studio: StudioConfig = field(default_factory=StudioConfig)
+    drop: DropConfig = field(default_factory=DropConfig)
+    media: MediaConfig = field(default_factory=MediaConfig)
+    ocr: OcrConfig = field(default_factory=OcrConfig)
+    vault: VaultConfig = field(default_factory=VaultConfig)
 
-    def __init__(self, chat=None, click=None, *, presets=None, active_preset="Default", gdrive=None):
+    def __init__(self, chat=None, click=None, *, presets=None, active_preset="Default",
+                 gdrive=None, studio=None, drop=None, media=None, ocr=None, vault=None):
         self.gdrive = gdrive or GDriveConfig()
+        self.studio = studio if studio is not None else StudioConfig()
+        self.drop = drop if drop is not None else DropConfig()
+        self.media = media if media is not None else MediaConfig()
+        self.ocr = ocr if ocr is not None else OcrConfig()
+        self.vault = vault if vault is not None else VaultConfig()
         self.presets = presets or {"Default": Preset(chat or ChatConfig(), click or ClickConfig())}
         self.active_preset = active_preset if active_preset in self.presets else next(iter(self.presets))
 
@@ -165,7 +328,7 @@ def _parse_preset(raw: dict) -> Preset:
     raw_stop_keywords = chat_data.get("stop_keywords")
     stop_keywords = [str(k) for k in raw_stop_keywords][:50] if isinstance(raw_stop_keywords, list) else []
     chat = ChatConfig(
-        rules=rules,
+        rules=rules, sequential=chat_data.get("sequential"), templates=chat_data.get("templates"),
         cdp_host=str(chat_data.get("cdp_host", "127.0.0.1")),
         cdp_port=int(chat_data.get("cdp_port", 9222)),
         messages=[str(m) for m in chat_data.get("messages", ["Xin chào mọi người!"])],
@@ -176,6 +339,7 @@ def _parse_preset(raw: dict) -> Preset:
         max_count=max(0, int(chat_data.get("max_count", 0))),
         stop_guard_enabled=bool(chat_data.get("stop_guard_enabled", False)),
         stop_keywords=stop_keywords,
+        target_channel_lock=chat_data.get("target_channel_lock", ""),
     )
     click = ClickConfig(
         button=str(click_data.get("button", "left"))
@@ -186,6 +350,11 @@ def _parse_preset(raw: dict) -> Preset:
         start_delay_sec=max(0, int(click_data.get("start_delay_sec", 3))),
         max_duration_min=max(0, int(click_data.get("max_duration_min", 0))),
         max_clicks=max(0, int(click_data.get("max_clicks", 0))),
+        window_lock_enabled=click_data.get("window_lock_enabled", False),
+        window_lock_app_id=click_data.get("window_lock_app_id", ""),
+        mode=click_data.get("mode", "single"),
+        key_name=click_data.get("key_name", "space"),
+        hold_duration_ms=click_data.get("hold_duration_ms", 200),
     )
     return Preset(chat, click)
 
@@ -193,11 +362,34 @@ def _parse_preset(raw: dict) -> Preset:
 def load_config(path: Path = CONFIG_FILE) -> AppConfig:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
+        if "presets" in raw:
+            presets = {name: _parse_preset(data) for name, data in raw["presets"].items()
+                       if name.strip()}
+            cfg = AppConfig(presets=presets, active_preset=raw.get("active_preset"))
+        else:
+            cfg = AppConfig(presets={"Default": _parse_preset(raw)})
+        studio = raw.get("studio", {})
+        output_dir = studio.get("output_dir") if isinstance(studio, dict) else None
+        if isinstance(output_dir, str) and output_dir.strip():
+            cfg.studio.output_dir = output_dir
+        drop = raw.get("drop", {})
+        if isinstance(drop, dict):
+            save_dir = drop.get("save_dir")
+            if isinstance(save_dir, str) and save_dir.strip():
+                cfg.drop.save_dir = save_dir
+            cfg.drop.require_pin = drop.get("require_pin") is True
+            cfg.drop.approve_clients = drop.get("approve_clients") is True
+        for section in ("media", "ocr", "vault"):
+            settings = raw.get(section)
+            if not isinstance(settings, dict):
+                continue
+            for key, value in settings.items():
+                try:
+                    getattr(cfg, section).update(key, value)
+                except ValueError:
+                    continue
         if "presets" not in raw:
-            return AppConfig(presets={"Default": _parse_preset(raw)})
-        presets = {name: _parse_preset(data) for name, data in raw["presets"].items()
-                   if name.strip()}
-        cfg = AppConfig(presets=presets, active_preset=raw.get("active_preset"))
+            return cfg
         cfg.background = raw.get("background") is True
         cfg.glass = raw.get("glass") is not False
         theme = raw.get("theme")
@@ -217,9 +409,13 @@ def load_config(path: Path = CONFIG_FILE) -> AppConfig:
 
 
 def save_config(cfg: AppConfig, path: Path = CONFIG_FILE) -> None:
-    """Persist configuration to disk."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps({"version": 2, **asdict(cfg)}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    """Persist configuration atomically to disk with owner-only permissions."""
+    parent = path.parent
+    if not parent.exists():
+        parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    encoded = json.dumps({"version": 2, **asdict(cfg)}, ensure_ascii=False, indent=2)
+    with TemporaryDirectory(dir=parent) as tmp:
+        staged = Path(tmp) / path.name
+        staged.write_text(encoded, encoding="utf-8")
+        os.chmod(staged, 0o600)
+        staged.replace(path)

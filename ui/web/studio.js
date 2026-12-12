@@ -14,15 +14,32 @@ function parseStudioRange(text, count) {
 
 function createStudio(send, navigate) {
   const byId = id => document.getElementById(id);
+  const setText = (el, text) => {
+    const next = String(text);
+    if (el && el.textContent !== next) el.textContent = next;
+  };
+  const setHidden = (el, hidden) => {
+    const next = Boolean(hidden);
+    if (el && el.hidden !== next) el.hidden = next;
+  };
+  const setDisabled = (el, disabled) => {
+    const next = Boolean(disabled);
+    if (el && el.disabled !== next) el.disabled = next;
+  };
   const grid = byId("pageGrid");
+  const pdfPassword = byId("pdfPassword");
+  const togglePdfPassword = byId("togglePdfPassword");
+  const unlockPassword = byId("unlockPdfPassword");
+  const unlockRun = byId("unlockPdfRun");
   const pages = [];
   const MAX_HISTORY = 30;
   const undoStack = [], redoStack = [];
   let anchorIndex = -1;
   const snapshot = () => pages.map(page => ({...page}));
   const cards = new Map();
-  const options = {fit: "original", compress: "none", format: "png", dpi: 150};
+  const options = {fit: "original", compress: "none", format: "png", dpi: 150, scan_filter: "none", nup: 1};
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  const motionDisabled = () => reduce.matches || document.body.classList.contains("window-blurred");
   const EASE_OUT = "cubic-bezier(.23,1,.32,1)";
   const EASE_SPRING = "cubic-bezier(.22,1.18,.36,1)";
   const EASE_LAND = "cubic-bezier(.2,1.16,.32,1)";
@@ -37,6 +54,7 @@ function createStudio(send, navigate) {
   };
   let seq = 0, busy = false, drag = null, settling = null;
   let lastEvent = "idle", lastValue = null;
+  let unlockSource = null;
 
   function scrollContainer() {
     const m = grid.closest("main");
@@ -47,26 +65,46 @@ function createStudio(send, navigate) {
   function summary() {
     const selected = pages.filter(p => p.selected).length;
     grid.classList.toggle("selecting", selected > 0);
-    byId("studioToolbar").hidden = !pages.length;
-    byId("studioToolbar").disabled = busy;
-    byId("undoPages").disabled = busy || !undoStack.length;
-    byId("redoPages").disabled = busy || !redoStack.length;
-    byId("emptyHistory").hidden = !!pages.length || !(undoStack.length || redoStack.length);
-    byId("emptyUndo").disabled = busy || !undoStack.length;
-    byId("emptyRedo").disabled = busy || !redoStack.length;
-    byId("reversePages").disabled = pages.length < 2;
+    setHidden(byId("studioToolbar"), !pages.length);
+    setDisabled(byId("studioToolbar"), busy);
+    setDisabled(byId("undoPages"), busy || !undoStack.length);
+    setDisabled(byId("redoPages"), busy || !redoStack.length);
+    setHidden(byId("emptyHistory"), !!pages.length || !(undoStack.length || redoStack.length));
+    setDisabled(byId("emptyUndo"), busy || !undoStack.length);
+    setDisabled(byId("emptyRedo"), busy || !redoStack.length);
+    setDisabled(byId("reversePages"), pages.length < 2);
     for (const id of ["rotateSelectedLeft", "rotateSelectedRight", "deleteSelected"])
-      byId(id).disabled = !selected;
+      setDisabled(byId(id), !selected);
     const pdf = pages.filter(p => p.kind === "pdf").length;
-    byId("pageCount").textContent = pages.length;
-    byId("pageSummary").textContent = I18N.t("pageSummary", {pdf, img: pages.length - pdf});
-    byId("selection").textContent = selected ? I18N.t("exportSelected", {n: selected}) : I18N.t("exportAll");
-    byId("selectAll").textContent = I18N.t(selected ? "deselectAll" : "selectAll");
-    byId("dropPages").hidden = !!pages.length;
+    const img = pages.filter(p => p.kind === "image").length;
+    const blank = pages.filter(p => p.kind === "blank").length;
+    setText(byId("pageCount"), pages.length);
+    setText(byId("pageSummary"), I18N.t("pageSummary", {pdf, img, blank}));
+    setText(byId("selection"), selected ? I18N.t("exportSelected", {n: selected}) : I18N.t("exportAll"));
+    setText(byId("selectAll"), I18N.t(selected ? "deselectAll" : "selectAll"));
+    setHidden(byId("dropPages"), !!pages.length);
     for (const id of ["selectAll", "clearPages", "makePdf", "makeImages"])
-      byId(id).disabled = busy || !pages.length;
-    byId("pickPages").disabled = byId("dropPages").disabled = busy;
-    grid.inert = byId("exportSettings").inert = busy;
+      setDisabled(byId(id), busy || !pages.length);
+    for (const id of ["pickPages", "dropPages", "addBlankPage"]) setDisabled(byId(id), busy);
+    for (const el of [grid, byId("exportSettings")]) {
+      if (el && el.inert !== busy) el.inert = busy;
+    }
+    for (const el of [pdfPassword, togglePdfPassword, byId("pickUnlockPdf"), unlockPassword])
+      setDisabled(el, busy);
+    updateUnlockButton();
+  }
+
+  function updateUnlockButton() {
+    setDisabled(unlockRun, busy || !unlockSource || !unlockPassword.value);
+  }
+
+  function renderPasswordControls() {
+    setText(togglePdfPassword, I18N.t(pdfPassword.type === "text" ? "hidePassword" : "showPassword"));
+    const fileName = byId("unlockPdfName");
+    const title = unlockSource?.name || "";
+    setText(fileName, title || I18N.t("unlockNoFile"));
+    if (fileName && fileName.title !== title) fileName.title = title;
+    updateUnlockButton();
   }
 
   function syncLayout() {
@@ -92,6 +130,7 @@ function createStudio(send, navigate) {
 
   function travel(from, to) {
     if (busy || drag || !from.length) return;
+    if (lightbox.open) lightbox.close();
     finishSettle();
     to.push(snapshot());
     const layout = from.pop();
@@ -131,8 +170,9 @@ function createStudio(send, navigate) {
     card.querySelector(".paper span").textContent = page.rotation ? page.rotation + "°" : "";
   }
 
-  function displayLabel(raw) {
-    return I18N.getLang() === "en" ? raw.replace(" · tr. ", " · p. ") : raw;
+  function displayLabel(page) {
+    if (page.kind === "blank") return I18N.t("blankPageLabel");
+    return I18N.getLang() === "en" ? page.label.replace(" · tr. ", " · p. ") : page.label;
   }
 
   function updateBadges() {
@@ -141,7 +181,9 @@ function createStudio(send, navigate) {
       const card = cards.get(page.key);
       if (!card) return;
       const src = card.querySelector(".source");
-      if (src) src.textContent = src.title = displayLabel(page.label);
+      const label = displayLabel(page);
+      if (src) src.textContent = src.title = label;
+      card.querySelector("img").alt = label;
       card.querySelector("b").textContent = "#" + (index + 1);
       for (const b of card.querySelectorAll("button")) {
         const op = b.dataset.op;
@@ -199,7 +241,7 @@ function createStudio(send, navigate) {
         height: b.height,
       };
       slots.push(slot);
-      if (!a || el === skip || reduce.matches) continue;
+      if (!a || el === skip || motionDisabled()) continue;
       const dx = a.left - b.left, dy = a.top - b.top;
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
       const cx = slot.left + slot.width / 2;
@@ -367,7 +409,7 @@ function createStudio(send, navigate) {
       const dy = state.clientY - state.startY;
       state.tx = dx;
       state.ty = dy;
-      if (reduce.matches) {
+      if (motionDisabled()) {
         state.rot = 0;
         state.scale = 1.02;
         state.avatar.style.transform = `translate3d(${dx}px,${dy}px,0) scale(1.02)`;
@@ -434,14 +476,14 @@ function createStudio(send, navigate) {
         const avBadge = state.avatar?.querySelector("b");
         if (avBadge) {
           avBadge.textContent = "#" + (hit + 1);
-          if (!reduce.matches) {
+          if (!motionDisabled()) {
             avBadge.animate(
               [{transform: "scale(1.14)"}, {transform: "scale(1)"}],
               {duration: 160, easing: EASE_OUT}
             );
           }
         }
-        if (!reduce.matches) {
+        if (!motionDisabled()) {
           card.animate(
             [{transform: "scale(0.955)", opacity: 0.72}, {transform: "scale(1)", opacity: 1}],
             {duration: 180, easing: EASE_OUT}
@@ -490,11 +532,12 @@ function createStudio(send, navigate) {
         if (done) return;
         done = true;
         if (settling && settling.finalize === finalize) settling = null;
+        avatar.querySelector("img")?.removeAttribute("src");
         avatar.remove();
         card.classList.remove("placeholder");
         document.body.classList.remove("dragging-page");
         render();
-        if (!reduce.matches && !restoreOrigin && card.isConnected) {
+        if (!motionDisabled() && !restoreOrigin && card.isConnected) {
           card.classList.add("just-landed");
           const impulse = card.animate(
             [
@@ -509,7 +552,7 @@ function createStudio(send, navigate) {
         }
       };
 
-      if (reduce.matches) {
+      if (motionDisabled()) {
         finalize();
         return;
       }
@@ -579,7 +622,7 @@ function createStudio(send, navigate) {
     if (!previewPage) return;
     const index = pages.indexOf(previewPage);
     byId("previewCount").textContent = "#" + (index + 1) + " / " + pages.length;
-    byId("previewLabel").textContent = previewImage.alt = displayLabel(previewPage.label);
+    byId("previewLabel").textContent = previewImage.alt = displayLabel(previewPage);
     byId("previewAngle").textContent = previewPage.rotation + "°";
     previewImage.style.transform = "rotate(" + previewPage.rotation + "deg)";
     previewImage.classList.toggle("quarter-turn", previewPage.rotation % 180 !== 0);
@@ -634,6 +677,7 @@ function createStudio(send, navigate) {
   lightbox.onclose = () => {
     if (lightbox.open) return;
     previewPage = null;
+    previewToken++;
     previewImage.removeAttribute("src");
     send("pdf_preview_close");
   };
@@ -652,8 +696,7 @@ function createStudio(send, navigate) {
     };
     const image = find("img");
     image.src = page.thumb_data_url;
-    image.alt = page.label;
-    find(".source").textContent = find(".source").title = page.label;
+    image.alt = find(".source").textContent = find(".source").title = displayLabel(page);
     const checkbox = find("input");
     checkbox.checked = page.selected;
     checkbox.onclick = e => {
@@ -703,7 +746,7 @@ function createStudio(send, navigate) {
             syncDomOrder();
             updateBadges();
           }, {duration: 300, skip: cloneCard});
-          if (!reduce.matches) {
+          if (!motionDisabled()) {
             cloneCard.animate(
               [{opacity: 0, transform: "scale(.94)"}, {opacity: 1, transform: "scale(1)"}],
               {duration: 220, easing: EASE_OUT}
@@ -734,14 +777,18 @@ function createStudio(send, navigate) {
             syncDomOrder();
             updateBadges();
           }, {duration: 300});
-          if (reduce.matches) {
+          const cleanupCard = () => {
+            card.querySelector("img")?.removeAttribute("src");
             card.remove();
+          };
+          if (motionDisabled()) {
+            cleanupCard();
           } else {
             const out = card.animate(
               [{opacity: 1, transform: "scale(1)"}, {opacity: 0, transform: "scale(.92)"}],
               {duration: 180, easing: EASE_OUT, fill: "forwards"}
             );
-            out.finished.then(() => card.remove(), () => card.remove());
+            out.finished.then(cleanupCard, cleanupCard);
           }
           summary();
           syncLayout();
@@ -759,6 +806,7 @@ function createStudio(send, navigate) {
     for (const [k, el] of [...cards.entries()]) {
       if (!activeKeys.has(k)) {
         el._flip?.cancel();
+        el.querySelector("img")?.removeAttribute("src");
         el.remove();
         cards.delete(k);
       }
@@ -782,7 +830,8 @@ function createStudio(send, navigate) {
     const key = group.dataset.option;
     for (const button of group.children) {
       button.onclick = () => {
-        options[key] = key === "dpi" ? Number(button.textContent) : button.value;
+        if (key === "nup") options[key] = Number(button.value);
+        else options[key] = key === "dpi" ? Number(button.textContent) : button.value;
         if (key === "split") byId("splitSizeLabel").hidden = button.value !== "every";
         for (const peer of group.children) {
           peer.classList.toggle("active", peer === button);
@@ -793,13 +842,32 @@ function createStudio(send, navigate) {
     group.firstElementChild.click();
   }
   byId("pickPages").onclick = byId("dropPages").onclick = () => send("pdf_pick_files");
+  byId("addBlankPage").onclick = () => send("pdf_add_blank");
   byId("pickFolder").onclick = () => send("pdf_pick_output_dir");
+  togglePdfPassword.onclick = () => {
+    pdfPassword.type = pdfPassword.type === "text" ? "password" : "text";
+    renderPasswordControls();
+  };
+  byId("pickUnlockPdf").onclick = () => send("pdf_pick_unlock");
+  unlockPassword.oninput = updateUnlockButton;
+  unlockRun.onclick = () => {
+    if (unlockRun.disabled) return;
+    send("pdf_unlock", {path: unlockSource.path, directory: byId("pdfFolder").value,
+      password: unlockPassword.value});
+  };
   byId("clearPages").onclick = () => {
     if (drag) drag.cancelDrag?.();
     finishSettle();
+    if (lightbox.open) lightbox.close();
+    previewPage = null;
+    previewToken++;
+    previewImage.removeAttribute("src");
     record();
     pages.length = 0;
-    for (const el of cards.values()) el._flip?.cancel();
+    for (const el of cards.values()) {
+      el._flip?.cancel();
+      el.querySelector("img")?.removeAttribute("src");
+    }
     cards.clear();
     grid.replaceChildren();
     lastEvent = "idle";
@@ -846,8 +914,9 @@ function createStudio(send, navigate) {
   byId("redoPages").onclick = byId("emptyRedo").onclick = redo;
   function batch(operation) {
     if (busy || drag) return;
-    finishSettle();
     const selected = pages.filter(p => p.selected);
+    if (operation !== "reverse" && !selected.length) return;
+    finishSettle();
     record();
     flip(() => {
       if (operation === "reverse") {
@@ -871,12 +940,15 @@ function createStudio(send, navigate) {
   function exportPages(action) {
     const selected = pages.filter(p => p.selected);
     const order = (selected.length ? selected : pages).map(({id, rotation}) => ({id, rotation}));
-    const payload = {...options, order, filename: byId("pdfName").value, directory: byId("pdfFolder").value};
+    const {nup, ...exportOptions} = options;
+    const payload = {...exportOptions, order, filename: byId("pdfName").value, directory: byId("pdfFolder").value};
     if (action === "pdf_export_pdf") {
+      payload.nup = nup;
       payload.split_every = options.split === "every"
         ? Math.min(10000, Math.max(1, parseInt(byId("splitSize").value, 10) || 1)) : 0;
       payload.page_numbers = byId("pdfPageNumbers").checked;
       payload.watermark = byId("pdfWatermark").value;
+      payload.password = pdfPassword.value;
     }
     send(action, payload);
   }
@@ -901,11 +973,15 @@ function createStudio(send, navigate) {
       status.className = "pill " + (lastEvent === "error" ? "error" : "ok");
     }
     if (lastEvent === "complete" && lastValue) {
-      message.querySelector("span").textContent = lastValue.path
+      const summaryText = lastValue.unlocked
+        ? I18N.t(lastValue.pages ? "studioUnlockedSummary" : "studioUnlockedSummaryNoPages",
+          {name: lastValue.name, pages: lastValue.pages, size: lastValue.size_mb})
+        : lastValue.path
         ? I18N.t("studioPdfSummary", {name: lastValue.name, pages: lastValue.pages, size: lastValue.size_mb})
         : lastValue.files && lastValue.paths
         ? I18N.t("studioSplitSummary", {...lastValue, size: lastValue.size_mb})
         : I18N.t("studioImgSummary", {count: lastValue.count, fmt: lastValue.format.toUpperCase(), dir: lastValue.dir});
+      message.querySelector("span").textContent = summaryText;
     }
   }
 
@@ -918,6 +994,12 @@ function createStudio(send, navigate) {
       return;
     }
     if (event === "directory") { byId("pdfFolder").value = value; return; }
+    if (event === "unlock_source") {
+      if (unlockSource?.path !== value.path) unlockPassword.value = "";
+      unlockSource = value;
+      renderPasswordControls();
+      return;
+    }
     if (event === "show") return navigate("studio");
     const track = byId("studioProgress");
     const message = byId("studioMessage");
@@ -941,7 +1023,8 @@ function createStudio(send, navigate) {
       busy = false;
       track.style.width = event === "error" ? "0%" : "100%";
       if (event === "append") {
-        if (value.length && (pages.length || undoStack.length || redoStack.length || wasLoading)) record();
+        if (value.length && (pages.length || undoStack.length || redoStack.length || wasLoading
+          || value.some(p => p.kind === "blank"))) record();
         const added = [];
         for (const page of value) {
           const entry = {
@@ -955,7 +1038,7 @@ function createStudio(send, navigate) {
         }
         render();
         syncLayout();
-        if (!reduce.matches) {
+        if (!byId("studio").hidden && !motionDisabled()) {
           added.forEach((entry, i) => {
             const el = cards.get(entry.key);
             if (!el) return;
@@ -968,6 +1051,7 @@ function createStudio(send, navigate) {
         message.hidden = true;
       } else {
         message.hidden = false;
+        if (event === "complete" && value.unlocked) unlockPassword.value = "";
         if (event === "error") message.querySelector("span").textContent = value;
       }
     }
@@ -982,9 +1066,28 @@ function createStudio(send, navigate) {
     updatePreview();
     updateBadges();
     renderStatusAndMessage();
+    renderPasswordControls();
     summary();
   }
 
+  renderPasswordControls();
   render();
-  return {receive, refreshI18n, undo, redo};
+  function stopMotion() {
+    drag?.cancelDrag?.();
+    finishSettle();
+    // Finish Web Animations so their completion handlers can remove transient cards.
+    for (const animation of document.getAnimations()) {
+      if (animation.constructor === Animation) animation.finish();
+    }
+  }
+
+  return {
+    receive,
+    refreshI18n,
+    undo,
+    redo,
+    stopMotion,
+    deleteSelected: () => batch("delete"),
+    hasSelection: () => pages.some(p => p.selected),
+  };
 }
