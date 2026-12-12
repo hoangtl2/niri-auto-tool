@@ -316,6 +316,13 @@ class ScreenOcrControllerTests(unittest.TestCase):
                 self.assertIsNone(resolve("niri-thumb://ocr/" + bad))
         self.window.studio.resolve_thumb_path.assert_not_called()
 
+    def test_idle_callbacks_return_false_and_cleanup_tolerates_temp_oserror(self):
+        self.assertIs(self.controller.on_worker_event("stage", "Recognizing text…"), False)
+        self.controller._temp = Mock(cleanup=Mock(side_effect=OSError("busy")))
+        self.controller.cleanup()
+        self.assertIsNone(self.controller._temp)
+        self.assertIs(self.controller.on_worker_event("cancelled", None), False)
+
 
 class OcrOptionsAndTextTests(unittest.TestCase):
     def test_valid_options(self):

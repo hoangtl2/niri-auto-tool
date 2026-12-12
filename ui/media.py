@@ -44,6 +44,8 @@ class MediaStudioController:
         return Path(self.config.output_dir).expanduser()
 
     def push_state(self):
+        if self._closed:
+            return
         self.window.emit("media", dict(
             queue=[item.copy() for item in self.queue.values()], settings=asdict(self.config),
             operation=self.operation, status=self.status, progress=self.progress,
@@ -96,7 +98,7 @@ class MediaStudioController:
     def _probed(self, item_id, info):
         self._probing = False
         if self._closed:
-            return
+            return False
         if item_id in self.queue:
             item = self.queue[item_id]
             # Keep the queued path and extension-based mode if probing follows a symlink.
@@ -104,6 +106,7 @@ class MediaStudioController:
             item["probing"] = False
             self.push_state()
         self._probe_next()
+        return False
 
     def pick(self, folder):
         title = self.window.tr("Chọn thư mục lưu", "Choose output folder") if folder else self.window.tr(
@@ -186,7 +189,7 @@ class MediaStudioController:
 
     def on_worker_event(self, event, value):
         if self._closed or event == "stage":
-            return
+            return False
         if event == "progress":
             self.progress = value
         else:
@@ -201,6 +204,7 @@ class MediaStudioController:
             elif event == "cancelled":
                 self.status = "mediaCancelled"
         self.push_state()
+        return False
 
     def send_files(self, to_studio):
         def eligible(paths):

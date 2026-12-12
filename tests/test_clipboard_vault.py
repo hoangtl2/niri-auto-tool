@@ -237,6 +237,25 @@ class VaultConfigAndControllerTests(unittest.TestCase):
             controller.cleanup()
             watcher.stop.assert_called()
 
+    def test_watcher_early_stop_terminates_and_closes_pipes_safely(self):
+        watcher = ClipboardWatcher(lambda _text: None)
+        watcher._stop_event.set()
+        proc = Mock()
+        proc.poll.return_value = None
+        proc.wait.side_effect = [subprocess.TimeoutExpired("wl-paste", 1), None]
+        proc.stdout.close.side_effect = OSError("closed stdout")
+        proc.stderr.close.side_effect = OSError("closed stderr")
+
+        with patch.object(clipboard_vault.subprocess, "Popen", return_value=proc):
+            watcher._run()
+
+        proc.terminate.assert_called_once()
+        proc.kill.assert_called_once()
+        self.assertEqual(proc.wait.call_count, 2)
+        proc.stdout.close.assert_called_once()
+        proc.stderr.close.assert_called_once()
+        self.assertIsNone(watcher._process)
+
 
 if __name__ == "__main__":
     unittest.main()

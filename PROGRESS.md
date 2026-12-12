@@ -126,7 +126,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE A8 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
 
 ## Round 25 — Controller Lifecycle, Watcher & Resource Cleanup
-- [ ] 25.1 Harden `ClipboardWatcher` early-stop pipe/wait cleanup & controller `GLib.idle_add` lifecycle guards (`ui/ocr.py`, `ui/media.py`)
+- [x] DONE 25.1 Harden `ClipboardWatcher` early-stop pipe/wait cleanup & controller `GLib.idle_add` lifecycle guards (`ui/ocr.py`, `ui/media.py`)
 - [ ] 25.2 Harden `NiriMacroStore` atomic `0600` persistence & IPC cleanup (`core/niri_hub.py`, `ui/niri_hub.py`)
 
 ## Round 26 — Frontend State Diffing & Media/OCR Smoothness

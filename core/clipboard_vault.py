@@ -469,13 +469,11 @@ class ClipboardWatcher:
                 self.on_error(str(exc))
             return
 
-        with self._lock:
-            if self._stop_event.is_set():
-                process.terminate()
-                return
-            self._process = process
-
         try:
+            with self._lock:
+                if self._stop_event.is_set():
+                    return
+                self._process = process
             assert process.stdout is not None
             for line in process.stdout:
                 if self._stop_event.is_set():
@@ -499,10 +497,23 @@ class ClipboardWatcher:
                 self.on_error(str(exc))
         finally:
             if process.poll() is None:
-                process.terminate()
+                try:
+                    process.terminate()
+                    process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    try:
+                        process.kill()
+                        process.wait(timeout=1)
+                    except (OSError, subprocess.SubprocessError):
+                        pass
+                except OSError:
+                    pass
             for stream in (process.stdout, process.stderr):
                 if stream is not None:
-                    stream.close()
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
             with self._lock:
                 if self._process is process:
                     self._process = None

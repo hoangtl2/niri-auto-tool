@@ -204,6 +204,22 @@ class MediaControllerTests(unittest.TestCase):
             opendir.assert_called_once_with(target)
             self.assertTrue(target.is_dir())
 
+    def test_idle_callbacks_return_false_and_respect_cleanup(self):
+        clip = self.file("clip.mp4")
+        self.ctrl.add_paths([clip])
+        item_id = next(iter(self.ctrl.queue))
+        self.window.emit.reset_mock()
+        self.assertIs(self.ctrl._probed(item_id, {"duration_s": 5.0}), False)
+        self.assertIs(self.ctrl.on_worker_event("progress", (1, 2)), False)
+        self.assertEqual(self.window.emit.call_count, 2)
+
+        self.window.emit.reset_mock()
+        self.ctrl.cleanup()
+        self.ctrl.push_state()
+        self.assertIs(self.ctrl._probed(item_id, {"duration_s": 9.0}), False)
+        self.assertIs(self.ctrl.on_worker_event("complete", {"items": [], "errors": []}), False)
+        self.window.emit.assert_not_called()
+
 
 class MediaStudioTests(unittest.TestCase):
     def setUp(self):

@@ -68,6 +68,7 @@ class ScreenOcrController:
             if not self._closed:
                 self.languages = languages
                 self.push_state()
+            return False
 
         self._checking_languages = True
         threading.Thread(
@@ -241,7 +242,7 @@ class ScreenOcrController:
 
     def on_worker_event(self, event, value):
         if self._closed:
-            return
+            return False
         if event == "stage":
             if value == "Recognizing text…" and self.status != "ocrCancelling":
                 self.status = "ocrRecognizing"
@@ -261,6 +262,7 @@ class ScreenOcrController:
                     self.status = "ocrCancelled"
             self._remove_unused_capture(source_path)
         self.push_state()
+        return False
 
     def _bridge_image(self, path):
         image = self._temp_capture(path)
@@ -347,9 +349,15 @@ class ScreenOcrController:
             # Captures can still be writing after cancellation. Keep the directory
             # alive until the worker exits without blocking the GTK thread.
             def clean_after_capture():
-                job.join()
-                temp.cleanup()
+                job.join(timeout=3.0)
+                try:
+                    temp.cleanup()
+                except OSError:
+                    pass
 
             threading.Thread(target=clean_after_capture, name="ocr-cleanup", daemon=False).start()
         else:
-            temp.cleanup()
+            try:
+                temp.cleanup()
+            except OSError:
+                pass
