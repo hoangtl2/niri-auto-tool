@@ -136,4 +136,17 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 27.1 Refine Media/OCR/Niri/Vault focus rings, active control contrast & reduced-motion transitions across all 5 themes
 
 ## Audit 9 (After Round 27)
-- [ ] A9 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+- [x] DONE A9 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 28 — Core Imaging & Subprocess Pipe Hygiene
+- [ ] 28.1 Close alpha channel PIL intermediate in `core/screen_ocr.py` `_flatten_on_white` & guard `_run_command` pipe close
+- [ ] 28.2 Harden `core/auto_click.py` & `core/vesktop_cdp.py` edge-case timeouts & cleanup
+
+## Round 29 — Local Drop Zero-JSON Diffing & Thumbnail Memory Hygiene
+- [ ] 29.1 Replace remaining `JSON.stringify` diffing in `ui/web/drop.js`, release old thumb `src` & guard redundant DOM writes
+
+## Round 30 — Liquid Glass Elevation & Keyboard Accessibility Polish
+- [ ] 30.1 Refine Local Drop / Clipboard Vault / Auto Chat card transitions, hairline borders & keyboard focus contrast across all 5 themes
+
+## Audit 10 (After Round 30)
+- [ ] A10 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
