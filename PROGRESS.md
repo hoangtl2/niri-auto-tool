@@ -123,4 +123,17 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 24.1 Smooth focus/popover elevation & dark-theme hairline border refinements
 
 ## Audit 8 (After Round 24)
-- [ ] A8 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+- [x] DONE A8 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 25 — Controller Lifecycle, Watcher & Resource Cleanup
+- [ ] 25.1 Harden `ClipboardWatcher` early-stop pipe/wait cleanup & controller `GLib.idle_add` lifecycle guards (`ui/ocr.py`, `ui/media.py`)
+- [ ] 25.2 Harden `NiriMacroStore` atomic `0600` persistence & IPC cleanup (`core/niri_hub.py`, `ui/niri_hub.py`)
+
+## Round 26 — Frontend State Diffing & Media/OCR Smoothness
+- [ ] 26.1 Eliminate `JSON.stringify` diffing in `ui/web/media.js` & tighten `ui/web/ocr.js` preview/history DOM updates
+
+## Round 27 — Liquid Glass Contrast, Elevation & Micro-Interaction Polish
+- [ ] 27.1 Refine Media/OCR/Niri/Vault focus rings, active control contrast & reduced-motion transitions across all 5 themes
+
+## Audit 9 (After Round 27)
+- [ ] A9 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
