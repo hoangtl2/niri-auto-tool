@@ -74,7 +74,7 @@ NEW_TOOLS_CREATED: 4/4
 
 ## Round 13 — Core Imaging RAM Closure & Dark-Theme OCR Accuracy
 - [x] DONE 13.1 Explicitly close intermediate PIL images across PDF Studio, Media Studio, and Screen OCR
-- [ ] 13.2 Auto-invert dark-mode screenshots in Screen OCR preprocessing + tests
+- [x] DONE 13.2 Auto-invert dark-mode screenshots in Screen OCR preprocessing + tests
 
 ## Round 14 — Local Drop & Clipboard Vault Memory & Recovery Hardening
 - [ ] 14.1 Clear Local Drop thumb cache on stop, close thumbnail intermediates & harden Vault recovery/templates

@@ -73,15 +73,19 @@ def _flatten_on_white(image):
 
 
 def preprocess_for_ocr(image):
-    from PIL import Image, ImageOps
+    from PIL import Image, ImageOps, ImageStat
 
     caller = image
-    transposed = flattened = gray = autocontrasted = None
+    transposed = flattened = gray = inverted = autocontrasted = None
     try:
         transposed = ImageOps.exif_transpose(image)
         flattened = _flatten_on_white(transposed)
         gray = flattened.convert("L")
-        autocontrasted = ImageOps.autocontrast(gray, cutoff=1)
+        mean = ImageStat.Stat(gray).mean[0]
+        lo, hi = gray.getextrema()
+        if mean < 110 and (hi - lo) >= 30:
+            inverted = ImageOps.invert(gray)
+        autocontrasted = ImageOps.autocontrast(inverted or gray, cutoff=1)
         width, height = autocontrasted.size
         if (min(width, height) < 900 and max(width, height) * 2 <= _UPSCALE_MAX_SIDE
                 and width * height * 4 <= _UPSCALE_MAX_PIXELS):
@@ -92,7 +96,7 @@ def preprocess_for_ocr(image):
         return result
     finally:
         seen = {id(caller)}
-        for stage in (autocontrasted, gray, flattened, transposed):
+        for stage in (autocontrasted, inverted, gray, flattened, transposed):
             if stage is not None and id(stage) not in seen:
                 seen.add(id(stage))
                 stage.close()

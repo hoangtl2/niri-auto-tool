@@ -402,6 +402,27 @@ class ScreenOcrFileTests(unittest.TestCase):
                 original = Image.new("L", size, "white")
                 self.assertEqual(preprocess_for_ocr(original).size, size)
 
+    def test_preprocess_auto_inverts_dark_mode_screenshots(self):
+        from contextlib import closing
+
+        dark = Image.new("RGB", (60, 40), "#10141c")
+        ImageDraw.Draw(dark).rectangle((20, 12, 40, 28), fill="#eef3f9")
+        with closing(dark), closing(preprocess_for_ocr(dark)) as result:
+            self.assertEqual((result.mode, result.size), ("L", (120, 80)))
+            self.assertGreaterEqual(result.getpixel((2, 2)), 240)
+            self.assertLessEqual(result.getpixel((60, 40)), 15)
+            self.assertEqual(dark.getpixel((2, 2)), (16, 20, 28))
+
+        uniform_dark = Image.new("RGB", (40, 20), "#141414")
+        with closing(uniform_dark), closing(preprocess_for_ocr(uniform_dark)) as result:
+            self.assertLessEqual(result.getpixel((2, 2)), 25)
+
+        light = Image.new("RGB", (60, 40), "#f5f5f5")
+        ImageDraw.Draw(light).rectangle((20, 12, 40, 28), fill="#151515")
+        with closing(light), closing(preprocess_for_ocr(light)) as result:
+            self.assertGreaterEqual(result.getpixel((2, 2)), 240)
+            self.assertLessEqual(result.getpixel((60, 40)), 15)
+
     def test_preview_is_a_white_backed_jpeg_thumbnail(self):
         source = self.folder / "source.png"
         target = self.folder / "previews" / "thumb.jpg"
