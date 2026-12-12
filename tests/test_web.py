@@ -616,6 +616,9 @@ assert.equal(stopMotionCalls, 2);
         self.assertIn("background: var(--tint);", rule(('#ocrHistory button[aria-pressed="true"]',)))
         self.assertIn("border-radius: 6px;", rule(("#ocrHistory img",)))
         self.assertIn("transition:", rule((".sheetTools button",)))
+        for selector in (".ruleName", ".token-row button", ".preview"):
+            self.assertIn("transition:", rule((selector,)))
+        self.assertIn("box-shadow: inset 0 1px 0 var(--specular);", rule((".drop-thumb",)))
 
         reduced_motion = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]
         reduced = rule(("*", "*::before", "*::after", "*::backdrop"), reduced_motion)

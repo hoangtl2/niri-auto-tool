@@ -146,7 +146,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 29.1 Replace remaining `JSON.stringify` diffing in `ui/web/drop.js`, release old thumb `src` & guard redundant DOM writes
 
 ## Round 30 — Liquid Glass Elevation & Keyboard Accessibility Polish
-- [ ] 30.1 Refine Local Drop / Clipboard Vault / Auto Chat card transitions, hairline borders & keyboard focus contrast across all 5 themes
+- [x] DONE 30.1 Refine Local Drop / Clipboard Vault / Auto Chat card transitions, hairline borders & keyboard focus contrast across all 5 themes
 
 ## Audit 10 (After Round 30)
 - [ ] A10 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
