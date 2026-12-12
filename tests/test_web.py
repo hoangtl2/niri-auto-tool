@@ -533,6 +533,9 @@ checkFades();
         self.assertIn("will-change: transform;", rule((".dock-indicator",)))
         self.assertIn("contain: layout style;", rule((".glass-panel",)))
         self.assertIn("transition:", rule((".cmd-option",)))
+        self.assertIn("transition:", rule((".pill",)))
+        for selector in (".drop-url-bar", ".drop-pin-row", ".ocr-preview"):
+            self.assertIn("box-shadow: inset 0 1px 0 var(--specular);", rule((selector,)))
         self.assertIn("rgba(24, 35, 28,", rule(('body[data-theme="4"] dialog::backdrop',)))
 
         reduced_motion = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]

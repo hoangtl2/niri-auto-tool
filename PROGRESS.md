@@ -94,7 +94,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 17.2 Accessibility cues, Help shortcut clarity & Command Palette keyword polish
 
 ## Round 18 — Liquid Glass Elevation, Dark-Theme Contrast & Motion Polish
-- [ ] 18.1 Unified Liquid Glass border/elevation contrast across dark themes & reduced-motion polish
+- [x] DONE 18.1 Unified Liquid Glass border/elevation contrast across dark themes & reduced-motion polish
 
 ## Audit 6 (After Round 18)
 - [ ] A6 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
