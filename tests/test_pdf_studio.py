@@ -93,7 +93,7 @@ class StudioTests(unittest.TestCase):
                     start.reset_mock()
 
     def test_studio_unlock_request(self):
-        studio = Studio(Mock(web=None))
+        studio = Studio(Mock(web=None, closing=False))
         self.assertIsNone(studio._unlock_source)
         directory = self.root / "unlocked"
         request = dict(action="pdf_unlock", directory=str(directory), password="secret123")
@@ -751,3 +751,39 @@ class StudioTests(unittest.TestCase):
         fallback_thumbs.cleanup.assert_called_once()
         lock_mock.release.assert_not_called()
         self.assertIsNone(studio._thumbs)
+
+    def test_studio_lifecycle_guards_and_blank_close(self):
+        win = Mock(web=None, closing=False)
+        studio = Studio(win)
+        self.addCleanup(studio.cleanup)
+
+        class _FakeBlankImage:
+            def __init__(self):
+                self.closed = False
+
+            def save(self, path, fmt):
+                Path(path).write_bytes(f"stub:{fmt}".encode())
+
+            def close(self):
+                self.closed = True
+
+        fake_image = _FakeBlankImage()
+        with patch("ui.studio._blank_image", return_value=fake_image):
+            studio.add_blank()
+        self.assertTrue(fake_image.closed)
+
+        self.assertIs(studio.event("error", "boom"), False)
+        studio.operation = "load"
+        self.assertIs(studio.event("complete", []), False)
+        win.closing = True
+        self.assertIs(studio.event("error", "ignored"), False)
+
+        dialog = Mock()
+        studio.picked(dialog, Mock(), False)
+        studio.picked_unlock(dialog, Mock())
+        dialog.open_multiple_finish.assert_not_called()
+        dialog.open_finish.assert_not_called()
+
+        self.assertFalse(studio._dialogs.is_cancelled())
+        studio.cleanup()
+        self.assertTrue(studio._dialogs.is_cancelled())

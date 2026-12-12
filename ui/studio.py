@@ -3,6 +3,7 @@
 import gc
 import re
 import threading
+from contextlib import closing
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from uuid import uuid4
@@ -31,6 +32,7 @@ class Studio:
         self._unlock_source = None
         self.sources = {}
         self._thumbs = None
+        self._dialogs = Gio.Cancellable()
         self._preview_seq = 0
         self._preview_lock = threading.Lock()
         self._render_lock = threading.Lock()
@@ -131,7 +133,13 @@ class Studio:
             finally:
                 self._render_lock.release()
 
+    def _tr(self, vi: str, en: str) -> str:
+        translate = getattr(self.window, "tr", None)
+        label = translate(vi, en) if callable(translate) else None
+        return label if isinstance(label, str) else vi
+
     def cleanup(self):
+        self._dialogs.cancel()
         self.close_preview()
         thumbs = self._thumbs
         if thumbs is None:
@@ -199,10 +207,14 @@ class Studio:
         self.send("start", operation)
 
     def pick(self, folder):
-        dialog = Gtk.FileDialog(title="Chọn thư mục lưu" if folder else "Thêm PDF hoặc ảnh")
+        dialog = Gtk.FileDialog(
+            title=self._tr("Chọn thư mục lưu", "Choose output folder")
+            if folder
+            else self._tr("Thêm PDF hoặc ảnh", "Add PDFs or images")
+        )
         if folder:
             dialog.set_initial_folder(Gio.File.new_for_path(str(self.directory)))
-            dialog.select_folder(self.window, None, self.picked, True)
+            dialog.select_folder(self.window, self._dialogs, self.picked, True)
         else:
             filters = Gio.ListStore.new(Gtk.FileFilter)
             allowed = Gtk.FileFilter()
@@ -211,7 +223,7 @@ class Studio:
                 allowed.add_suffix(suffix[1:])
             filters.append(allowed)
             dialog.set_filters(filters)
-            dialog.open_multiple(self.window, None, self.picked, False)
+            dialog.open_multiple(self.window, self._dialogs, self.picked, False)
 
     def _persist_directory(self):
         cfg = getattr(self.window, "cfg", None)
@@ -220,16 +232,18 @@ class Studio:
             save_config(cfg)
 
     def pick_unlock(self):
-        dialog = Gtk.FileDialog(title=self.window.tr("Chọn PDF để gỡ mật khẩu", "Choose a PDF to unlock"))
+        dialog = Gtk.FileDialog(title=self._tr("Chọn PDF để gỡ mật khẩu", "Choose a PDF to unlock"))
         filters = Gio.ListStore.new(Gtk.FileFilter)
         allowed = Gtk.FileFilter()
         allowed.set_name("PDF")
         allowed.add_suffix("pdf")
         filters.append(allowed)
         dialog.set_filters(filters)
-        dialog.open(self.window, None, self.picked_unlock)
+        dialog.open(self.window, self._dialogs, self.picked_unlock)
 
     def picked_unlock(self, dialog, result):
+        if self.window.closing:
+            return
         try:
             path = dialog.open_finish(result).get_path()
             if not path:
@@ -237,12 +251,15 @@ class Studio:
             self._unlock_source = Path(path)
             self.send("unlock_source", {"path": path, "name": self._unlock_source.name})
         except GLib.Error as exc:
-            if not exc.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
+            if (not exc.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED)
+                    and not exc.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED)):
                 self.send("error", exc.message)
         except ValueError as exc:
             self.send("error", str(exc))
 
     def picked(self, dialog, result, folder):
+        if self.window.closing:
+            return
         try:
             if folder:
                 path = dialog.select_folder_finish(result).get_path()
@@ -253,7 +270,8 @@ class Studio:
             else:
                 self.load([f.get_path() for f in dialog.open_multiple_finish(result)])
         except GLib.Error as exc:
-            if not exc.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
+            if (not exc.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED)
+                    and not exc.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED)):
                 self.send("error", exc.message)
         except OSError as exc:
             self.send("error", str(exc))
@@ -263,13 +281,10 @@ class Studio:
             return
         if self._thumbs is None:
             self._thumbs = TemporaryDirectory(prefix="niri-auto-thumbs-")
-        translate = getattr(self.window, "tr", None)
-        label = translate("Trang trắng", "Blank page") if callable(translate) else None
-        if not isinstance(label, str):
-            label = "Trang trắng"
+        label = self._tr("Trang trắng", "Blank page")
         page_id = uuid4().hex
         thumb = Path(self._thumbs.name) / f"{page_id}.jpg"
-        with _blank_image(0, (128, 180)) as image:
+        with closing(_blank_image(0, (128, 180))) as image:
             image.save(thumb, "JPEG")
         item = PageItem(page_id, "blank", "", 1, 0, label,
                         thumb_data_url=f"niri-thumb://{thumb.name}", thumb_path=str(thumb))
@@ -369,7 +384,7 @@ class Studio:
 
     def event(self, event, value):
         if self.window.closing:
-            return
+            return False
         operation = self.operation
         if event in ("complete", "error"):
             self.operation = None
@@ -378,7 +393,7 @@ class Studio:
             self.layout.extend(dict(id=item.id, rotation=item.rotation, selected=False) for item in value)
             self._prune_thumbs()
             self.send("append", [self.page_payload(item) for item in value])
-            return
+            return False
         if event == "complete":
             self.result = value
             text = value.get("path") or value["dir"]
@@ -394,3 +409,4 @@ class Studio:
                 self._prune_thumbs()
             self.window.log(f"[PDF Studio] {value}", True)
         self.send(event, value)
+        return False

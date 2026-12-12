@@ -165,7 +165,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE A11 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
 
 ## Round 34 — Studio & Local Drop Controller Lifecycle Polish
-- [ ] 34.1 Close blank-page PIL buffer with `closing()` in `ui/studio.py`, add `Gio.Cancellable` dialog cancellation & localize picker titles
+- [x] DONE 34.1 Close blank-page PIL buffer with `closing()` in `ui/studio.py`, add `Gio.Cancellable` dialog cancellation & localize picker titles
 - [ ] 34.2 Return `False` from `LocalDropController._on_server_event`, guard `push_state` on closing & cancel open file dialogs on `stop()`
 
 ## Round 35 — Studio & Core UI Zero-Churn DOM Write Guards
