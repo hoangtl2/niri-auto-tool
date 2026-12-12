@@ -101,7 +101,7 @@ NEW_TOOLS_CREATED: 4/4
 
 ## Round 19 — Config Atomicity, AutoClick & IPC Reliability Hardening
 - [x] DONE 19.1 Atomic `0600` config persistence in `core/config.py` + crash-safety tests
-- [ ] 19.2 AutoClick `hold` press guard, `stdin=DEVNULL` on `ydotool` & clean `IPCServer.stop()` thread join
+- [x] DONE 19.2 AutoClick `hold` press guard, `stdin=DEVNULL` on `ydotool` & clean `IPCServer.stop()` thread join
 
 ## Round 20 — Frontend Tick Smoothness & Zero-Churn State Diffing
 - [ ] 20.1 Zero-churn DOM updates for `renderDrive`, `renderChannelLock`, and `renderGuard` in `ui/web/app.js`

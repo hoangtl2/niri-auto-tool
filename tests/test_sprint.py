@@ -129,6 +129,7 @@ class LocalControl(unittest.TestCase):
             self.assertEqual(self.read_status(), status())
         finally:
             server.stop()
+        self.assertFalse(server.thread.is_alive())
         self.assertFalse(self.path.exists())
         self.assertEqual(self.read_status(), status())
         with self.assertRaises(OSError):

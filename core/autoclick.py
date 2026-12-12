@@ -233,7 +233,9 @@ class _ClickSession:
         repeat_count = int(argv[argv.index("--repeat") + 1]) if "--repeat" in argv else 1
         next_delay_sec = int(argv[argv.index("--next-delay") + 1]) / 1000 if "--next-delay" in argv else 0
         timeout = max(3.0, repeat_count * next_delay_sec + 3.0)
-        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc = subprocess.Popen(
+            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
         deadline = time.monotonic() + timeout
         while True:
             try:
@@ -373,11 +375,14 @@ def emit_click_action(
         wait = stop_event.wait if stop_event is not None else time.sleep
         if cfg.mode == "hold":
             down, up = build_hold_commands(backend, cfg.button)
+            pressed = False
             try:
                 _emit_command(backend, *down)
+                pressed = True
                 wait(max(20, int(cfg.hold_duration_ms)) / 1000.0)
             finally:
-                _emit_command(backend, *up)
+                if pressed:
+                    _emit_command(backend, *up)
         else:
             emit_single_click(backend, cfg.button)
             if not wait(0.04):

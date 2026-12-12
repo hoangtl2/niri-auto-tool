@@ -107,6 +107,7 @@ class IPCServer(socketserver.ThreadingUnixStreamServer):
     def __init__(self, dispatch, path: Path | None = None):
         self.path = path or socket_path()
         self.dispatch = dispatch
+        self.thread: threading.Thread | None = None
         super().__init__(str(self.path), _Handler, bind_and_activate=False)
         try:
             self._remove_stale()
@@ -148,4 +149,6 @@ class IPCServer(socketserver.ThreadingUnixStreamServer):
     def stop(self):
         self.shutdown()
         self.server_close()
+        if getattr(self, "thread", None) is not None and self.thread.is_alive():
+            self.thread.join(timeout=1.5)
         self._unlink_owned(self.identity)

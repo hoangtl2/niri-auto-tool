@@ -205,6 +205,23 @@ class TestAutoClick(unittest.TestCase):
         wait.assert_called_once_with(0.02)
         self.assertEqual(write.call_args_list, [call("buttondown left\n"), call("buttonup left\n")])
 
+    def test_emit_hold_skips_release_when_press_fails_and_detaches_ydotool_stdin(self):
+        cfg = ClickConfig(mode="hold", hold_duration_ms=20)
+        with (
+            patch.object(autoclick, "_emit_command", side_effect=RuntimeError("down failed")) as emit,
+            self.assertRaisesRegex(RuntimeError, "down failed"),
+        ):
+            autoclick.emit_click_action("ydotool", cfg)
+        emit.assert_called_once_with("ydotool", ["ydotool", "click", "0x40"], None)
+
+        proc = MagicMock(returncode=0)
+        proc.communicate.return_value = ("", "")
+        with patch.object(autoclick.subprocess, "Popen", return_value=proc) as popen:
+            session = autoclick._ClickSession("ydotool")
+            rc, err, cancelled = session.run_ydotool(["ydotool", "click", "0xC0"])
+        self.assertEqual((rc, err, cancelled), (0, "", False))
+        self.assertEqual(popen.call_args.kwargs["stdin"], autoclick.subprocess.DEVNULL)
+
     def test_emit_key(self):
         cfg = ClickConfig(mode="key", key_name="space")
         with patch.object(autoclick.subprocess, "run", return_value=MagicMock(returncode=0)) as run:
