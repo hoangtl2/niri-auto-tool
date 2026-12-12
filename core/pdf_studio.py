@@ -169,7 +169,7 @@ def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | Non
             if emit:
                 emit("stage", f"Đang đọc {path.name}…")
             if path.suffix.lower() == ".pdf":
-                with TemporaryDirectory() as tmp:
+                with budget.reserve(decoded_mib((180, 180))), TemporaryDirectory(dir=thumb_dir) as tmp:
                     _run("pdftoppm", "-jpeg", "-jpegopt", "quality=76", "-scale-to", "180",
                          path, Path(tmp) / "preview")
                     thumbs = sorted(Path(tmp).glob("preview-*.jpg"),
@@ -182,7 +182,7 @@ def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | Non
                         if thumb_dir is None:
                             item.thumb_data_url = _thumb(thumb.read_bytes())
                         else:
-                            shutil.copyfile(thumb, disk_target(item))
+                            thumb.replace(disk_target(item))
                         items.append(item)
             else:
                 with budget.reserve(_image_cost(path)), closing(_image(path)) as img:

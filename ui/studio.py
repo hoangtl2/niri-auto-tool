@@ -2,6 +2,7 @@
 
 import gc
 import re
+import subprocess
 import threading
 from contextlib import closing
 from tempfile import TemporaryDirectory
@@ -34,6 +35,7 @@ class Studio:
         self._thumbs = None
         self._dialogs = Gio.Cancellable()
         self._preview_seq = 0
+        self._preview_thread = self._pending_preview = None
         self._preview_lock = threading.Lock()
         self._render_lock = threading.Lock()
         self._layout_synced = False
@@ -93,7 +95,7 @@ class Studio:
                             if seq != self._preview_seq or self.window.closing:
                                 return
                             jpeg.replace(target)
-                except (OSError, RuntimeError, ValueError):
+                except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
                     if not self.window.closing:
                         GLib.idle_add(deliver, "preview_error", {})
                     return
@@ -105,10 +107,32 @@ class Studio:
             if seq != self._preview_seq and not self.sources and not self.window.closing:
                 GLib.idle_add(self._prune_thumbs)
 
-        threading.Thread(target=render_and_prune, name="studio-preview", daemon=True).start()
+        # The active decode can finish. Keep only the newest pending request
+        # while the user is paging quickly through the lightbox.
+        with self._preview_lock:
+            self._pending_preview = render_and_prune
+            if self._preview_thread is None:
+                self._preview_thread = threading.Thread(target=self._render_previews,
+                                                        name="studio-preview", daemon=False)
+                self._preview_thread.start()
+
+    def _render_previews(self):
+        try:
+            while True:
+                with self._preview_lock:
+                    render, self._pending_preview = self._pending_preview, None
+                    if render is None:
+                        self._preview_thread = None
+                        return
+                render()
+        finally:
+            with self._preview_lock:
+                if self._preview_thread is threading.current_thread():
+                    self._preview_thread = None
 
     def close_preview(self):
         with self._preview_lock:
+            self._pending_preview = None
             self._preview_seq += 1
             if self._thumbs:
                 (Path(self._thumbs.name) / "preview.jpg").unlink(missing_ok=True)
@@ -145,6 +169,17 @@ class Studio:
         self.close_preview()
         thumbs = self._thumbs
         if thumbs is None:
+            return
+        writers = [t for t in (self.worker.thread, self._preview_thread) if t and t.is_alive()]
+        if writers:
+            self._thumbs = None
+
+            def finish():
+                for thread in writers:
+                    thread.join()
+                thumbs.cleanup()
+
+            threading.Thread(target=finish, name="studio-cleanup", daemon=False).start()
             return
         acquired = self._render_lock.acquire(timeout=1.5)
         try:

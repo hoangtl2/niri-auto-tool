@@ -240,3 +240,13 @@ access errors for live processes. Results below use the fresh complete run.
 
 Existing vector extraction groups adjacent pages. Only explicit Clean Scan
 and N-up rasterize PDF sheets here. Grayscale export keeps selectable text.
+
+### Large PDF fixtures
+
+`python3 scripts/large_pdf.py` generated A4 text and measured three real
+Poppler trials each. Median import and three previews were 22.7 / 55.3 ms
+for 100 pages and 62.1 / 60.7 ms for 500. Disk thumbnails used 111,386
+and 572,986 bytes respectively. Each trial checked order, JPEG validity,
+a single replaceable preview and complete directory removal. Timings exclude
+DOM work. A blocked mock decode followed by 500 preview requests ran just
+the first and last render and delivered only the latest token.

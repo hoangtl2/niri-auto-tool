@@ -307,6 +307,40 @@ class StudioTests(unittest.TestCase):
             self.assertFalse(path.exists())
             self.assertIsNone(studio.resolve_thumb_path("preview.jpg"))
 
+    def test_preview_burst_retains_only_the_latest_waiter(self):
+        studio = Studio(Mock(web=None, closing=False))
+        self.addCleanup(studio.cleanup)
+        page = self.pages[0]
+        studio.sources[page.id] = page
+        started, release = threading.Event(), threading.Event()
+        queued = queue.Queue()
+
+        def render(page, target):
+            started.set()
+            if not release.wait(3):
+                raise TimeoutError("test preview blocked")
+            target.write_bytes(b"preview")
+            return target
+
+        with (patch("ui.studio.GLib.idle_add", side_effect=lambda *args: queued.put(args)),
+              patch("ui.studio.render_page_preview", side_effect=render) as render_page):
+            studio.preview(page.id, 0)
+            try:
+                self.assertTrue(started.wait(2))
+                thread = studio._preview_thread
+                for token in range(1, 501):
+                    studio.preview(page.id, token)
+                    self.assertIs(studio._preview_thread, thread)
+            finally:
+                release.set()
+            thread.join(3)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(render_page.call_count, 2)
+            callback, *args = queued.get(timeout=1)
+            callback(*args)
+            self.assertEqual(studio.window.emit.call_args.args[1][1]["token"], 500)
+            self.assertTrue(queued.empty())
+
     def test_order_duplicates_and_text(self):
         first, second, image, _ = self.pages
         order = [dict(id=p.id, rotation=r) for p, r in
