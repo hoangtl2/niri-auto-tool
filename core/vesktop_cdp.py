@@ -177,7 +177,7 @@ def discover_vesktop_target(host: str = "127.0.0.1", port: int = 9222, timeout: 
     url = f"http://{host}:{port}/json/list"
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
-            targets = json.loads(resp.read().decode("utf-8"))
+            targets = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8"))
     except urllib.error.URLError as exc:
         raise CdpError(
             f"Không kết nối được Vesktop CDP tại {host}:{port}. "
@@ -186,7 +186,12 @@ def discover_vesktop_target(host: str = "127.0.0.1", port: int = 9222, timeout: 
     except Exception as exc:
         raise CdpError(f"Lỗi đọc danh sách tab CDP: {exc}") from exc
 
-    pages = [t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+    if not isinstance(targets, list):
+        raise CdpError("Phản hồi danh sách tab CDP không hợp lệ.")
+    pages = [
+        t for t in targets
+        if isinstance(t, dict) and t.get("type") == "page" and t.get("webSocketDebuggerUrl")
+    ]
     if not pages:
         raise CdpError("Đã kết nối cổng CDP nhưng không tìm thấy trang Vesktop nào đang mở.")
 
@@ -225,7 +230,7 @@ def restart_vesktop_with_cdp(port: int = 9222, wait_timeout: float = 15.0) -> Cd
     app = "dev.vencord.Vesktop"
 
     def run(*args):
-        return subprocess.run(args, capture_output=True, text=True, timeout=3, check=False)
+        return subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=3, check=False)
 
     try:
         flatpak = shutil.which("flatpak") and run("flatpak", "info", app).returncode == 0
@@ -282,7 +287,11 @@ class _CdpSession:
     async def __aexit__(self, exc_type, exc, tb) -> None:
         ws, self._ws = self._ws, None
         if ws is not None:
-            await ws.close()
+            try:
+                await ws.close()
+            except Exception:
+                if exc_type is None:
+                    raise
 
     async def call(self, method: str, params: dict | None = None, timeout: float = 8.0) -> dict:
         if self._ws is None:

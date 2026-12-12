@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, call, patch
@@ -222,6 +224,25 @@ class TestAutoClick(unittest.TestCase):
         self.assertEqual((rc, err, cancelled), (0, "", False))
         self.assertEqual(popen.call_args.kwargs["stdin"], autoclick.subprocess.DEVNULL)
 
+    def test_run_ydotool_handles_process_lookup_and_double_timeout_on_cancel(self):
+        stop = threading.Event()
+        stop.set()
+        proc = MagicMock()
+        proc.communicate.side_effect = [
+            subprocess.TimeoutExpired(["ydotool"], 3),
+            subprocess.TimeoutExpired(["ydotool"], 0.5),
+            subprocess.TimeoutExpired(["ydotool"], 1.0),
+        ]
+        proc.terminate.side_effect = ProcessLookupError
+        proc.kill.side_effect = ProcessLookupError
+        with patch.object(autoclick.subprocess, "Popen", return_value=proc):
+            session = autoclick._ClickSession("ydotool")
+            rc, err, cancelled = session.run_ydotool(["ydotool", "click", "0xC0"], stop_event=stop)
+        self.assertEqual((rc, err, cancelled), (0, "", True))
+        proc.terminate.assert_called_once()
+        proc.kill.assert_called_once()
+        self.assertEqual(proc.communicate.call_count, 3)
+
     def test_emit_key(self):
         cfg = ClickConfig(mode="key", key_name="space")
         with patch.object(autoclick.subprocess, "run", return_value=MagicMock(returncode=0)) as run:
@@ -260,6 +281,7 @@ class TestAutoClick(unittest.TestCase):
             self.assertEqual(autoclick.query_niri_focused_window(), focused)
             run.assert_called_once_with(
                 ["niri", "msg", "-j", "focused-window"],
+                stdin=autoclick.subprocess.DEVNULL,
                 capture_output=True, text=True, timeout=0.5, check=False,
             )
             for output in ("{", "null", "[]"):
@@ -289,6 +311,7 @@ class TestAutoClick(unittest.TestCase):
             ])
             run.assert_called_once_with(
                 ["niri", "msg", "-j", "windows"],
+                stdin=autoclick.subprocess.DEVNULL,
                 capture_output=True, text=True, timeout=1.0, check=False,
             )
             for output in ("[", "{}", "[null]"):
@@ -467,7 +490,7 @@ class TestAutoClick(unittest.TestCase):
                         if timeout == 0.05:
                             worker.stop()
                             raise autoclick.subprocess.TimeoutExpired("ydotool", timeout)
-                        if timeout is not None and needs_kill:
+                        if timeout == 0.5 and needs_kill:
                             raise autoclick.subprocess.TimeoutExpired("ydotool", timeout)
                         return "", ""
 
@@ -480,7 +503,7 @@ class TestAutoClick(unittest.TestCase):
                 proc.terminate.assert_called_once_with()
                 if needs_kill:
                     proc.kill.assert_called_once_with()
-                    proc.communicate.assert_called_with()
+                    proc.communicate.assert_called_with(timeout=1.0)
                 else:
                     proc.kill.assert_not_called()
                     proc.communicate.assert_called_with(timeout=0.5)
@@ -566,6 +589,13 @@ class TestVesktopCdp(unittest.TestCase):
         ws.close.assert_awaited_once()
         self.assertIsNone(session._ws)
 
+        # Primary body exception must not be masked by a secondary ws.close() failure.
+        session._ws = ws
+        ws.close.reset_mock()
+        asyncio.run(session.__aexit__(ValueError, ValueError("body"), None))
+        ws.close.assert_awaited_once()
+        self.assertIsNone(session._ws)
+
     def test_compute_next_delay_bounds(self) -> None:
         for _ in range(30):
             d = compute_next_delay(15.0, 2.0)
@@ -598,13 +628,21 @@ class TestVesktopCdp(unittest.TestCase):
             def __exit__(self, *args):
                 return False
 
-            def read(self) -> bytes:
+            def read(self, _limit: int = -1) -> bytes:
                 return json.dumps(fake_targets).encode("utf-8")
 
         with patch("urllib.request.urlopen", return_value=_FakeResp()):
             target = discover_vesktop_target(port=9222)
         self.assertEqual(target.target_id, "2")
         self.assertIn("#general", target.title)
+
+        fake_targets = {"error": "not a list"}
+        with patch("urllib.request.urlopen", return_value=_FakeResp()), self.assertRaises(cdp.CdpError):
+            discover_vesktop_target(port=9222)
+
+        fake_targets = ["bad-entry", {"id": "3", "type": "page", "title": "Discord", "url": "https://discord.com", "webSocketDebuggerUrl": "ws://127.0.0.1:9222/3"}]
+        with patch("urllib.request.urlopen", return_value=_FakeResp()):
+            self.assertEqual(discover_vesktop_target(port=9222).target_id, "3")
 
     def test_send_vesktop_message_calls_cdp_sequence(self) -> None:
         fake_target = CdpTarget(

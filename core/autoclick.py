@@ -69,7 +69,7 @@ def _niri_query(command: str, timeout: float):
     try:
         result = subprocess.run(
             ["niri", "msg", "-j", command],
-            capture_output=True, text=True, timeout=timeout, check=False,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, check=False,
         )
         return json.loads(result.stdout) if result.returncode == 0 else None
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -248,12 +248,23 @@ class _ClickSession:
                 if cancelled or time.monotonic() >= deadline:
                     break
 
-        proc.terminate()
+        try:
+            proc.terminate()
+        except ProcessLookupError:
+            pass
         try:
             proc.communicate(timeout=0.5)
         except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.communicate()
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            try:
+                proc.communicate(timeout=1.0)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+        except OSError:
+            pass
         if cancelled:
             return 0, "", True
         raise subprocess.TimeoutExpired(argv, timeout)
