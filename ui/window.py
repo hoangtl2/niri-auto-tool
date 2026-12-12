@@ -45,7 +45,8 @@ IDLE_HIBERNATE_SECONDS = 180
 THEME_BG = ("#0c1118", "#0a100e", "#151311", "#0a0a0c", "#eef2ea")
 
 
-def build_low_memory_webview(message_handler, policy_handler, recover_handler, thumb_resolver=None):
+def build_low_memory_webview(message_handler, policy_handler, recover_handler, thumb_resolver=None,
+                             *, software_webkit=False):
     """Create an ephemeral WebKitGTK 6.0 WebView tuned for minimal RAM footprint."""
     pressure = WebKit.MemoryPressureSettings.new()
     pressure.set_memory_limit(140)
@@ -94,6 +95,9 @@ def build_low_memory_webview(message_handler, policy_handler, recover_handler, t
         enable_2d_canvas_acceleration=False,
     )
 
+    if software_webkit and hasattr(settings, "set_hardware_acceleration_policy"):
+        settings.set_hardware_acceleration_policy(WebKit.HardwareAccelerationPolicy.NEVER)
+
     manager = WebKit.UserContentManager()
     manager.register_script_message_handler("niriBridge", None)
     web = WebKit.WebView(
@@ -115,6 +119,7 @@ class MainWindow(Adw.ApplicationWindow):
         super().__init__(application=app, title="Niri Auto Tool")
         self.set_default_size(1220, 800)
         self.cfg = load_config()
+        self._software_webkit = app.software_webkit
         self.ready = self.closing = self.testing = self.connecting = self.hibernated = False
         self._window_active = True
         self.active_view = "chat"
@@ -173,7 +178,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _mount_webview(self):
         self.web, self._web_context, self._network_session, self._user_content_manager, self._web_signals = (
-            build_low_memory_webview(self.message, self.policy, self.recover, self._resolve_thumb)
+            build_low_memory_webview(self.message, self.policy, self.recover, self._resolve_thumb,
+                                     software_webkit=self._software_webkit)
         )
         self.appearance()
         self.set_content(self.web)
@@ -973,7 +979,8 @@ class MainWindow(Adw.ApplicationWindow):
 
 
 class NiriAutoToolApp(Adw.Application):
-    def __init__(self) -> None:
+    def __init__(self, *, software_webkit=False) -> None:
+        self.software_webkit = software_webkit
         super().__init__(application_id="dev.local.NiriAutoTool")
         self.win: MainWindow | None = None
 

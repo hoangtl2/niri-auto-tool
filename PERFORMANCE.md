@@ -145,3 +145,21 @@ The main GTK process and network helpers remained. Three-second sleep PSS
 still exceeds 150 MiB. These results justify an opt-in experiment only.
 Native Niri hardware, real keyboard/pointer input and GPU allocations are
 outside this seatless Weston run. No change to the system default.
+
+### Opt-in rendering and rollback
+
+Quit the whole app with Ctrl+Q before changing graphics settings. Run
+`NIRI_AUTO_RENDERER=low-memory python3 main.py` to select Cairo and WebKit
+NEVER for this app. Use `NIRI_AUTO_RENDERER=system` to restore system policy.
+An explicit GSK_RENDERER wins. Existing WebKit compositing or DMA-BUF
+overrides leave hardware policy to WebKit. No changes to desktop settings.
+CLI commands bypass graphics setup. The launcher restores its environment
+after first activation and keeps the WebKit policy on wake.
+
+`python3 scripts/check_ui.py --renderer low-memory --out /tmp/ui-low` and
+the same command with `system` and a different fresh directory exercise
+the real launcher. The initial 1220×800 Auto Chat comparison across five
+themes and both Glass and Matte produced 20 WebKit snapshots. Alpha ranges
+matched by theme, Matte was fully opaque and the maximum per-channel mean
+absolute RGB difference across pairs was 0.081 on a 0–255 scale. This
+checks page contents, not physical display composition or input devices.

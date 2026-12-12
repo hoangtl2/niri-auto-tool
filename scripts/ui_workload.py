@@ -28,8 +28,8 @@ def run(root, renderer, mode):
     if renderer.endswith("never"):
         build = window.build_low_memory_webview
 
-        def software(*args):
-            result = build(*args)
+        def software(*args, **kwargs):
+            result = build(*args, **kwargs)
             result[0].get_settings().set_hardware_acceleration_policy(WebKit.HardwareAccelerationPolicy.NEVER)
             return result
 

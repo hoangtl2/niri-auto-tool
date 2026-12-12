@@ -205,11 +205,11 @@ NEW_TOOLS_CREATED: 4/4
 MODE: AUTONOMOUS_PERFORMANCE_ENGINEERING
 TARGET_BRANCH: perf/v2.1-performance-efficiency
 TOTAL_PHASES: 14
-CURRENT_PHASE: 2
-CURRENT_TASK: 2.2
-LAST_COMPLETED_TASK: 2.1
-LAST_VERIFIED_PUSH: bd255dea19d9be2902adab45a8fb31629d40bf04
-PENDING_TASKS: 2.2 and remaining unchecked items below
+CURRENT_PHASE: 3
+CURRENT_TASK: 3.1
+LAST_COMPLETED_TASK: 2.2
+LAST_VERIFIED_PUSH: 10e0a8404f80073616612c17167639513de0762e
+PENDING_TASKS: 3.1 and remaining unchecked items below
 KNOWN_BLOCKERS: native GPU qualification pending, see PERFORMANCE.md
 ```
 
@@ -226,8 +226,8 @@ Git history and the remote ref take precedence over the last recorded push.
 - [x] 1.2 WebKit timing, renderer matrix and repeatable stress workloads. scripts/bench_ui.py and ui_workload.py exercised 9 tabs and wake under 3 policies. Lifecycle smoke reaped 4/4 stand-ins, sampler tests 3/3. Full stress scheduled in phase 11. See PERFORMANCE.md for scope.
 - [x] A1 Baseline and measurement audit. Reviewed 637169e..f81424b and harness changes. Added 100-switch checkpoints before the 75 s timeout and scoped interrupted job cleanup to its process group. Weston 305/305 incl. VI/EN, motion, IPC and cancellation. Python/JS and diff clean. Smoke PDF/OCR outputs verified. Synthetic profiles only, no app, config, UI or runtime dependency change.
 - [x] 2.1 Compare native GTK renderers and WebKit acceleration over alternating runs. PERFORMANCE.md records 5 × 6 native Weston runs, 810 switches, 30 wakes and 3/3 sampler tests. Cairo+NEVER lowered idle PSS 47.8%, CPU during navigation 62.8%. Vulkan fell back to GL. No native Niri conclusion.
-- [~] 2.2 Opt-in pre-GTK selection, environment precedence, fallback and visual checks.
-- [ ] 3.1 Preserve drafts, navigation and Studio history across safe suspension.
+- [x] 2.2 Opt-in pre-GTK selection, environment precedence, fallback and visual checks. niri_auto_tool/cli.py, rendering.py and ui/window.py. 5/5 policy tests and scripts/check_ui.py launch checks passed. Twenty Weston renders, matching alpha. Low-memory is opt-in with restart. See PERFORMANCE.md.
+- [~] 3.1 Preserve drafts, navigation and Studio history across safe suspension.
 - [ ] 3.2 Verify automatic and explicit transitions, teardown, callbacks and workers.
 - [ ] A2 Rendering and lifecycle audit.
 - [ ] 4.1 Shared adaptive memory and CPU budget with cancellation and fairness.
