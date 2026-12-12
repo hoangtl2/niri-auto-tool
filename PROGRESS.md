@@ -63,7 +63,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 10.2 Liquid Glass Niri Hub UI (`Ctrl+9`), Command Palette, VI/EN i18n & tests
 
 ## Round 11 — Deep RAM Optimization & Existing Tool Depth
-- [ ] 11.1 WebView & background timer/state diffing RAM reductions + Local Drop/Media edge-case polish
+- [x] DONE 11.1 WebView & background timer/state diffing RAM reductions + Local Drop/Media edge-case polish
 - [ ] 11.2 PDF Studio / Screen OCR / Clipboard Vault depth & keyboard workflow upgrades
 
 ## Round 12 — Liquid Glass Motion, Contrast & Accessibility Polish

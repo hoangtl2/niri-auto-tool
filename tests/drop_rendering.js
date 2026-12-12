@@ -59,12 +59,14 @@ assert.equal(byId("dropTransfer").hidden, false);
 visible = true;
 drop.flush();
 assert.equal(byId("dropTransfer").hidden, true);
-assert.equal(listRenders, 2);
+assert.equal(listRenders, 1);
 
 visible = false;
 drop.receive({...snapshot, running: false});
 assert.equal(byId("dropPill").hidden, true);
-drop.receive({...snapshot, show: true});
+drop.receive({...snapshot, shared: [{id: "a", name: "a.pdf", size_bytes: 100, added_at: "12:00"}], show: true});
 assert.equal(visible, true);
 assert.equal(byId("dropPill").hidden, false);
+assert.equal(listRenders, 2);
+drop.refreshI18n();
 assert.equal(listRenders, 3);

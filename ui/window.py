@@ -115,6 +115,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.set_default_size(1220, 800)
         self.cfg = load_config()
         self.ready = self.closing = self.testing = self.connecting = self.hibernated = False
+        self._window_active = True
         self.active_view = "chat"
         self._show_drop_on_ready = False
         self._last_state = None
@@ -191,6 +192,7 @@ class MainWindow(Adw.ApplicationWindow):
         if self.closing:
             return
         active = bool(self.is_active())
+        self._window_active = active
         self.emit("active", active)
         if active:
             self._cancel_idle_hibernate()
@@ -585,6 +587,10 @@ class MainWindow(Adw.ApplicationWindow):
             self.refresh()
 
     def refresh(self):
+        if not getattr(self, "_window_active", True) and not (
+            self.workers["chat"].is_running or self.connecting or self.testing
+        ):
+            return True
         if self.active_view == "click":
             self.backend = detect_click_backend()
             self.publish()
@@ -756,8 +762,15 @@ class MainWindow(Adw.ApplicationWindow):
         return True
 
     def publish(self):
-        state = status(self.workers["chat"], self.workers["click"], self.drop)
         self.was_busy = self.busy()
+        if not (
+            getattr(self, "ready", False)
+            and not getattr(self, "closing", False)
+            and not getattr(self, "hibernated", False)
+            and getattr(self, "web", None) is not None
+        ):
+            return
+        state = status(self.workers["chat"], self.workers["click"], self.drop)
         state.update(channel=self.channel, backend=asdict(self.backend), ipc=bool(self.ipc),
                      testing=self.testing, connecting=False if self.connecting == "poll" else self.connecting, busy=self.was_busy)
         now = time.monotonic()

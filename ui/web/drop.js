@@ -4,6 +4,7 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
   const byId = id => document.getElementById(id);
   let lastSnap = null;
   let dirty = false;
+  let renderedShared, renderedReceived, renderedNotes, renderedPending, renderedApproved, renderedIps, renderedQr;
 
   function fmtSize(bytes) {
     if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB";
@@ -219,8 +220,18 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
     byId("dropPinRow").hidden = !s.require_pin || !s.pin_code;
     byId("dropPinCode").textContent = s.require_pin ? s.pin_code || "" : "";
     byId("dropClientLists").hidden = !s.approve_clients;
-    renderClients("dropPendingList", s.pending_clients || [], true);
-    renderClients("dropApprovedList", s.approved_clients || [], false);
+    const pending = s.pending_clients || [];
+    const approved = s.approved_clients || [];
+    const pendingSig = JSON.stringify(pending);
+    const approvedSig = JSON.stringify(approved);
+    if (pendingSig !== renderedPending) {
+      renderClients("dropPendingList", pending, true);
+      renderedPending = pendingSig;
+    }
+    if (approvedSig !== renderedApproved) {
+      renderClients("dropApprovedList", approved, false);
+      renderedApproved = approvedSig;
+    }
   }
 
   function render() {
@@ -247,11 +258,17 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
     const qr = byId("dropQr");
     const emptyQr = byId("dropEmptyQr");
     if (running && s.qr_data_url) {
-      qr.src = s.qr_data_url;
+      if (s.qr_data_url !== renderedQr) {
+        qr.src = s.qr_data_url;
+        renderedQr = s.qr_data_url;
+      }
       qr.hidden = false;
       emptyQr.hidden = true;
     } else {
-      qr.removeAttribute("src");
+      if (renderedQr !== "") {
+        qr.removeAttribute("src");
+        renderedQr = "";
+      }
       qr.hidden = true;
       emptyQr.hidden = false;
     }
@@ -259,7 +276,11 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
     const selector = byId("dropIpSelect");
     byId("dropIpLabel").hidden = !running || ips.length < 2;
     if (!byId("dropIpLabel").hidden) {
-      selector.replaceChildren(...ips.map(({ip, iface}) => new Option(iface ? iface + " · " + ip : ip, ip)));
+      const ipsSig = JSON.stringify(ips);
+      if (ipsSig !== renderedIps) {
+        selector.replaceChildren(...ips.map(({ip, iface}) => new Option(iface ? iface + " · " + ip : ip, ip)));
+        renderedIps = ipsSig;
+      }
       selector.value = s.lan_ip;
     }
     byId("dropQrHint").textContent = running
@@ -267,15 +288,30 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
       : I18N.t("dropQrIdleHint");
 
     byId("dropDir").value = s.save_dir || "";
-    byId("dropClear").disabled = !s.received.length && !s.notes.length && !s.clipboard?.text;
+    const shared = s.shared || [];
+    const received = s.received || [];
+    const notes = s.notes || [];
+    byId("dropClear").disabled = !received.length && !notes.length && !s.clipboard?.text;
 
     renderTransfer(s.transfer);
     renderSecurity(s);
-    byId("dropClearShared").disabled = !s.shared.length;
-    renderShared(s.shared);
-    renderReceived(s.received);
+    byId("dropClearShared").disabled = !shared.length;
+    const sharedSig = JSON.stringify(shared);
+    const receivedSig = JSON.stringify(received);
+    const notesSig = JSON.stringify(notes);
+    if (sharedSig !== renderedShared) {
+      renderShared(shared);
+      renderedShared = sharedSig;
+    }
+    if (receivedSig !== renderedReceived) {
+      renderReceived(received);
+      renderedReceived = receivedSig;
+    }
     renderClipboard(s.clipboard, s.auto_copy_clipboard);
-    renderNotes(s.notes);
+    if (notesSig !== renderedNotes) {
+      renderNotes(notes);
+      renderedNotes = notesSig;
+    }
   }
 
   byId("dropToggle").onclick = () => send("drop_toggle");
@@ -333,6 +369,11 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
     flush();
   }
 
+  function refreshI18n() {
+    renderedShared = renderedReceived = renderedNotes = renderedPending = renderedApproved = renderedIps = undefined;
+    refresh();
+  }
+
   refresh();
-  return {receive, receiveTransfer, refreshI18n: refresh, flush};
+  return {receive, receiveTransfer, refreshI18n, flush};
 }

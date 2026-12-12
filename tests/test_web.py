@@ -943,6 +943,7 @@ class LowMemoryWindowTests(unittest.TestCase):
 
     def test_publish_deduplicates_delivered_state(self):
         from core.autoclick import ClickBackendInfo
+        from core.ipc import status as real_status
         from ui.window import MainWindow
 
         win = MainWindow.__new__(MainWindow)
@@ -956,8 +957,13 @@ class LowMemoryWindowTests(unittest.TestCase):
         win.drop.server.received_files = win.drop.server.shared_files = []
         win.web = Mock()
         win.ready = False
-        win.publish()
-        win.ready = True
+        with patch("ui.window.status", wraps=real_status) as mocked_status:
+            win.publish()
+            win.ready = True
+            win.hibernated = True
+            win.publish()
+            mocked_status.assert_not_called()
+        win.hibernated = False
         win.publish()
         win.publish()
         win.web.evaluate_javascript.assert_called_once()
@@ -1007,6 +1013,15 @@ class LowMemoryWindowTests(unittest.TestCase):
             win.refresh()
             self.assertEqual(win.connect_cdp.call_count, 2)
             self.assertEqual(detect.call_count, 2)
+            win._window_active = False
+            win.active_view = "click"
+            win.refresh()
+            self.assertEqual(detect.call_count, 2)
+            self.assertEqual(win.connect_cdp.call_count, 2)
+            win.workers["chat"].is_running = True
+            win.active_view = "chat"
+            win.refresh()
+            self.assertEqual(win.connect_cdp.call_count, 3)
 
     def test_unfocused_hibernation_and_refocus(self):
         from ui.window import IDLE_HIBERNATE_SECONDS, MainWindow
@@ -1144,7 +1159,7 @@ class LowMemoryWindowTests(unittest.TestCase):
 
         core_probe = (
             "import json, sys, core.vesktop_cdp, core.gdrive_pdf, core.local_drop, "
-            "core.media_studio, core.screen_ocr, core.clipboard_vault;"
+            "core.media_studio, core.screen_ocr, core.clipboard_vault, core.niri_hub;"
             "heavy = [m for m in ('PIL', 'playwright', 'websockets', 'asyncio', 'zipfile') if m in sys.modules];"
             "print(json.dumps(heavy))"
         )

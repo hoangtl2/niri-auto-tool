@@ -15,8 +15,17 @@ function createMediaStudio(send, navigate, isVisible) {
     mediaToDrop: "media_send_to_drop", mediaToStudio: "media_send_to_studio",
   };
 
+  const formatters = new Map();
   function number(value, options = {}) {
-    return new Intl.NumberFormat(I18N.getLang(), {maximumFractionDigits: 2, ...options}).format(value);
+    const lang = I18N.getLang();
+    const digits = options.maximumFractionDigits ?? 2;
+    const key = `${lang}|${options.style || ""}|${options.unit || ""}|${digits}`;
+    let fmt = formatters.get(key);
+    if (!fmt) {
+      fmt = new Intl.NumberFormat(lang, {maximumFractionDigits: digits, ...options});
+      formatters.set(key, fmt);
+    }
+    return fmt.format(value);
   }
 
   function savings(percent) {

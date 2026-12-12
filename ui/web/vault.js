@@ -26,8 +26,14 @@ function createClipboardVault(send, navigate, isVisible) {
     return terms.every(term => haystack.includes(term));
   }
 
+  let fmtLang = "", fmt = null;
   function formatNumber(n) {
-    return new Intl.NumberFormat(I18N.getLang()).format(n);
+    const lang = I18N.getLang();
+    if (!fmt || fmtLang !== lang) {
+      fmt = new Intl.NumberFormat(lang);
+      fmtLang = lang;
+    }
+    return fmt.format(n);
   }
 
   function makeButton(i18nKey, onClick, extraClass = "") {

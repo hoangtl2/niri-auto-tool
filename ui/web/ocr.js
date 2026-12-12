@@ -27,8 +27,14 @@ function createScreenOcr(send, navigate, isVisible) {
     return item.capture ? I18N.t(captureLabels[item.capture]) : item.name;
   }
 
+  let fmtLang = "", fmt = null;
   function number(value) {
-    return new Intl.NumberFormat(I18N.getLang()).format(value);
+    const lang = I18N.getLang();
+    if (!fmt || fmtLang !== lang) {
+      fmt = new Intl.NumberFormat(lang);
+      fmtLang = lang;
+    }
+    return fmt.format(value);
   }
 
   function renderCount() {
