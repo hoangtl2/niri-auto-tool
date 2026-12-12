@@ -602,6 +602,13 @@ assert.equal(stopMotionCalls, 2);
         self.assertIn("var(--indicator-shadow)", rule((".dock-indicator",)))
         self.assertIn(".vault-composer-row, .niri-macro-row, .ocr-options { grid-template-columns: 1fr; }", css)
         self.assertIn("rgba(24, 35, 28,", rule(('body[data-theme="4"] dialog::backdrop',)))
+        self.assertIn("var(--specular)", rule(("dialog", "output")))
+        toast_rule = rule(("output",))
+        self.assertIn("backdrop-filter: blur(16px);", toast_rule)
+        toast_disabled = rule(("body.solid output", "body.window-blurred output"))
+        self.assertIn("backdrop-filter: none;", toast_disabled)
+        self.assertIn("border: 1px solid var(--border);", rule((".preview-stage",)))
+        self.assertIn("transition:", rule((".preview-chip",)))
 
         reduced_motion = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]
         reduced = rule(("*", "*::before", "*::after", "*::backdrop"), reduced_motion)
