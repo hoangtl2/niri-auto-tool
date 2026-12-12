@@ -1321,3 +1321,43 @@ class LowMemoryWindowTests(unittest.TestCase):
         for probe in (core_probe, ui_probe):
             out = subprocess.check_output([sys.executable, "-c", probe], text=True)
             self.assertEqual(json.loads(out), [])
+
+    def test_handle_returns_false_and_shutdown_stops_ipc_before_controllers(self):
+        from ui.window import MainWindow
+
+        order = []
+        win = MainWindow.__new__(MainWindow)
+        win.closing = True
+        self.assertIs(win.handle({"action": "clear"}), False)
+
+        win.closing = False
+        win.logs = []
+        win.publish = Mock()
+        win.emit = Mock()
+        win.studio = Mock(handle=Mock())
+        self.assertIs(win.handle({"action": "pdf_sync"}), False)
+        win.studio.handle.assert_called_once_with({"action": "pdf_sync"})
+        self.assertIs(win.handle({"action": "clear"}), False)
+        win.publish.assert_called_once()
+
+        win.timer = win.poll = win.pending = win._idle_hibernate = 0
+        win.web = None
+        win._web_signals = ()
+        win.save = Mock(side_effect=lambda: order.append("save"))
+        win.ipc = Mock(stop=Mock(side_effect=lambda: order.append("ipc")))
+        win.studio = Mock(cleanup=Mock(side_effect=lambda: order.append("studio")))
+        win.media = Mock(cleanup=Mock(side_effect=lambda: order.append("media")))
+        win.ocr = Mock(cleanup=Mock(side_effect=lambda: order.append("ocr")))
+        win.vault = Mock(cleanup=Mock(side_effect=lambda: order.append("vault")))
+        win.niri_hub = Mock(cleanup=Mock(side_effect=lambda: order.append("niri_hub")))
+        win.drive = Mock(stop=Mock(side_effect=lambda: order.append("drive")))
+        win.drop = Mock(stop=Mock(side_effect=lambda: order.append("drop")))
+        win.workers = {"chat": Mock(stop=Mock(side_effect=lambda: order.append("worker")))}
+
+        win.shutdown()
+        self.assertTrue(win.closing)
+        self.assertIsNone(win.ipc)
+        self.assertEqual(order[0], "ipc")
+        self.assertEqual(order[-1], "save")
+        self.assertLess(order.index("ipc"), order.index("studio"))
+        self.assertLess(order.index("ipc"), order.index("drop"))

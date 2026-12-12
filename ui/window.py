@@ -302,7 +302,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def handle(self, raw):
         if self.closing:
-            return
+            return False
         try:
             data = raw if isinstance(raw, dict) else json.loads(raw)
             action = data["action"]
@@ -340,22 +340,22 @@ class MainWindow(Adw.ApplicationWindow):
                 self.refresh()
             elif action.startswith("pdf_"):
                 self.studio.handle(data)
-                return
+                return False
             elif action.startswith("drop_"):
                 self.drop.handle(data)
-                return
+                return False
             elif action.startswith("media_"):
                 self.media.handle(data)
-                return
+                return False
             elif action.startswith("ocr_"):
                 self.ocr.handle(data)
-                return
+                return False
             elif action.startswith("vault_"):
                 self.vault.handle(data)
-                return
+                return False
             elif action.startswith("niri_"):
                 self.niri_hub.handle(data)
-                return
+                return False
             elif action in ("drive", "cancel", "identify", "open", "paste"):
                 self.drive_action(data)
             elif action == "rule":
@@ -371,7 +371,7 @@ class MainWindow(Adw.ApplicationWindow):
                     else:
                         sample = "\n".join(lines)
                     self.emit("preview", [rid, preview(sample)])
-                return
+                return False
             elif action == "edit":
                 edit(self.cfg, data["section"], data["key"], data["value"], data.get("id"))
                 if data["section"] == "media":
@@ -412,7 +412,7 @@ class MainWindow(Adw.ApplicationWindow):
                 self.backend = detect_click_backend()
             elif action == "list_niri_windows":
                 self.scan_niri_windows()
-                return
+                return False
             elif action == "clear":
                 self.logs.clear()
                 self.emit("history", [])
@@ -445,6 +445,7 @@ class MainWindow(Adw.ApplicationWindow):
         except Exception as exc:
             self.log(str(exc), True)
             self.publish()
+        return False
 
     def scan_niri_windows(self):
         def deliver(windows):
@@ -824,7 +825,7 @@ class MainWindow(Adw.ApplicationWindow):
             if not result.set_running_or_notify_cancel():
                 return False
             try:
-                if self.ipc is None:
+                if self.closing or self.ipc is None:
                     raise RuntimeError("Window closed")
                 if command == "toggle-chat":
                     self.toggle("chat")
@@ -864,6 +865,9 @@ class MainWindow(Adw.ApplicationWindow):
         if self.closing:
             return
         self.closing = True
+        if self.ipc:
+            self.ipc.stop()
+            self.ipc = None
         self.studio.cleanup()
         self.media.cleanup()
         self.ocr.cleanup()
@@ -877,9 +881,6 @@ class MainWindow(Adw.ApplicationWindow):
         self.timer = self.poll = self.pending = 0
         for worker in self.workers.values():
             worker.stop()
-        if self.ipc:
-            self.ipc.stop()
-            self.ipc = None
         for obj, handler_id in self._web_signals:
             try:
                 obj.disconnect(handler_id)
