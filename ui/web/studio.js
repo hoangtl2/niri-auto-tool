@@ -14,6 +14,18 @@ function parseStudioRange(text, count) {
 
 function createStudio(send, navigate) {
   const byId = id => document.getElementById(id);
+  const setText = (el, text) => {
+    const next = String(text);
+    if (el && el.textContent !== next) el.textContent = next;
+  };
+  const setHidden = (el, hidden) => {
+    const next = Boolean(hidden);
+    if (el && el.hidden !== next) el.hidden = next;
+  };
+  const setDisabled = (el, disabled) => {
+    const next = Boolean(disabled);
+    if (el && el.disabled !== next) el.disabled = next;
+  };
   const grid = byId("pageGrid");
   const pdfPassword = byId("pdfPassword");
   const togglePdfPassword = byId("togglePdfPassword");
@@ -53,41 +65,45 @@ function createStudio(send, navigate) {
   function summary() {
     const selected = pages.filter(p => p.selected).length;
     grid.classList.toggle("selecting", selected > 0);
-    byId("studioToolbar").hidden = !pages.length;
-    byId("studioToolbar").disabled = busy;
-    byId("undoPages").disabled = busy || !undoStack.length;
-    byId("redoPages").disabled = busy || !redoStack.length;
-    byId("emptyHistory").hidden = !!pages.length || !(undoStack.length || redoStack.length);
-    byId("emptyUndo").disabled = busy || !undoStack.length;
-    byId("emptyRedo").disabled = busy || !redoStack.length;
-    byId("reversePages").disabled = pages.length < 2;
+    setHidden(byId("studioToolbar"), !pages.length);
+    setDisabled(byId("studioToolbar"), busy);
+    setDisabled(byId("undoPages"), busy || !undoStack.length);
+    setDisabled(byId("redoPages"), busy || !redoStack.length);
+    setHidden(byId("emptyHistory"), !!pages.length || !(undoStack.length || redoStack.length));
+    setDisabled(byId("emptyUndo"), busy || !undoStack.length);
+    setDisabled(byId("emptyRedo"), busy || !redoStack.length);
+    setDisabled(byId("reversePages"), pages.length < 2);
     for (const id of ["rotateSelectedLeft", "rotateSelectedRight", "deleteSelected"])
-      byId(id).disabled = !selected;
+      setDisabled(byId(id), !selected);
     const pdf = pages.filter(p => p.kind === "pdf").length;
     const img = pages.filter(p => p.kind === "image").length;
     const blank = pages.filter(p => p.kind === "blank").length;
-    byId("pageCount").textContent = pages.length;
-    byId("pageSummary").textContent = I18N.t("pageSummary", {pdf, img, blank});
-    byId("selection").textContent = selected ? I18N.t("exportSelected", {n: selected}) : I18N.t("exportAll");
-    byId("selectAll").textContent = I18N.t(selected ? "deselectAll" : "selectAll");
-    byId("dropPages").hidden = !!pages.length;
+    setText(byId("pageCount"), pages.length);
+    setText(byId("pageSummary"), I18N.t("pageSummary", {pdf, img, blank}));
+    setText(byId("selection"), selected ? I18N.t("exportSelected", {n: selected}) : I18N.t("exportAll"));
+    setText(byId("selectAll"), I18N.t(selected ? "deselectAll" : "selectAll"));
+    setHidden(byId("dropPages"), !!pages.length);
     for (const id of ["selectAll", "clearPages", "makePdf", "makeImages"])
-      byId(id).disabled = busy || !pages.length;
-    byId("pickPages").disabled = byId("dropPages").disabled = byId("addBlankPage").disabled = busy;
-    grid.inert = byId("exportSettings").inert = busy;
-    pdfPassword.disabled = togglePdfPassword.disabled = byId("pickUnlockPdf").disabled = unlockPassword.disabled = busy;
+      setDisabled(byId(id), busy || !pages.length);
+    for (const id of ["pickPages", "dropPages", "addBlankPage"]) setDisabled(byId(id), busy);
+    for (const el of [grid, byId("exportSettings")]) {
+      if (el && el.inert !== busy) el.inert = busy;
+    }
+    for (const el of [pdfPassword, togglePdfPassword, byId("pickUnlockPdf"), unlockPassword])
+      setDisabled(el, busy);
     updateUnlockButton();
   }
 
   function updateUnlockButton() {
-    unlockRun.disabled = busy || !unlockSource || !unlockPassword.value;
+    setDisabled(unlockRun, busy || !unlockSource || !unlockPassword.value);
   }
 
   function renderPasswordControls() {
-    togglePdfPassword.textContent = I18N.t(pdfPassword.type === "text" ? "hidePassword" : "showPassword");
+    setText(togglePdfPassword, I18N.t(pdfPassword.type === "text" ? "hidePassword" : "showPassword"));
     const fileName = byId("unlockPdfName");
-    fileName.textContent = unlockSource?.name || I18N.t("unlockNoFile");
-    fileName.title = unlockSource?.name || "";
+    const title = unlockSource?.name || "";
+    setText(fileName, title || I18N.t("unlockNoFile"));
+    if (fileName && fileName.title !== title) fileName.title = title;
     updateUnlockButton();
   }
 

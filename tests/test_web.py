@@ -657,6 +657,95 @@ assert.equal(stopMotionCalls, 2);
         ))
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_studio_and_stats_dom_write_guards(self):
+        web = Path(__file__).resolve().parents[1] / "ui" / "web"
+        app = (web / "app.js").read_text()
+        stats_code = app[app.index("let lastStatsSignature ="):app.index("function logs()")]
+        code = (web / "studio.js").read_text() + "\n" + stats_code + """
+const assert = require("node:assert/strict");
+let lang = "en";
+const I18N = {t: (key, vars) => `${lang}:${key}:${JSON.stringify(vars || {})}`, getLang: () => lang};
+const elements = new Map();
+function makeEl() {
+  return {
+    nodes: new Map(), dataset: {}, style: {},
+    classList: {toggle() {}},
+    querySelector(key) {
+      if (!this.nodes.has(key)) this.nodes.set(key, makeEl());
+      return this.nodes.get(key);
+    },
+    querySelectorAll() { return []; },
+    insertBefore() {}, replaceChildren() {}, remove() {}, setAttribute() {}, removeAttribute() {},
+    getBoundingClientRect() { return {top: 0, left: 0, width: 100, height: 100}; },
+  };
+}
+function getEl(id) {
+  if (!elements.has(id)) elements.set(id, makeEl());
+  return elements.get(id);
+}
+const document = {
+  getElementById: getEl,
+  querySelectorAll: () => [],
+  createElement: makeEl,
+  getAnimations: () => [],
+};
+const matchMedia = () => ({matches: true});
+getEl("pageTemplate").content = {firstElementChild: {cloneNode: makeEl}};
+
+const studio = createStudio(() => {}, () => {});
+function countWrites(el, prop) {
+  let count = 0, current = el[prop];
+  Object.defineProperty(el, prop, {
+    get() { return current; },
+    set(v) { count++; current = v; },
+  });
+  return () => count;
+}
+const pageCountWrites = countWrites(getEl("pageCount"), "textContent");
+const dropHiddenWrites = countWrites(getEl("dropPages"), "hidden");
+const makePdfDisabledWrites = countWrites(getEl("makePdf"), "disabled");
+const unlockNameWrites = countWrites(getEl("unlockPdfName"), "textContent");
+
+studio.refreshI18n();
+assert.equal(pageCountWrites(), 0);
+assert.equal(dropHiddenWrites(), 0);
+assert.equal(makePdfDisabledWrites(), 0);
+assert.equal(unlockNameWrites(), 0);
+
+studio.receive("append", [{id: "p1", label: "Page 1"}]);
+assert.equal(pageCountWrites(), 1);
+assert.equal(dropHiddenWrites(), 1);
+assert.equal(makePdfDisabledWrites(), 1);
+studio.refreshI18n();
+assert.equal(pageCountWrites(), 1);
+assert.equal(dropHiddenWrites(), 1);
+assert.equal(makePdfDisabledWrites(), 1);
+assert.equal(unlockNameWrites(), 0);
+
+const statsEl = {rebuilds: 0, replaceChildren() { this.rebuilds++; }};
+const $ = selector => { assert.equal(selector, "#stats"); return statsEl; };
+const model = {active: "Default", click: {interval_ms: 100}};
+const countActiveRules = s => s.activeRules;
+const driveStateLabel = d => d.state;
+const state = {
+  activeRules: 1, channel: "#general",
+  chat: {count: 3}, click: {count: 9},
+  gdrive: {state: "Idle"}, drop: {running: false, received: 0}, ipc: true,
+};
+renderStats(state);
+assert.equal(statsEl.rebuilds, 1);
+renderStats({...state, chat: {count: 3}});
+assert.equal(statsEl.rebuilds, 1);
+state.chat.count = 4;
+renderStats(state);
+assert.equal(statsEl.rebuilds, 2);
+lang = "vi";
+renderStats(state);
+assert.equal(statsEl.rebuilds, 3);
+"""
+        subprocess.run(["node", "-"], input=code, text=True, check=True)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_ocr_defers_render_preserves_edits_and_sends_actions(self):
         web = Path(__file__).resolve().parents[1] / "ui" / "web"
         ocr_source = (web / "ocr.js").read_text()

@@ -169,7 +169,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 34.2 Return `False` from `LocalDropController._on_server_event`, guard `push_state` on closing & cancel open file dialogs on `stop()`
 
 ## Round 35 — Studio & Core UI Zero-Churn DOM Write Guards
-- [ ] 35.1 Guard redundant DOM writes in `ui/web/studio.js` `summary()` / `renderPasswordControls()` and `ui/web/app.js` `renderStats()`
+- [x] DONE 35.1 Guard redundant DOM writes in `ui/web/studio.js` `summary()` / `renderPasswordControls()` and `ui/web/app.js` `renderStats()`
 
 ## Round 36 — Liquid Glass Input, Switch & Scrollbar Contrast Polish
 - [ ] 36.1 Refine custom switches, inputs, disabled states & Matcha Light contrast in `ui/web/style.css`

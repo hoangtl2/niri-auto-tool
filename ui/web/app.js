@@ -3,6 +3,8 @@ const $ = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
 const setText = (el, val) => { if (el.textContent !== val) el.textContent = val; };
 const setClass = (el, cls) => { if (el.className !== cls) el.className = cls; };
+const setHidden = (el, hidden) => { const next = Boolean(hidden); if (el.hidden !== next) el.hidden = next; };
+const setDisabled = (el, disabled) => { const next = Boolean(disabled); if (el.disabled !== next) el.disabled = next; };
 const heroEls = new Map();
 const send = (action, data = {}) =>
   window.webkit.messageHandlers.niriBridge.postMessage(JSON.stringify({action, ...data}));
@@ -975,29 +977,35 @@ function render(s) {
   if (chatChanged && cmdPalette.open) renderPalette();
   renderDrivePill(s.gdrive);
   const locked = s.busy || !!s.connecting;
-  for (const b of all("#profiles button,#add,#rename,#delete")) b.disabled = locked;
-  $("#delete").disabled = locked || model.names.length === 1;
+  for (const b of all("#profiles button,#add,#rename,#delete")) setDisabled(b, locked);
+  setDisabled($("#delete"), locked || model.names.length === 1);
   if ($("#presetMenu").open) renderStats(s);
 
   if (current === "chat") {
-    $("#cdp").textContent = I18N.t(s.channel ? "cdpOnline" : "cdpOffline");
-    $("#channel").textContent = $("#channel").title = s.channel || I18N.t("notConnected");
-    $("#channel").classList.toggle("ok", !!s.channel);
+    const channelText = s.channel || I18N.t("notConnected");
+    const channelEl = $("#channel");
+    setText($("#cdp"), I18N.t(s.channel ? "cdpOnline" : "cdpOffline"));
+    setText(channelEl, channelText);
+    if (channelEl.title !== channelText) channelEl.title = channelText;
+    channelEl.classList.toggle("ok", !!s.channel);
     $("#cdp").classList.toggle("ok", !!s.channel);
-    $("#restart").disabled = s.chat.running || !!s.connecting || s.testing;
-    $("#restart").textContent = I18N.t(s.connecting === "restart" ? "restartingCdp" : "restartCdp");
-    $("#check").disabled = !!s.connecting || s.testing;
-    $("#check").textContent = I18N.t(s.connecting === "check" ? "checkingCdp" : "checkCdp");
+    const restartBtn = $("#restart");
+    setDisabled(restartBtn, s.chat.running || !!s.connecting || s.testing);
+    setText(restartBtn, I18N.t(s.connecting === "restart" ? "restartingCdp" : "restartCdp"));
+    const checkBtn = $("#check");
+    setDisabled(checkBtn, !!s.connecting || s.testing);
+    setText(checkBtn, I18N.t(s.connecting === "check" ? "checkingCdp" : "checkCdp"));
     renderHero("chat", s.chat);
     renderChannelLock(s);
     renderRules(s);
     renderGuard(s);
   } else if (current === "click") {
     const backend = s.backend;
-    $("#backend").textContent = backend.available ? backend.backend : I18N.t("clickOffline");
-    $("#backend").classList.toggle("ok", backend.available);
-    $("#detail").textContent = backendText(backend);
-    $("#setup").hidden = backend.available;
+    const backendEl = $("#backend");
+    setText(backendEl, backend.available ? backend.backend : I18N.t("clickOffline"));
+    backendEl.classList.toggle("ok", backend.available);
+    setText($("#detail"), backendText(backend));
+    setHidden($("#setup"), backend.available);
     renderHero("click", s.click);
   } else if (current === "drive") {
     renderDrive(s.gdrive);
@@ -1006,6 +1014,7 @@ function render(s) {
 $("#presetMenu").addEventListener("toggle", () => {
   if ($("#presetMenu").open && lastState) renderStats(lastState);
 });
+let lastStatsSignature = "";
 function renderStats(s) {
   const stats = [
     [I18N.t("statProfile"), model.active],
@@ -1018,6 +1027,9 @@ function renderStats(s) {
     [I18N.t("statDrop"), s.drop && s.drop.running ? I18N.t("dropHeaderPill", {n: s.drop.received || 0}) : I18N.t("stateIdle")],
     [I18N.t("statIpc"), I18N.t(s.ipc ? "ipcActive" : "ipcOffline")],
   ];
+  const signature = stats.map(([label, value]) => `${label}\0${value}`).join("\x01");
+  if (signature === lastStatsSignature) return;
+  lastStatsSignature = signature;
   $("#stats").replaceChildren(...stats.flatMap(([label, value]) => {
     const dt = document.createElement("dt"), dd = document.createElement("dd");
     dt.textContent = label;
