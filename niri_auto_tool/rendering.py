@@ -19,13 +19,21 @@ def renderer():
         gi.require_version("Gsk", "4.0")
         from gi.repository import Gsk
         set_cairo = hasattr(Gsk, "CairoRenderer")
-    if set_cairo:
-        os.environ["GSK_RENDERER"] = "cairo"
+    software = not any(key in os.environ for key in (
+        "WEBKIT_DISABLE_COMPOSITING_MODE", "WEBKIT_FORCE_COMPOSITING_MODE",
+        "WEBKIT_DISABLE_DMABUF_RENDERER",
+    ))
+    # GDK can initialize both graphics APIs even with a Cairo surface.
+    # Only opt out when we own both rendering choices.
+    disable_gpu = set_cairo and software and "GDK_DISABLE" not in os.environ
     try:
-        yield not any(key in os.environ for key in (
-            "WEBKIT_DISABLE_COMPOSITING_MODE", "WEBKIT_FORCE_COMPOSITING_MODE",
-            "WEBKIT_DISABLE_DMABUF_RENDERER",
-        ))
+        if set_cairo:
+            os.environ["GSK_RENDERER"] = "cairo"
+        if disable_gpu:
+            os.environ["GDK_DISABLE"] = "gl:vulkan"
+        yield software
     finally:
+        if disable_gpu:
+            os.environ.pop("GDK_DISABLE", None)
         if set_cairo:
             os.environ.pop("GSK_RENDERER", None)

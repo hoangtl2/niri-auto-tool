@@ -66,7 +66,7 @@ def check(home, output, natural):
         print(actual, policy.value_nick, win.get_width(), win.get_height())
         if os.getenv("NIRI_AUTO_RENDERER") == "low-memory":
             if (actual != "GskCairoRenderer" or policy != WebKit.HardwareAccelerationPolicy.NEVER
-                    or "GSK_RENDERER" in os.environ):
+                    or "GSK_RENDERER" in os.environ or "GDK_DISABLE" in os.environ):
                 raise AssertionError("renderer policy or environment restoration")
         for theme in range(5):
             js(f"""document.querySelector('[data-theme-pick="{theme}"]').click()""")

@@ -190,3 +190,24 @@ is a single diagnostic cycle. Tree PSS was 167.6, 167.2 and 167.1 MiB
 after 3, 12 and 30 s respectively. At 30 s the main process accounted for
 144.6 MiB and the network process for 21.6 MiB. Web content was gone.
 The app did not meet the sleep target in this diagnostic.
+
+### A2 follow-up to the sleep gap
+
+GTK still initialized graphics resources on Cairo. In a separate five-run
+alternating comparison at 02df836, `--mode full --renderers cairo-never cairo-software`
+isolates disabling GL and Vulkan in GDK alongside Cairo and WebKit NEVER.
+
+| Median | Cairo + NEVER | Also GDK_DISABLE=gl:vulkan |
+|---|---:|---:|
+| Startup / idle PSS MiB | 249.7 / 252.3 | 212.3 / 215.0 |
+| Sleep PSS MiB at 3 s | 167.9 | 130.6 |
+| Active / idle CPU % | 19.92 / 2.19 | 19.91 / 1.99 |
+| Interactive / wake ms | 941.5 / 518.1 | 921.6 / 511.1 |
+| Tab p95 ms | 57.17 | 57.97 |
+
+Sleep PSS fell a further 22.2% with 1.4% higher tab p95. The low-memory
+launcher now takes that path only when it owns both graphics choices and
+GDK_DISABLE is unset. The ten theme comparisons against system rendering
+retained their alpha ranges and maximum channel mean error under 0.081.
+This is an opt-in software rendering tradeoff. Dynamic graphics behavior
+on native Niri remains unqualified.

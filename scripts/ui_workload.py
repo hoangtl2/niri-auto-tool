@@ -25,7 +25,7 @@ def run(root, renderer, mode):
         return evaluate(web, script, *args)
 
     WebKit.WebView.evaluate_javascript = measured
-    if renderer.endswith("never"):
+    if renderer.endswith("never") or renderer == "cairo-software":
         build = window.build_low_memory_webview
 
         def software(*args, **kwargs):

@@ -11,7 +11,7 @@ import time
 
 from benchmark import HERE, Tree, compare, environment, schedule, stats, summarize, usage
 
-RENDERERS = ("default", "cairo", "gl", "vulkan", "never", "cairo-never")
+RENDERERS = ("default", "cairo", "gl", "vulkan", "never", "cairo-never", "cairo-software")
 
 
 @contextmanager
@@ -57,6 +57,8 @@ def observe(home, root, renderer, mode):
     with display(home) as env:
         if renderer not in ("default", "never"):
             env["GSK_RENDERER"] = renderer.split("-")[0]
+        if renderer == "cairo-software":
+            env["GDK_DISABLE"] = "gl:vulkan"
         cmd = [sys.executable, str(HERE / "ui_workload.py"), str(root), renderer, mode]
         start = time.monotonic()
         points = {}

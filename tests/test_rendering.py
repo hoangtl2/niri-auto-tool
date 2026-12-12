@@ -18,7 +18,18 @@ class RenderingTests(unittest.TestCase):
             with renderer() as software:
                 self.assertTrue(software)
                 self.assertEqual(os.environ["GSK_RENDERER"], "cairo")
+                self.assertEqual(os.environ["GDK_DISABLE"], "gl:vulkan")
             self.assertNotIn("GSK_RENDERER", os.environ)
+            self.assertNotIn("GDK_DISABLE", os.environ)
+
+    def test_explicit_graphics_configuration_is_preserved(self):
+        env = {"NIRI_AUTO_RENDERER": "low-memory", "GDK_DISABLE": "dmabuf"}
+        with patch.dict(os.environ, env, clear=True), renderer():
+            self.assertEqual(os.environ["GDK_DISABLE"], "dmabuf")
+        env = {"NIRI_AUTO_RENDERER": "low-memory", "WEBKIT_FORCE_COMPOSITING_MODE": "1"}
+        with patch.dict(os.environ, env, clear=True), renderer() as software:
+            self.assertFalse(software)
+            self.assertNotIn("GDK_DISABLE", os.environ)
 
     def test_missing_cairo_uses_gtk_default(self):
         with (patch.dict(os.environ, {"NIRI_AUTO_RENDERER": "low-memory"}, clear=True),
