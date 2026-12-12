@@ -636,6 +636,13 @@ assert.equal(stopMotionCalls, 2);
                          ".glass-pill", "#profiles button", ".icon-btn"):
             self.assertIn("transition:", rule((selector,)))
         self.assertIn("box-shadow: inset 0 1px 0 var(--specular);", rule((".drop-thumb",)))
+        self.assertIn("box-shadow: inset 0 1px 0 var(--specular);", rule((".section-bar button",)))
+        self.assertIn("transition:", rule(("input", "textarea")))
+        disabled_inputs = rule(("input:disabled", "textarea:disabled", "select:disabled"))
+        self.assertIn("opacity: 0.5;", disabled_inputs)
+        self.assertIn("cursor: default;", disabled_inputs)
+        self.assertIn("background:", rule(("button:hover:not(:disabled)", "select:hover:not(:disabled)")))
+        self.assertIn("border-color:", rule(("input[type=checkbox]:not(:disabled):hover",)))
 
         reduced_motion = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]
         reduced = rule(("*", "*::before", "*::after", "*::backdrop"), reduced_motion)
