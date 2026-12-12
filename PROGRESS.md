@@ -97,4 +97,17 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 18.1 Unified Liquid Glass border/elevation contrast across dark themes & reduced-motion polish
 
 ## Audit 6 (After Round 18)
-- [ ] A6 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+- [x] DONE A6 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
+
+## Round 19 — Config Atomicity, AutoClick & IPC Reliability Hardening
+- [ ] 19.1 Atomic `0600` config persistence in `core/config.py` + crash-safety tests
+- [ ] 19.2 AutoClick `hold` press guard, `stdin=DEVNULL` on `ydotool` & clean `IPCServer.stop()` thread join
+
+## Round 20 — Frontend Tick Smoothness & Zero-Churn State Diffing
+- [ ] 20.1 Zero-churn DOM updates for `renderDrive`, `renderChannelLock`, and `renderGuard` in `ui/web/app.js`
+
+## Round 21 — Liquid Glass Micro-Interactions & Responsive Edge Polish
+- [ ] 21.1 Narrow-viewport / Niri split-tile layout & focus-ring contrast polish across all 5 themes
+
+## Audit 7 (After Round 21)
+- [ ] A7 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
