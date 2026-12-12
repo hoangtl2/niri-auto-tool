@@ -139,7 +139,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE A9 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update
 
 ## Round 28 — Core Imaging & Subprocess Pipe Hygiene
-- [ ] 28.1 Close alpha channel PIL intermediate in `core/screen_ocr.py` `_flatten_on_white` & guard `_run_command` pipe close
+- [x] DONE 28.1 Close alpha channel PIL intermediate in `core/screen_ocr.py` `_flatten_on_white` & guard `_run_command` pipe close
 - [ ] 28.2 Harden `core/auto_click.py` & `core/vesktop_cdp.py` edge-case timeouts & cleanup
 
 ## Round 29 — Local Drop Zero-JSON Diffing & Thumbnail Memory Hygiene

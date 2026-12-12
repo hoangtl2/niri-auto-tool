@@ -430,6 +430,22 @@ class ScreenOcrFileTests(unittest.TestCase):
             self.assertGreaterEqual(result.getpixel((2, 2)), 240)
             self.assertLessEqual(result.getpixel((60, 40)), 15)
 
+    def test_flatten_on_white_closes_alpha_intermediate(self):
+        from contextlib import closing
+
+        closed_modes = []
+        orig_close = Image.Image.close
+
+        def spy_close(img):
+            closed_modes.append(img.mode)
+            return orig_close(img)
+
+        rgba = Image.new("RGBA", (12, 12), (255, 0, 0, 128))
+        with patch.object(Image.Image, "close", autospec=True, side_effect=spy_close):
+            with closing(rgba), closing(screen_ocr._flatten_on_white(rgba)) as flat:
+                self.assertEqual(flat.mode, "RGB")
+        self.assertIn("L", closed_modes)
+
     def test_preview_is_a_white_backed_jpeg_thumbnail(self):
         source = self.folder / "source.png"
         target = self.folder / "previews" / "thumb.jpg"
@@ -746,6 +762,21 @@ class ScreenOcrWorkerTests(unittest.TestCase):
                 self.join_worker()
         self.assertEqual(processes[0].returncode, -signal.SIGKILL)
         self.assertEqual(self.events[-1], ("cancelled", None))
+
+    def test_run_command_calls_on_process_none_when_pipe_close_raises(self):
+        proc = Mock()
+        proc.communicate.return_value = (b"ok", b"")
+        proc.returncode = 0
+        proc.poll.return_value = 0
+        proc.stdout.close.side_effect = OSError("bad stdout")
+        proc.stderr.close.side_effect = OSError("bad stderr")
+        tracked = []
+        with patch.object(screen_ocr.subprocess, "Popen", return_value=proc):
+            res = screen_ocr._run_command(["tesseract", "--version"], cancel_event=None, on_process=tracked.append)
+        self.assertEqual(res.stdout, b"ok")
+        self.assertEqual(tracked, [proc, None])
+        proc.stdout.close.assert_called_once()
+        proc.stderr.close.assert_called_once()
 
 
 if __name__ == "__main__":

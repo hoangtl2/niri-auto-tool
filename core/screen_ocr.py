@@ -64,7 +64,8 @@ def _flatten_on_white(image):
         rgba = image if image.mode == "RGBA" else image.convert("RGBA")
         try:
             background = Image.new("RGB", rgba.size, "white")
-            background.paste(rgba, mask=rgba.getchannel("A"))
+            with closing(rgba.getchannel("A")) as alpha:
+                background.paste(rgba, mask=alpha)
             return background
         finally:
             if rgba is not image:
@@ -148,11 +149,17 @@ def _run_command(command, *, cancel_event, on_process, stdout=subprocess.PIPE):
             try:
                 process.wait(timeout=1)
             except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-        if process.stdout is not None:
-            process.stdout.close()
-        process.stderr.close()
+                try:
+                    process.kill()
+                    process.wait(timeout=1)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
         if on_process is not None:
             on_process(None)
 
