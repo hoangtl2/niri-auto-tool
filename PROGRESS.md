@@ -107,7 +107,7 @@ NEW_TOOLS_CREATED: 4/4
 - [x] DONE 20.1 Zero-churn DOM updates for `renderDrive`, `renderChannelLock`, and `renderGuard` in `ui/web/app.js`
 
 ## Round 21 — Liquid Glass Micro-Interactions & Responsive Edge Polish
-- [ ] 21.1 Narrow-viewport / Niri split-tile layout & focus-ring contrast polish across all 5 themes
+- [x] DONE 21.1 Narrow-viewport / Niri split-tile layout & focus-ring contrast polish across all 5 themes
 
 ## Audit 7 (After Round 21)
 - [ ] A7 Full audit: RAM/perf check, Liquid Glass UI polish, dead code cleanup, VI/EN i18n check, README & PROGRESS update

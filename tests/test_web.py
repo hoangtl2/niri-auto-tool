@@ -539,6 +539,10 @@ checkFades();
         self.assertIn("transition:", rule((".pill",)))
         for selector in (".drop-url-bar", ".drop-pin-row", ".ocr-preview"):
             self.assertIn("box-shadow: inset 0 1px 0 var(--specular);", rule((selector,)))
+        self.assertIn("--indicator-shadow:", rule((":root",)))
+        self.assertIn("--indicator-shadow:", rule(('body[data-theme="4"]',)))
+        self.assertIn("var(--indicator-shadow)", rule((".dock-indicator",)))
+        self.assertIn(".vault-composer-row, .niri-macro-row, .ocr-options { grid-template-columns: 1fr; }", css)
         self.assertIn("rgba(24, 35, 28,", rule(('body[data-theme="4"] dialog::backdrop',)))
 
         reduced_motion = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]
