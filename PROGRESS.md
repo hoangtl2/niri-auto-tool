@@ -206,10 +206,10 @@ MODE: AUTONOMOUS_PERFORMANCE_ENGINEERING
 TARGET_BRANCH: perf/v2.1-performance-efficiency
 TOTAL_PHASES: 14
 CURRENT_PHASE: 4
-CURRENT_TASK: 4.1
-LAST_COMPLETED_TASK: A2
-LAST_VERIFIED_PUSH: 02df836a6050729b47d91b53d7e2246fa4f65acc
-PENDING_TASKS: 4.1 and remaining unchecked items below
+CURRENT_TASK: 4.2
+LAST_COMPLETED_TASK: 4.1
+LAST_VERIFIED_PUSH: 45d734fc699d01d58985aa0a664495b3e9fb820d
+PENDING_TASKS: 4.2 and remaining unchecked items below
 KNOWN_BLOCKERS: native GPU qualification pending, see PERFORMANCE.md
 ```
 
@@ -230,8 +230,8 @@ Git history and the remote ref take precedence over the last recorded push.
 - [x] 3.1 Preserve drafts, navigation and Studio history across safe suspension. ui/window.py and web modules now wait for in-memory session data. scripts/check_ui.py on both renderers restored Chat timing/JSON/name, selected Studio tab, deleted page, selection, rotation and Undo/Redo. Password veto passed. tests/test_web.py 40 passed + display test skipped locally, Studio Node test passed. Dialogs and unsafe edits keep the WebView alive.
 - [x] 3.2 Verify automatic and explicit transitions, teardown, callbacks and workers. ui controllers skip sleeping snapshots, reject stale callbacks and retire poll/tick sources. scripts/check_ui.py measured 180.71 s natural timer with a scheduled mock, zero sends. Full regression 311/311 plus 3 focused lifecycle tests. scripts/bench_ui.py --mode settle reports 167.1 MiB at 30s with Cairo+NEVER.
 - [x] A2 Rendering and lifecycle audit. Reviewed changes since bd255de. niri_auto_tool/rendering.py skips unused graphics initialization only in opt-in mode. Ten alternating trials reduced sleep PSS 167.9→130.6 MiB. scripts/check_ui.py and tests/test_rendering.py cover graphics settings, alpha, sleep and activation. Weston 315/315, syntax, diff, cancellation, VI/EN and compatibility passed. No new dependency or draft persistence. Physical seat and Niri GPU unverified.
-- [~] 4.1 Shared adaptive memory and CPU budget with cancellation and fairness.
-- [ ] 4.2 Integrate bounded heavy work, previews and worker limits.
+- [x] 4.1 Shared adaptive memory and CPU budget with cancellation and fairness. core/resources.py shares FIFO reservations across tools using CPU count, available RAM, visible cgroup limits and Linux pressure. tests/test_resources.py 5/5 including cancellation, mixed waiters and live changes. Python/JS syntax clean. Estimates are conservative, not hard RSS limits. One large item may proceed alone.
+- [~] 4.2 Integrate bounded heavy work, previews and worker limits.
 - [ ] 5.1 Reduce scan buffers, bound PDF work and verify vector and image quality.
 - [ ] 5.2 Profile large imports, thumbnails, undo and interrupted exports.
 - [ ] A3 Scheduling and PDF audit.
