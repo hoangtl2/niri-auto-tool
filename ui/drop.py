@@ -23,6 +23,7 @@ class LocalDropController:
     def __init__(self, window) -> None:
         self.window = window
         self.auto_copy_clipboard = False
+        self._dialogs = Gio.Cancellable()
         cfg = getattr(window, "cfg", None)
         save_dir = cfg.drop.save_dir if isinstance(cfg, AppConfig) else ""
         self.server = LocalDropServer(
@@ -48,6 +49,8 @@ class LocalDropController:
         self.push_state()
 
     def push_state(self, *, show: bool = False) -> None:
+        if self.window.closing:
+            return
         snap = self.server.snapshot()
         snap["auto_copy_clipboard"] = self.auto_copy_clipboard
         if show:
@@ -55,6 +58,7 @@ class LocalDropController:
         self.window.emit("drop", snap)
 
     def stop(self) -> None:
+        self._dialogs.cancel()
         self.server.stop()
 
     def share_paths(self, paths: list[str], *, switch_tab: bool = True) -> None:
@@ -106,11 +110,13 @@ class LocalDropController:
             start_dir = target if target.is_dir() else target.parent
             if start_dir.is_dir():
                 dialog.set_initial_folder(Gio.File.new_for_path(str(start_dir)))
-            dialog.select_folder(self.window, None, self._picked, True)
+            dialog.select_folder(self.window, self._dialogs, self._picked, True)
         else:
-            dialog.open_multiple(self.window, None, self._picked, False)
+            dialog.open_multiple(self.window, self._dialogs, self._picked, False)
 
     def _picked(self, dialog, result, folder: bool) -> None:
+        if self.window.closing:
+            return
         try:
             if folder:
                 path = dialog.select_folder_finish(result).get_path()
@@ -127,17 +133,18 @@ class LocalDropController:
                 if paths:
                     self.share_paths(paths, switch_tab=False)
         except GLib.Error as exc:
-            if not exc.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
+            if (not exc.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED)
+                    and not exc.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED)):
                 self.window.log(exc.message, True)
         except OSError as exc:
             self.window.log(str(exc), True)
 
-    def _on_server_event(self, event: str, payload: dict) -> None:
+    def _on_server_event(self, event: str, payload: dict) -> bool:
         if self.window.closing:
-            return
+            return False
         if event == "transfer_progress":
             self.window.emit("drop_transfer", payload)
-            return
+            return False
         if event == "client_pending":
             send_desktop_notification(
                 self.window.tr("Local Drop · Yêu cầu kết nối", "Local Drop · Connection Request"),
@@ -177,6 +184,7 @@ class LocalDropController:
             )
         self.push_state()
         self.window.publish()
+        return False
 
     def _paste_and_send(self, clipboard, result):
         if self.window.closing:

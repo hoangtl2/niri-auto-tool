@@ -931,7 +931,7 @@ class NoteActionsTests(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         initial = root / "previous downloads"
         cfg = AppConfig(drop=DropConfig(str(initial)))
-        controller = LocalDropController(Mock(cfg=cfg))
+        controller = LocalDropController(Mock(cfg=cfg, closing=False))
         self.assertEqual(controller.server.save_dir, initial)
 
         directory = root / "new downloads"
@@ -1040,3 +1040,28 @@ class ClipboardActionsTests(unittest.TestCase):
             set_auto(False)
             self.controller._on_server_event("clipboard_sync", phone)
             self.clipboard.set.assert_called_once()
+
+    def test_controller_lifecycle_guards_and_stop_cancels_dialogs(self):
+        from ui.drop import LocalDropController
+
+        win = Mock(closing=False, tr=lambda vi, en: en)
+        controller = LocalDropController(win)
+        self.assertIs(controller._on_server_event("transfer_progress", {"id": "a"}), False)
+        self.assertIs(controller._on_server_event("received_text", {"text": "hi"}), False)
+
+        win.closing = True
+        win.emit.reset_mock()
+        controller.push_state()
+        win.emit.assert_not_called()
+        self.assertIs(controller._on_server_event("received_text", {"text": "ignored"}), False)
+        win.emit.assert_not_called()
+
+        dialog = Mock()
+        controller._picked(dialog, None, folder=True)
+        controller._picked(dialog, None, folder=False)
+        dialog.select_folder_finish.assert_not_called()
+        dialog.open_multiple_finish.assert_not_called()
+
+        self.assertFalse(controller._dialogs.is_cancelled())
+        controller.stop()
+        self.assertTrue(controller._dialogs.is_cancelled())
