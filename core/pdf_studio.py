@@ -147,12 +147,17 @@ def _thumb(data):
     return "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
 
 
+def _check_cancelled(event):
+    if event is not None and event.is_set():
+        raise CancelledError
+
+
 def _notify(emit, current, total):
     if emit:
         emit("progress", dict(current=current, total=total))
 
 
-def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | None = None) -> list[PageItem]:
+def inspect_and_load_files(paths: list[str], *, emit=None, cancel_event=None, thumb_dir: Path | None = None) -> list[PageItem]:
     if not paths:
         raise ValueError("Chọn ít nhất một tệp.")
     items = []
@@ -165,11 +170,12 @@ def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | Non
             return target
 
         for index, raw in enumerate(paths, 1):
+            _check_cancelled(cancel_event)
             path = _source(raw)
             if emit:
                 emit("stage", f"Đang đọc {path.name}…")
             if path.suffix.lower() == ".pdf":
-                with budget.reserve(decoded_mib((180, 180))), TemporaryDirectory(dir=thumb_dir) as tmp:
+                with budget.reserve(decoded_mib((180, 180)), cancel_event), TemporaryDirectory(dir=thumb_dir) as tmp:
                     _run("pdftoppm", "-jpeg", "-jpegopt", "quality=76", "-scale-to", "180",
                          path, Path(tmp) / "preview")
                     thumbs = sorted(Path(tmp).glob("preview-*.jpg"),
@@ -185,7 +191,7 @@ def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | Non
                             thumb.replace(disk_target(item))
                         items.append(item)
             else:
-                with budget.reserve(_image_cost(path)), closing(_image(path)) as img:
+                with budget.reserve(_image_cost(path), cancel_event), closing(_image(path)) as img:
                     img.thumbnail((180, 180))
                     item = PageItem(uuid4().hex, "image", str(path), 1, 0, path.name)
                     if thumb_dir is None:
@@ -196,6 +202,7 @@ def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | Non
                         img.save(disk_target(item), "JPEG", quality=76)
                     items.append(item)
             _notify(emit, index, len(paths))
+            _check_cancelled(cancel_event)
         rollback.pop_all()
     return items
 
@@ -441,7 +448,7 @@ def _publish_directory(folder, base):
 def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="original",
                         compress="none", *, split_every: int = 0, page_numbers: bool = False,
                         watermark: str = "", scan_filter: str = "none", user_password: str = "",
-                        owner_password: str = "", nup: int = 1, emit=None) -> dict:
+                        owner_password: str = "", nup: int = 1, emit=None, cancel_event=None) -> dict:
     user_password = _validate_pdf_password(user_password)
     owner_password = _validate_pdf_password(owner_password)
     _validate(pages)
@@ -465,17 +472,19 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
         finalize = bool(compress != "none" or page_numbers or watermark or scan_filter == "grayscale"
                         or user_password)
         total = sheet_count + chunks * (1 + int(finalize))
+        _check_cancelled(cancel_event)
         if nup == 1:
             clean_scan = scan_filter == "clean_scan"
             extracted = {} if clean_scan else _extract_pages(pages, folder)
             for i, page in enumerate(pages, 1):
+                _check_cancelled(cancel_event)
                 if page.kind == "blank":
                     part = _blank_pdf(folder, i, page.rotation)
                 elif page.kind == "image":
-                    with budget.reserve(_image_cost(page.source_path)):
+                    with budget.reserve(_image_cost(page.source_path), cancel_event):
                         part = _image_pdf(page, folder, i, page_fit, scan_filter)
                 elif clean_scan:
-                    with budget.reserve(page_mib(200, scan_filter)):
+                    with budget.reserve(page_mib(200, scan_filter), cancel_event):
                         part = _clean_scan_pdf_page(page, folder, i)
                 else:
                     part = extracted[page.source_path, page.source_page]
@@ -491,7 +500,7 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
                 sheet = pages[start:start + nup]
                 cost = max(_image_cost(p.source_path) if p.kind == "image" else page_mib(150, scan_filter)
                            for p in sheet)
-                with budget.reserve(cost + decoded_mib(A4_150, 4)):
+                with budget.reserve(cost + decoded_mib(A4_150, 4), cancel_event):
                     parts.append(_nup_pdf(sheet, folder, i, nup, scan_filter))
                 _notify(emit, i, total)
         if emit:
@@ -503,6 +512,7 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
         total_bytes = 0
         done = len(parts)
         for idx, start in enumerate(range(0, len(parts), step), 1):
+            _check_cancelled(cancel_event)
             chunk = parts[start:start + step]
             if split_every and len(chunk) == 1:
                 merged = chunk[0]
@@ -511,6 +521,7 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
                 _run("pdfunite", *chunk, merged)
             done += 1
             _notify(emit, done, total)
+            _check_cancelled(cancel_event)
             if compress != "none" and emit:
                 emit("stage", "Đang nén PDF…")
             result = _finalize_pdf(merged, folder / f"final-{idx}.pdf", compress=compress,
@@ -529,6 +540,7 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
                     result.unlink(missing_ok=True)
                 if len(chunk) > 1:
                     merged.unlink(missing_ok=True)
+        _check_cancelled(cancel_event)
         if split_every:
             published = _publish_directory(split_dir, target.parent / target.stem)
             return dict(dir=str(published), paths=[str(published / name) for name in names],
@@ -542,7 +554,7 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
             return dict(path=str(path), name=path.name, pages=sheet_count, size_mb=round(size/1048576, 2))
 
 
-def unlock_pdf(input_path: str, output_dir: str, password: str, *, emit=None) -> dict:
+def unlock_pdf(input_path: str, output_dir: str, password: str, *, emit=None, cancel_event=None) -> dict:
     source = _source(input_path)
     if source.suffix.lower() != ".pdf":
         raise ValueError("Chọn tệp PDF để gỡ mật khẩu.")
@@ -567,6 +579,7 @@ def unlock_pdf(input_path: str, output_dir: str, password: str, *, emit=None) ->
             count = re.search(rb"^Pages:[ \t]+(\d+)", info, re.MULTILINE)
             if count:
                 pages = int(count[1])
+        _check_cancelled(cancel_event)
         size = dst.stat().st_size
         for path in _candidates(root / f"{source.stem}-unlocked.pdf"):
             try:
@@ -654,14 +667,15 @@ class PdfStudioWorker:
             raise ValueError("PDF Studio đang xử lý.")
         work = self.operations[operation]
         self._cancel.clear()
-        if operation == "images":
-            kwargs["cancel_event"] = self._cancel
+        kwargs["cancel_event"] = self._cancel
 
         def run():
             try:
                 if operation in ("pdf", "images"):
                     self.emit("stage", "Đang xuất trang…")
                 result = work(*args, emit=self.emit, **kwargs)
+            except CancelledError:
+                return  # Cancellation is requested only during shutdown.
             except Exception as exc:
                 self.emit("error", str(exc))
             else:

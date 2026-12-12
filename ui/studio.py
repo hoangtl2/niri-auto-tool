@@ -1,6 +1,5 @@
 """Native PDF Studio file selection, drop handling and worker lifecycle."""
 
-import gc
 import re
 import subprocess
 import threading
@@ -381,7 +380,6 @@ class Studio:
                 self._prune_thumbs()
                 if not self.sources:
                     self.layout.clear()
-                    gc.collect()
             elif action == "pdf_open_path" and self.result:
                 path = Path(self.result.get("path") or self.result["dir"])
                 open_saved(path.parent if data.get("parent") and self.result.get("path") else path)

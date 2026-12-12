@@ -556,6 +556,20 @@ class StudioTests(unittest.TestCase):
             export_pages_to_images(pages, str(self.root), max_workers=3, emit=emit)
         self.assertEqual(set(self.root.iterdir()), before)
 
+    def test_cancel_vector_split_does_not_publish_partial_results(self):
+        cancel = threading.Event()
+        before = set(self.root.iterdir())
+
+        def stop(event, value):
+            if event == "progress" and value["current"] == 3:
+                cancel.set()
+
+        with self.assertRaises(CancelledError):
+            export_pages_to_pdf(self.pages[:2], self.root / "split.pdf", split_every=1,
+                                emit=stop, cancel_event=cancel)
+        self.assertTrue(cancel.is_set())
+        self.assertEqual(set(self.root.iterdir()), before)
+
     def test_cancel_large_image_export_only_submits_a_bounded_window(self):
         cancel = threading.Event()
         output = self.root / "cancel"
