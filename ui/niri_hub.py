@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import threading
+from dataclasses import replace
 from core.niri_ipc import Events
 from pathlib import Path
 
@@ -35,6 +36,7 @@ class NiriHubController:
         self._closed = False
         self._refreshing = False
         self._again = False
+        self._pending_macro = None
         self._events = None
         self._retry = 0
         self.error = ""
@@ -136,6 +138,17 @@ class NiriHubController:
             self.refresh_async()
             return False
         self.snapshot = snap
+        macro, self._pending_macro = self._pending_macro, None
+        if macro is not None and self.store.get_macro(macro.id) == macro:
+            try:
+                result = execute_macro(macro, snapshot=snap)
+            except (KeyError, ValueError, RuntimeError) as exc:
+                self.error = str(exc)
+            else:
+                self.error = ""
+                self.notice({"focused": "niriMacroFocused", "launched": "niriMacroLaunched"}
+                            .get(result.get("action"), "niriMacroDone"))
+                self.refresh_async()
         self.push_state()
         return False
 
@@ -191,12 +204,10 @@ class NiriHubController:
                 macro = self.store.get_macro(str(data.get("id") or ""))
                 if macro is None:
                     return
-                res = execute_macro(macro, snapshot=query_niri_snapshot())
-                notice_key = {
-                    "focused": "niriMacroFocused",
-                    "launched": "niriMacroLaunched",
-                }.get(res.get("action"), "niriMacroDone")
-                self.notice(notice_key)
+                if self._pending_macro is None:
+                    self._pending_macro = replace(macro)
+                    self.refresh_async()
+                return
             else:
                 return
         except (KeyError, ValueError, RuntimeError) as exc:
@@ -209,4 +220,5 @@ class NiriHubController:
 
     def cleanup(self) -> None:
         self._closed = True
+        self._pending_macro = None
         self.watch(False)

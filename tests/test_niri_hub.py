@@ -3,7 +3,7 @@
 import json
 import stat
 import tempfile
-import threading
+import queue
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -219,12 +219,16 @@ class NiriHubControllerTests(unittest.TestCase):
         controller.push_state()
         self.assertEqual(win.emit.call_args.args[0], "niri")
 
-        refreshed = threading.Event()
+        callbacks = queue.Queue()
 
         def deliver(fn, *args):
-            fn(*args)
-            refreshed.set()
+            callbacks.put((fn, args))
             return 1
+
+        def drain():
+            while controller._refreshing:
+                fn, args = callbacks.get(timeout=2)
+                fn(*args)
 
         with (
             patch("ui.niri_hub.GLib.idle_add", side_effect=deliver),
@@ -235,7 +239,7 @@ class NiriHubControllerTests(unittest.TestCase):
             patch("ui.niri_hub.run_niri_action") as act,
         ):
             controller.handle({"action": "niri_refresh"})
-            self.assertTrue(refreshed.wait(2))
+            drain()
             self.assertEqual(controller.snapshot["focused_window_id"], 7)
 
             controller.handle({"action": "niri_focus_window", "id": 7})
@@ -249,6 +253,7 @@ class NiriHubControllerTests(unittest.TestCase):
             macro_id = controller.store.macros[0].id
 
             controller.handle({"action": "niri_run_macro", "id": macro_id})
+            drain()
             macro_workspace.assert_called_once_with("dev")
             macro_window.assert_called_once_with(7)
             win.emit.assert_any_call("niri_notice", "niriMacroFocused")
