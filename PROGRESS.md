@@ -206,10 +206,10 @@ MODE: AUTONOMOUS_PERFORMANCE_ENGINEERING
 TARGET_BRANCH: perf/v2.1-performance-efficiency
 TOTAL_PHASES: 14
 CURRENT_PHASE: 7
-CURRENT_TASK: 7.2
-LAST_COMPLETED_TASK: 7.1
-LAST_VERIFIED_PUSH: 6ed387ea6e600f43132648d31dad0367e4c1f7a7
-PENDING_TASKS: 7.2 and remaining unchecked items below
+CURRENT_TASK: A4
+LAST_COMPLETED_TASK: 7.2
+LAST_VERIFIED_PUSH: 8cf93f3b724e6e6dfc7e54bc509e3337b9f8488f
+PENDING_TASKS: A4 and remaining unchecked items below
 KNOWN_BLOCKERS: native GPU qualification pending, see PERFORMANCE.md
 ```
 
@@ -238,8 +238,8 @@ Git history and the remote ref take precedence over the last recorded push.
 - [x] 6.1 Media decode lifetime, subprocess bounds and quality checks. core/media_studio.py avoids unneeded transpose copies, limits codec reads and reaps helpers. ui/media.py cancels probes on close. 43 tests passed incl. synthetic video/audio, EXIF, alpha, TIFF and cancellation. Three trials per limit hash-identical. Balanced 174.1 MiB, four workers 331.8 MiB.
 - [x] 6.2 OCR capabilities, preprocessing, subprocess and preview lifetime. core/screen_ocr.py and ui/{ocr,window}.py defer discovery, invalidate on binary/model changes and release intermediate pixels. tests/test_screen_ocr.py plus lifecycle/web 85 passed and one display check skipped without Weston. Three 4K hashes matched at 60.5 MiB. UI preview cleanup waits off GTK.
 - [x] 7.1 Interruptible Chat scheduling and adaptive connection discovery. core/vesktop_cdp.py uses interruptible waits, ui/window.py backs off disconnected probes. tests/test_chat_plan.py, test_rules_drive.py, test_web.py and lifecycle 86 passed, one display check skipped. Simulated minute 6 waits, five minutes offline 7 discoveries. Guards, locking and manual checks preserved. No live endpoints.
-- [~] 7.2 Fail-closed Click focus monitoring and Hub IPC, refresh and recovery.
-- [ ] A4 Media, OCR and background audit.
+- [x] 7.2 Fail-closed Click focus monitoring and Hub IPC, refresh and recovery. core/niri_ipc.py, autoclick.py and Hub controllers validate focus, coalesce events and reconnect. 91 tests passed including broken pipe and macro refusal. Nested Niri 300 reads at p95 0.015 ms. No desktop input.
+- [~] A4 Media, OCR and background audit.
 - [ ] 8.1 Vault persistence, durability and revision ordering.
 - [ ] 8.2 Incremental previews, ID retrieval, full search and latency measurements.
 - [ ] 8.3 Coalesce configuration writes and flush safely.

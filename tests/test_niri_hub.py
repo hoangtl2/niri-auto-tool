@@ -26,6 +26,9 @@ from core.niri_hub import (
 
 
 class NiriHubSnapshotAndActionsTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict("os.environ", NIRI_SOCKET=""))
+
     def test_snapshot_normalizes_and_handles_offline(self):
         workspaces = [
             {"id": 10, "idx": 2, "name": "code", "output": "DP-1", "is_active": False, "is_focused": False, "active_window_id": None},

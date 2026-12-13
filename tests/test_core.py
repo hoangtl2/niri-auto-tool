@@ -349,14 +349,15 @@ class TestAutoClick(unittest.TestCase):
         with (
             patch.object(autoclick.time, "monotonic", side_effect=lambda: now),
             patch.object(worker._stop_event, "wait", side_effect=wait) as sleep,
-            patch.object(autoclick, "query_niri_focused_window",
-                         side_effect=[None, {"app_id": "vesktop"}, {"app_id": "firefox"}]) as query,
+            patch.object(autoclick.Reader, "focused",
+                         side_effect=[None, {"app_id": "vesktop"}] + [{"app_id": "firefox"}] * 3) as query,
+            patch.dict(autoclick.os.environ, NIRI_SOCKET="/isolated"),
             patch.object(autoclick, "emit_single_click", callbacks.click),
             patch.object(autoclick, "emit_click_batch") as batch,
         ):
             worker._run_loop(cfg, "ydotool")
 
-        self.assertEqual(query.call_count, 3)
+        self.assertEqual(query.call_count, 5)
         batch.assert_not_called()
         self.assertEqual(sleep.call_args_list, [call(0.2), call(0.2), call(0.01), call(0.01)])
         self.assertEqual(callbacks.mock_calls, [

@@ -261,6 +261,8 @@ class MainWindow(Adw.ApplicationWindow):
         if self.connecting == "poll":
             self.probe += 1
             self.connecting = False
+        if getattr(self, "active_view", "") == "niri":
+            self.niri_hub.watch(False)
         self.hibernated = True
         self.ready = False
         for attr in ("timer", "poll"):
@@ -393,6 +395,9 @@ class MainWindow(Adw.ApplicationWindow):
                     self.ocr.refresh_languages()
                 self.vault.push_state()
                 self.niri_hub.push_state()
+                if self.active_view == "niri":
+                    self.niri_hub.watch(True)
+                    self.niri_hub.refresh_async()
                 if session:
                     self.emit("restore", dict(session=session, pages=payload, showDrop=self._show_drop_on_ready))
                 if self.studio.operation:
@@ -406,6 +411,7 @@ class MainWindow(Adw.ApplicationWindow):
                     self._ensure_tick()
             elif action == "view":
                 self.active_view = data["view"]
+                self.niri_hub.watch(self.active_view == "niri")
                 if self.active_view == "niri":
                     self.niri_hub.refresh_async()
                 elif self.active_view == "ocr":

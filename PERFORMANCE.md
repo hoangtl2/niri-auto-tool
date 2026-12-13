@@ -281,3 +281,15 @@ clock changes. Pausing with no absolute stop waits for a signal. The
 refresh ticks and an offline endpoint, only 7 discoveries ran. A manual
 check immediately ran the eighth. No rule copies during these checks.
 These are deterministic operation counts, not measured battery savings.
+
+### Niri IPC
+
+Nested Niri 26.04 on a private Weston display answered 300 consecutive
+FocusedWindow requests on one socket at 0.013 ms median, 0.015 ms p95
+and 2.44 ms aggregate Python CPU. A three-query Hub snapshot succeeded.
+No query subprocesses on this path, previously up to five per second for
+locked Click and three per Hub refresh. Click requests fresh focus before
+each locked operation because event updates may arrive in parts. Hub uses
+EventStream to invalidate snapshots only when visible. Socket tests cover
+EOF, reconnection, invalid focus, teardown and offline macro refusal.
+No real desktop input or measurements of GPU power.

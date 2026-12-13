@@ -13,6 +13,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from .niri_ipc import Reader
+
 MACROS_FILE = Path.home() / ".config" / "niri-auto-tool" / "niri_macros.json"
 MAX_MACROS = 100
 ALLOWED_NIRI_ACTIONS = (
@@ -105,9 +107,21 @@ def _validate_workspace_ref(ref) -> str:
 def query_niri_snapshot(timeout: float = 2.0) -> dict:
     """Fetch normalized outputs, workspaces, and open windows from Niri IPC."""
     try:
-        raw_workspaces = _run_niri_json("workspaces", timeout=timeout)
-        raw_windows = _run_niri_json("windows", timeout=timeout)
-        raw_outputs = _run_niri_json("outputs", timeout=timeout)
+        if os.environ.get("NIRI_SOCKET"):
+            with Reader(timeout) as ipc:
+                raw_workspaces = ipc.request("Workspaces")
+                raw_windows = ipc.request("Windows")
+                raw_outputs = ipc.request("Outputs")
+        else:
+            raw_workspaces = _run_niri_json("workspaces", timeout=timeout)
+            raw_windows = _run_niri_json("windows", timeout=timeout)
+            raw_outputs = _run_niri_json("outputs", timeout=timeout)
+        if (not isinstance(raw_workspaces, list) or not isinstance(raw_windows, list)
+                or not isinstance(raw_outputs, dict)
+                or any(not isinstance(w, dict) or type(w.get("id")) is not int
+                       or type(w.get("workspace_id", 0)) not in (int, type(None))
+                       for w in raw_windows + raw_workspaces)):
+            raise RuntimeError("Invalid Niri snapshot.")
     except RuntimeError as exc:
         return {
             "available": False,
@@ -119,10 +133,6 @@ def query_niri_snapshot(timeout: float = 2.0) -> dict:
             "focused_workspace_id": None,
         }
 
-    if not isinstance(raw_workspaces, list):
-        raw_workspaces = []
-    if not isinstance(raw_windows, list):
-        raw_windows = []
 
     outputs = []
     if isinstance(raw_outputs, dict):
@@ -422,6 +432,8 @@ class NiriMacroStore:
 def execute_macro(macro: NiriMacro, snapshot: dict | None = None) -> dict:
     """Focus workspace, focus existing matching app_id window, or spawn command safely."""
     snap = snapshot if snapshot is not None else query_niri_snapshot()
+    if not snap.get("available") and (macro.workspace or macro.app_id):
+        raise RuntimeError("Niri is unavailable.")
     if macro.workspace:
         focus_workspace(macro.workspace)
     if macro.app_id:

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable
 
 from .duration import Duration
+from .niri_ipc import Reader
 
 if TYPE_CHECKING:
     from .config import ClickConfig
@@ -461,8 +462,7 @@ class AutoClickWorker:
         target = cfg.key_name if cfg.mode == "key" else cfg.button
         running_status = f"Đang bấm phím ({target})..." if cfg.mode == "key" else f"Đang click ({target})..."
         lock_target = cfg.window_lock_app_id.strip() if cfg.window_lock_enabled else ""
-        last_focus_check = float("-inf")
-        cached_focus = None
+        direct = bool(os.environ.get("NIRI_SOCKET"))
         window_paused = False
         try:
             # Countdown so the user can focus the target window
@@ -478,19 +478,17 @@ class AutoClickWorker:
                 f"[AutoClick] Bắt đầu ({cfg.mode}, {target}, "
                 f"{cfg.interval_ms}ms ± {cfg.jitter_ms}ms, backend={backend})."
             )
-            with _ClickSession(backend) as session:
+            with _ClickSession(backend) as session, Reader() as ipc:
                 while not self._stop_event.is_set() and not duration.expired():
                     if cfg.max_clicks > 0 and self._click_count >= cfg.max_clicks:
                         self._on_log(f"[AutoClick] Đã đạt giới hạn {cfg.max_clicks} thao tác.")
                         break
                     resumed = False
                     if lock_target:
-                        if time.monotonic() - last_focus_check >= 0.2:
-                            cached_focus = query_niri_focused_window()
-                            last_focus_check = time.monotonic()
-                            if self._stop_event.is_set() or duration.expired():
-                                break
-                        if not window_matches_lock(cached_focus, lock_target):
+                        focused = ipc.focused() if direct else query_niri_focused_window()
+                        if self._stop_event.is_set() or duration.expired():
+                            break
+                        if not window_matches_lock(focused, lock_target):
                             if not window_paused:
                                 window_paused = True
                                 self._event("window_paused", True)
