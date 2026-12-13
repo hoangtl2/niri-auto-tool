@@ -103,6 +103,67 @@ class SnippetItem:
     updated_at: str = ""
 
 
+class VaultWriter:
+    """One active snapshot and at most one newer revision awaiting publication."""
+    def __init__(self, write, notify):
+        self.write = write
+        self.notify = notify
+        self.condition = threading.Condition()
+        self.pending = self.thread = None
+        self.saved = self.revision = 0
+        self.closing = False
+
+    def submit(self, payload):
+        with self.condition:
+            if self.closing:
+                raise RuntimeError("Vault is closing")
+            self.revision += 1
+            self.pending = self.revision, payload
+            if self.thread is None:
+                self.thread = threading.Thread(target=self.run, name="vault-writer", daemon=True)
+                self.thread.start()
+
+    def run(self):
+        failed = False
+        while True:
+            with self.condition:
+                if self.pending is None:
+                    self.thread = None
+                    return
+                if not self.closing:
+                    self.condition.wait(.25 if failed else .075)
+                revision, payload = self.pending
+                self.pending = None
+            try:
+                self.write(payload)
+            except (OSError, ValueError):
+                with self.condition:
+                    if self.pending is None:
+                        self.pending = revision, payload
+                    if self.closing or failed:
+                        self.thread = None
+                        self.notify(False)
+                        return
+                failed = True
+            else:
+                self.saved = revision
+                self.notify(True)
+                failed = False
+
+    def close(self):
+        with self.condition:
+            self.closing = True
+            self.condition.notify_all()
+            thread = self.thread
+        if thread:
+            thread.join()
+        if self.pending:
+            revision, payload = self.pending
+            self.write(payload)
+            self.saved = revision
+            self.pending = None
+
+
 class ClipboardVault:
     """Thread-safe persistent store for deduplicated clipboard items and snippets."""
 
@@ -112,6 +173,7 @@ class ClipboardVault:
         *,
         max_items: int = DEFAULT_MAX_ITEMS,
         ignore_sensitive: bool = True,
+        on_write=None,
     ) -> None:
         self.path = Path(path)
         self._lock = threading.RLock()
@@ -119,6 +181,7 @@ class ClipboardVault:
         self.ignore_sensitive = bool(ignore_sensitive)
         self.history: list[VaultItem] = []
         self.snippets: list[SnippetItem] = []
+        self.writer = VaultWriter(self._write, on_write) if on_write else None
         self.load()
 
     @staticmethod
@@ -214,20 +277,27 @@ class ClipboardVault:
 
     def save(self) -> None:
         with self._lock:
-            parent = self.path.parent
-            if not parent.exists():
-                parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-            payload = {
-                "version": 1,
-                "history": [asdict(item) for item in self.history],
-                "snippets": [asdict(item) for item in self.snippets],
-            }
-            encoded = json.dumps(payload, ensure_ascii=False, indent=2)
-            with TemporaryDirectory(dir=parent) as tmp:
-                staged = Path(tmp) / "vault.json"
-                staged.write_text(encoded, encoding="utf-8")
-                os.chmod(staged, 0o600)
-                staged.replace(self.path)
+            # Only scalar fields. Copy the records while retaining immutable strings.
+            payload = dict(version=1, history=[vars(item).copy() for item in self.history],
+                           snippets=[vars(item).copy() for item in self.snippets])
+            if self.writer:
+                self.writer.submit(payload)
+            else:
+                self._write(payload)
+
+    def close(self):
+        if self.writer:
+            self.writer.close()
+
+    def _write(self, payload):
+        parent = self.path.parent
+        parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        with TemporaryDirectory(dir=parent) as tmp:
+            staged = Path(tmp) / "vault.json"
+            with staged.open("w", encoding="utf-8") as out:
+                os.fchmod(out.fileno(), 0o600)
+                json.dump(payload, out, ensure_ascii=False, separators=(",", ":"))
+            staged.replace(self.path)
 
     def _trim_history(self) -> bool:
         removed = False

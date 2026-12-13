@@ -293,3 +293,11 @@ each locked operation because event updates may arrive in parts. Hub uses
 EventStream to invalidate snapshots only when visible. Socket tests cover
 EOF, reconnection, invalid focus, teardown and offline macro refusal.
 No real desktop input or measurements of GPU power.
+
+### Vault persistence alone
+
+Three full trials with the existing bridge gave 46.485 ms p95 at 500 ×
+32760, down from 65.704 ms. Median peak rose to 86.9 MiB during overlapping
+serialization. The writer retains one pending revision and retries transient
+failure. The controller flushes on orderly exit. Abrupt power loss can lose
+unflushed edits. Compact JSON remains compatible with version 1.

@@ -26,10 +26,12 @@ class ClipboardVaultController:
     def __init__(self, window, vault_path: Path = VAULT_FILE) -> None:
         self.window = window
         self._closed = False
+        self._write_error = False
         self.error = ""
         cfg = self.config
         self.vault = ClipboardVault(
             vault_path,
+            on_write=lambda ok: GLib.idle_add(self._written, ok),
             max_items=cfg.max_items,
             ignore_sensitive=cfg.ignore_sensitive,
         )
@@ -64,6 +66,12 @@ class ClipboardVaultController:
         self.sync_watcher()
         self.push_state()
 
+    def _written(self, ok):
+        if not self._closed and self._write_error != (not ok):
+            self._write_error = not ok
+            self.push_state()
+        return False
+
     def push_state(self) -> None:
         if self._closed or getattr(self.window, "hibernated", False) is True:
             return
@@ -71,7 +79,8 @@ class ClipboardVaultController:
         payload.update(
             settings=asdict(self.config),
             watching=self.watcher.is_running,
-            error=self.error,
+            error=(self.window.tr("Không thể lưu Vault.", "Could not save Vault.")
+                   if self._write_error else self.error),
         )
         self.window.emit("vault", payload)
 
@@ -199,3 +208,7 @@ class ClipboardVaultController:
             return
         self._closed = True
         self.watcher.stop()
+        try:
+            self.vault.close()
+        except (OSError, ValueError):
+            self.window.log(self.window.tr("Không thể lưu Vault.", "Could not save Vault."), True)
