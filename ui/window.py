@@ -735,7 +735,12 @@ class MainWindow(Adw.ApplicationWindow):
     def connect_cdp(self, action, rid=None):
         if self.connecting not in (False, "poll") or self.testing:
             return
-        cfg = deepcopy(self.cfg.chat)
+        host, port = self.cfg.chat.cdp_host, self.cfg.chat.cdp_port
+        if action == "poll":
+            if self.connecting or (getattr(self, "_probe_endpoint", None) == (host, port)
+                                   and time.monotonic() < self._probe_due):
+                return
+        cfg = deepcopy(self.cfg.chat) if action == "test" else None
         if action == "test" and self.workers["chat"].is_running:
             raise ValueError(self.tr("Dừng Auto Chat trước khi gửi thử.", "Stop Auto Chat before sending a test."))
         if action == "restart" and self.workers["chat"].is_running:
@@ -755,11 +760,11 @@ class MainWindow(Adw.ApplicationWindow):
             try:
                 if action == "test":
                     rule = next(r for r in cfg.rules if r.id == rid)
-                    title = send_rule_test(rule, cfg.cdp_host, cfg.cdp_port)
+                    title = send_rule_test(rule, host, port)
                 elif action == "restart":
-                    title = restart_vesktop_with_cdp(cfg.cdp_port).title
+                    title = restart_vesktop_with_cdp(port).title
                 else:
-                    title = discover_vesktop_target(cfg.cdp_host, cfg.cdp_port, timeout=1).title
+                    title = discover_vesktop_target(host, port, timeout=1).title
                 GLib.idle_add(done, title, None)
             except Exception as exc:
                 GLib.idle_add(done, "", str(exc))
@@ -768,7 +773,14 @@ class MainWindow(Adw.ApplicationWindow):
             if probe != self.probe or self.closing:
                 return
             self.testing = self.connecting = False
-            if cfg.cdp_port == self.cfg.chat.cdp_port:
+            if (host, port) == (self.cfg.chat.cdp_host, self.cfg.chat.cdp_port):
+                if getattr(self, "_probe_endpoint", None) != (host, port):
+                    self._probe_failures = 0
+                self._probe_endpoint = host, port
+                self._probe_failures = min(4, self._probe_failures + 1) if error else 0
+                delay = min(60, 6 * 2 ** self._probe_failures)
+                self._probe_due = time.monotonic() + delay
+
                 self.channel = title
                 if action != "poll":
                     label = self.tr("Đã gửi thử", "Test sent") if action == "test" else self.tr("Đã kết nối", "Connected")

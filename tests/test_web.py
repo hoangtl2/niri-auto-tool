@@ -1251,6 +1251,28 @@ class LowMemoryWindowTests(unittest.TestCase):
         win.workers["click"].stop.assert_called_once_with()
         self.assertNotIn("window_paused", win.runs["click"])
 
+    def test_poll_backs_off_without_copying_rules(self):
+        from ui.window import MainWindow
+        win = MainWindow.__new__(MainWindow)
+        win.connecting = win.testing = win.closing = False
+        win.cfg = AppConfig()
+        win.probe = 0
+        win.publish = Mock()
+        win._ensure_tick = Mock()
+        win.log = Mock()
+        win.tr = Mock(return_value="test")
+        with (patch("ui.window.threading.Thread", side_effect=lambda target, daemon: Mock(start=target)),
+              patch("ui.window.GLib.idle_add", side_effect=lambda fn, *args: fn(*args)),
+              patch("ui.window.discover_vesktop_target", side_effect=OSError("offline")) as discover,
+              patch("ui.window.time.monotonic") as now, patch("ui.window.deepcopy") as copy):
+            for tick in range(0, 300, 6):
+                now.return_value = tick
+                win.connect_cdp("poll")
+            self.assertEqual(discover.call_count, 7)
+            win.connect_cdp("check")
+            self.assertEqual(discover.call_count, 8)
+            copy.assert_not_called()
+
     def test_refresh_by_view(self):
         from ui.window import MainWindow
 

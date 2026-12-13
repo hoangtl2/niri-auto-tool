@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
@@ -20,6 +21,24 @@ from ui.bridge import edit, form_state, script
 
 
 class RuleTests(unittest.TestCase):
+    def test_deadline_and_pause_interrupts(self):
+        signal = chat._ScheduleSignal()
+        for delay, wake, expected in ((3600, signal.interrupt, False),
+                                      (None, signal.interrupt, False), (3600, signal.set, True)):
+            started = threading.Event()
+            result = []
+
+            def wait():
+                started.set()
+                result.append(signal.wait(delay))
+
+            worker = threading.Thread(target=wait, daemon=True)
+            worker.start()
+            self.assertTrue(started.wait(1))
+            wake()
+            worker.join(1)
+            self.assertEqual(result, [expected])
+
     def test_migration_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.json"
@@ -108,17 +127,19 @@ class RuleTests(unittest.TestCase):
         def wait(seconds):
             nonlocal now, pause_waits
             if worker.is_paused:
-                self.assertEqual(seconds, .15)
+                self.assertIsNone(seconds)  # no deadline while paused
                 self.assertEqual(sent, [("A1", 0.)])
                 self.assertEqual(worker.count, 1)
                 now += 40
                 pause_waits += 1
                 if pause_waits == 2:
                     self.assertFalse(worker.toggle_pause())
+            elif now == 0:
+                self.assertEqual(seconds, .5)
+                now += .25  # pause interrupts halfway through the first wait
+                self.assertTrue(worker.toggle_pause())
             else:
                 now += seconds
-                if now == .25:
-                    self.assertTrue(worker.toggle_pause())
             return False
 
         def send(text, **kwargs):

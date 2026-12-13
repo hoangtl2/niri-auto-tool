@@ -50,6 +50,23 @@ class PlanTests(unittest.TestCase):
         with patch.object(plan.time, "time", return_value=100):
             self.assertEqual([r["at"] for r in plan.simulate(cfg)], [103])
 
+    def test_sleeping_start_waits_for_deadline_and_rechecks_clock(self):
+        cfg = session()
+        cfg.start_at = 160
+        worker = chat.AutoChatWorker()
+        waits = []
+
+        def wait(delay):
+            waits.append(delay)
+            return len(waits) == 6
+
+        with (patch.object(chat.time, "time", side_effect=lambda: 100 + 10 * len(waits)),
+              patch.object(worker._stop_event, "wait", side_effect=wait),
+              patch.object(chat, "send_vesktop_message") as send):
+            worker._run_schedule(cfg, None)
+            self.assertEqual(waits, [10] * 6)
+            send.assert_not_called()
+
     def test_cancel_before_start(self):
         cfg = session()
         cfg.start_at = 105

@@ -270,3 +270,14 @@ Language discovery moves from startup to first OCR activation. A test
 simulated 50 further requests with no extra subprocess and verified retry
 after failure and rediscovery on model installation. Tesseract reported
 eng and vie locally. The timed reference fixture uses English.
+
+### Chat background work
+
+A simulated one-minute scheduled wait now requires 6 waits instead of
+240 at the old 250 ms cadence. Stop and resume interrupt the worker.
+An absolute deadline is checked at most ten seconds apart to account for
+clock changes. Pausing with no absolute stop waits for a signal. The
+1.5 s Stop Guard cadence remains independent. With 50 simulated six-second
+refresh ticks and an offline endpoint, only 7 discoveries ran. A manual
+check immediately ran the eighth. No rule copies during these checks.
+These are deterministic operation counts, not measured battery savings.
