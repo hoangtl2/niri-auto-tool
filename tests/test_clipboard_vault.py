@@ -297,3 +297,35 @@ class BackgroundStorage(unittest.TestCase):
         self.assertEqual(ClipboardVault(path).history[0].text, "before")
         vault.close()
         self.assertEqual(ClipboardVault(path).history[0].text, "after")
+
+    def test_preview_delta_full_search_and_hidden_resync(self):
+        import queue
+        from ui.vault import ClipboardVaultController
+        win = Mock(cfg=AppConfig(), active_view="vault", hibernated=False)
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "vault.json"
+        ctrl = ClipboardVaultController(win, path)
+        self.addCleanup(ctrl.cleanup)
+        text = "x" * 1000 + " đường phố"
+        ctrl.add_text(text)
+        first = win.emit.call_args.args[1]
+        self.assertFalse(first["delta"])
+        self.assertNotIn("đường", str(first))
+        ctrl.add_text("other")
+        delta = win.emit.call_args.args[1]
+        self.assertTrue(delta["delta"])
+        self.assertEqual(len(delta["history"]), 1)
+        self.assertNotIn("snippets", delta)
+        jobs = queue.Queue()
+        with patch("ui.vault.GLib.idle_add", side_effect=lambda *args: jobs.put(args)):
+            ctrl.handle(dict(action="vault_search", query="duong pho"))
+            while win.emit.call_args.args[0] != "vault_matches":
+                fn, *args = jobs.get(timeout=2)
+                fn(*args)
+        self.assertEqual(win.emit.call_args.args[1]["ids"], [first["first"]])
+        win.active_view = "chat"
+        win.emit.reset_mock()
+        ctrl.add_text("hidden")
+        win.emit.assert_not_called()
+        win.active_view = "vault"
+        ctrl.push_state()
+        self.assertEqual(len(win.emit.call_args.args[1]["history"]), 3)

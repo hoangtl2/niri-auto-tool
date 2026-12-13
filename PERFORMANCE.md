@@ -301,3 +301,20 @@ Three full trials with the existing bridge gave 46.485 ms p95 at 500 ×
 serialization. The writer retains one pending revision and retries transient
 failure. The controller flushes on orderly exit. Abrupt power loss can lose
 unflushed edits. Compact JSON remains compatible with version 1.
+
+### Vault revision bridge
+
+Three full trials with alternating new and duplicate captures, including
+restart verification. Median peak 69.5 MiB. Timings include bridge encoding
+and exclude DOM execution, as in the original. Search operates on full text
+off GTK. Only previews cross on initial display and copy uses the native ID.
+
+| Items × chars | p95 ms | Initial bytes | Mean bytes per update |
+|---|---:|---:|---:|
+| 80 × 250 | 0.066 | 29,560 | 495 |
+| 80 × 4096 | 0.399 | 43,720 | 583 |
+| 500 × 4096 | 0.467 | 272,182 | 586 |
+| 500 × 32760 | 2.405 | 272,682 | 586 |
+
+Worst p95 improved 96.3%. JSON still rewrites the file per flushed revision.
+With the target met there is no measured need to migrate to SQLite.

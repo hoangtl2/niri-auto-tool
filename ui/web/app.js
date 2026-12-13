@@ -1273,6 +1273,8 @@ window.receive = (event, data) => {
   if (event === "ocr_notice") return window.receive("notice", I18N.t(data));
   if (event === "ocr_show") navigate(data);
   if (event === "vault") clipboardVault.receive(data);
+  if (event === "vault_matches") clipboardVault.matches(data);
+  if (event === "vault_editor") clipboardVault.edit(data);
   if (event === "vault_notice") return window.receive("notice", I18N.t(data));
   if (event === "niri") niriHub.receive(data);
   if (event === "niri_notice") return window.receive("notice", I18N.t(data));

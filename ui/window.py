@@ -393,6 +393,7 @@ class MainWindow(Adw.ApplicationWindow):
                 self.ocr.push_state()
                 if self.active_view == "ocr":
                     self.ocr.refresh_languages()
+                self.vault.reset_view()
                 self.vault.push_state()
                 self.niri_hub.push_state()
                 if self.active_view == "niri":
@@ -411,6 +412,8 @@ class MainWindow(Adw.ApplicationWindow):
                     self._ensure_tick()
             elif action == "view":
                 self.active_view = data["view"]
+                if self.active_view == "vault":
+                    self.vault.push_state()
                 self.niri_hub.watch(self.active_view == "niri")
                 if self.active_view == "niri":
                     self.niri_hub.refresh_async()
