@@ -35,6 +35,7 @@ class ScreenOcrController:
         self._dialogs = Gio.Cancellable()
         self._checking_languages = False
         self.languages = []
+        self._language_cache = {}
         self.history = []
         self.current = None
         self.last_image_path = None
@@ -63,24 +64,26 @@ class ScreenOcrController:
         path = Path(self._temp.name) / name
         return path if not path.is_symlink() and path.is_file() else None
 
-    def _load_languages(self):
+    def refresh_languages(self):
+        if self._closed or self._checking_languages:
+            return
+
         def deliver(languages):
-            if not self._closed:
+            self._checking_languages = False
+            if not self._closed and languages != self.languages:
                 self.languages = languages
                 self.push_state()
             return False
 
         self._checking_languages = True
         threading.Thread(
-            target=lambda: GLib.idle_add(deliver, list_ocr_languages()),
-            name="ocr-languages", daemon=True,
+            target=lambda: GLib.idle_add(deliver, list_ocr_languages(self._language_cache)),
+            name="ocr-languages", daemon=False,
         ).start()
 
     def push_state(self):
         if self._closed or getattr(self.window, "hibernated", False) is True:
             return
-        if not self._checking_languages:
-            self._load_languages()
         self.window.emit("ocr", dict(
             settings=asdict(self.config), languages=self.languages,
             operation=self.operation, status=self.status, error=self.error,
@@ -348,7 +351,7 @@ class ScreenOcrController:
             # Captures can still be writing after cancellation. Keep the directory
             # alive until the worker exits without blocking the GTK thread.
             def clean_after_capture():
-                job.join(timeout=3.0)
+                job.join()
                 try:
                     temp.cleanup()
                 except OSError:

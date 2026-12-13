@@ -1,6 +1,8 @@
 """Capture Wayland images and recognize text with Tesseract."""
 
+import os
 import re
+import shutil
 import subprocess
 import threading
 from concurrent.futures import CancelledError
@@ -40,7 +42,23 @@ class OcrOptions:
             raise ValueError("OCR preprocess and join_lines must be boolean flags.")
 
 
-def list_ocr_languages() -> list[str]:
+def _language_key(directory):
+    def stamp(path):
+        if path:
+            try:
+                stat = Path(path).stat()
+                return str(path), stat.st_ino, stat.st_mtime_ns
+            except OSError:
+                return str(path)
+        return None
+
+    return (stamp(shutil.which("tesseract")), stamp(os.getenv("TESSDATA_PREFIX")), stamp(directory))
+
+
+def list_ocr_languages(cache=None) -> list[str]:
+    """An optional controller-owned cache is only accessed on its discovery worker."""
+    if cache and cache["key"] == _language_key(cache["directory"]):
+        return list(cache["languages"])
     try:
         result = subprocess.run(
             ["tesseract", "--list-langs"], stdin=subprocess.DEVNULL,
@@ -55,6 +73,10 @@ def list_ocr_languages() -> list[str]:
         language = line.strip()
         if language and language not in {"osd", "snum"} and not language.startswith("List of "):
             languages.append(language)
+    if languages and cache is not None:
+        match = re.search(r'List of available languages in "([^"]+)"', result.stdout)
+        directory = match[1] if match else None
+        cache.update(key=_language_key(directory), directory=directory, languages=tuple(languages))
     return languages or ["eng"]
 
 
@@ -74,34 +96,38 @@ def _flatten_on_white(image):
     return image
 
 
+def _oriented(image):
+    from PIL import ImageOps
+
+    image.load()
+    return ImageOps.exif_transpose(image) if image.getexif().get(274, 1) in range(2, 9) else image
+
+
 def preprocess_for_ocr(image):
     from PIL import Image, ImageOps, ImageStat
 
-    caller = image
-    transposed = flattened = gray = inverted = autocontrasted = None
-    try:
-        transposed = ImageOps.exif_transpose(image)
+    with ExitStack() as stages:
+        transposed = _oriented(image)
+        if transposed is not image:
+            stages.enter_context(closing(transposed))
         flattened = _flatten_on_white(transposed)
+        if flattened is not transposed:
+            stages.enter_context(closing(flattened))
         gray = flattened.convert("L")
+    with closing(gray):
         mean = ImageStat.Stat(gray).mean[0]
         lo, hi = gray.getextrema()
         if mean < 110 and (hi - lo) >= 30:
-            inverted = ImageOps.invert(gray)
-        autocontrasted = ImageOps.autocontrast(inverted or gray, cutoff=1)
-        width, height = autocontrasted.size
-        if (min(width, height) < 900 and max(width, height) * 2 <= _UPSCALE_MAX_SIDE
-                and width * height * 4 <= _UPSCALE_MAX_PIXELS):
-            result = autocontrasted.resize((width * 2, height * 2), Image.Resampling.LANCZOS)
+            with closing(ImageOps.invert(gray)) as inverted:
+                result = ImageOps.autocontrast(inverted, cutoff=1)
         else:
-            result = autocontrasted
-            autocontrasted = None
-        return result
-    finally:
-        seen = {id(caller)}
-        for stage in (autocontrasted, inverted, gray, flattened, transposed):
-            if stage is not None and id(stage) not in seen:
-                seen.add(id(stage))
-                stage.close()
+            result = ImageOps.autocontrast(gray, cutoff=1)
+    width, height = result.size
+    if (min(width, height) < 900 and max(width, height) * 2 <= _UPSCALE_MAX_SIDE
+            and width * height * 4 <= _UPSCALE_MAX_PIXELS):
+        with closing(result):
+            return result.resize((width * 2, height * 2), Image.Resampling.LANCZOS)
+    return result
 
 
 def clean_ocr_text(text: str, *, join_lines: bool = False) -> str:
@@ -242,7 +268,7 @@ def read_clipboard_image(dst_path: str | Path, *, cancel_event=None, on_process=
 
 
 def run_ocr_image(src_path: str | Path, options: OcrOptions, *, cancel_event=None, on_process=None) -> dict:
-    from PIL import Image, ImageOps
+    from PIL import Image
 
     _check_cancelled(cancel_event)
     options.validate()
@@ -258,7 +284,7 @@ def run_ocr_image(src_path: str | Path, options: OcrOptions, *, cancel_event=Non
             if options.preprocess:
                 prepared = preprocess_for_ocr(image)
             else:
-                transposed = ImageOps.exif_transpose(image)
+                transposed = _oriented(image)
                 flattened = _flatten_on_white(transposed)
                 try:
                     prepared = flattened.convert("RGB")
@@ -283,15 +309,16 @@ def run_ocr_image(src_path: str | Path, options: OcrOptions, *, cancel_event=Non
 
 
 def make_ocr_preview(src_path: str | Path, dst_path: str | Path, *, max_side: int = 640) -> Path:
-    from PIL import Image, ImageOps
+    from PIL import Image
 
     if type(max_side) is not int or max_side < 1:
         raise ValueError("Preview max_side must be a positive integer.")
-    with closing(Image.open(Path(src_path).expanduser())) as image:
-        preview = ImageOps.exif_transpose(image)
-        if preview is image:
-            preview = image.copy()
+    preview = Image.open(Path(src_path).expanduser())
     try:
+        oriented = _oriented(preview)
+        if oriented is not preview:
+            preview.close()
+            preview = oriented
         preview.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
         flattened = _flatten_on_white(preview)
         if flattened is not preview:

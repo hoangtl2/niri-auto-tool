@@ -389,6 +389,8 @@ class MainWindow(Adw.ApplicationWindow):
                 self.drop.push_state(show=self._show_drop_on_ready)
                 self.media.push_state()
                 self.ocr.push_state()
+                if self.active_view == "ocr":
+                    self.ocr.refresh_languages()
                 self.vault.push_state()
                 self.niri_hub.push_state()
                 if session:
@@ -406,6 +408,8 @@ class MainWindow(Adw.ApplicationWindow):
                 self.active_view = data["view"]
                 if self.active_view == "niri":
                     self.niri_hub.refresh_async()
+                elif self.active_view == "ocr":
+                    self.ocr.refresh_languages()
                 self.refresh()
             elif action.startswith("pdf_"):
                 self.studio.handle(data)

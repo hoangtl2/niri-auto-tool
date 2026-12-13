@@ -261,3 +261,12 @@ FFprobe requests selected fields, with 1 MiB of metadata and 8 KiB of
 diagnostics read into Python at most. Temporary files can still consume
 disk. Tests cover 16-bit TIFF, transparency, EXIF retention and removal,
 AVIF fallback, real synthetic audio/video trims and live cancellation.
+
+### Screen OCR
+
+Three full 4K runs preserved the original text hash. Median peak 60.5 MiB
+(−29.9%), 0.225 s (+3.7%). Orientation-free inputs skip an RGB copy.
+Language discovery moves from startup to first OCR activation. A test
+simulated 50 further requests with no extra subprocess and verified retry
+after failure and rediscovery on model installation. Tesseract reported
+eng and vie locally. The timed reference fixture uses English.
