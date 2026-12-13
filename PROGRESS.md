@@ -205,11 +205,11 @@ NEW_TOOLS_CREATED: 4/4
 MODE: AUTONOMOUS_PERFORMANCE_ENGINEERING
 TARGET_BRANCH: perf/v2.1-performance-efficiency
 TOTAL_PHASES: 14
-CURRENT_PHASE: 8
-CURRENT_TASK: 8.3
-LAST_COMPLETED_TASK: 8.2
-LAST_VERIFIED_PUSH: 01aaae9bdbfcfa63e46f71330d3bf67faf7c8996
-PENDING_TASKS: 8.3 and remaining unchecked items below
+CURRENT_PHASE: 9
+CURRENT_TASK: 9.1
+LAST_COMPLETED_TASK: 8.3
+LAST_VERIFIED_PUSH: 4a4e88ab9622e6a1e5e8ea1814c2d5d471e549c2
+PENDING_TASKS: 9.1 and remaining unchecked items below
 KNOWN_BLOCKERS: native GPU qualification pending, see PERFORMANCE.md
 ```
 
@@ -242,8 +242,8 @@ Git history and the remote ref take precedence over the last recorded push.
 - [x] A4 Media, OCR and background audit. Reviewed 2360357..313a8e2. ui/niri_hub.py now checks a copied macro after async refresh. tests/test_niri_hub.py drains callbacks in main-loop order after finding a mock race. Weston 332/332 passed. Syntax, diff, cancellation, VI/EN, configuration and privacy checked. No new dependencies. Media 174.1 MiB, OCR 60.5 MiB, 7 offline Chat probes per simulated five minutes.
 - [x] 8.1 Vault persistence, durability and revision ordering. core/clipboard_vault.py and ui/vault.py serialize ordered updates outside GTK, retry and flush on exit. 14 focused tests passed including failure recovery, 0600, burst and restart. Three full Vault trials still spend 46.485 ms p95 at maximum size on the original bridge.
 - [x] 8.2 Incremental previews, ID retrieval, full search and latency measurements. ui/vault.py, ui/window.py and WebKit Vault send preview deltas only while visible. Full-text background search and ID-based operations verified. 56 tests passed, one display test skipped. Full benchmark p95 0.066–2.405 ms, three reloads per size.
-- [~] 8.3 Coalesce configuration writes and flush safely.
-- [ ] 9.1 Reduce bridge, Chat rule, Studio and hidden DOM work.
+- [x] 8.3 Coalesce configuration writes and flush safely. core/config.py skips unchanged saves across controller calls under a single lock. Existing 400 ms debounce and final live-state flush retained. tests/test_core.py verifies 100 duplicates, nested edits and permission repair. 115 passed, one display test skipped.
+- [~] 9.1 Reduce bridge, Chat rule, Studio and hidden DOM work.
 - [ ] 9.2 Check Drop streaming, caches, SSE and Drive queue teardown.
 - [ ] A5 Storage, IPC and frontend audit.
 - [ ] 10.1 Apply Eco, Balanced and Performance policies with compatible defaults.

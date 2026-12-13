@@ -318,3 +318,11 @@ off GTK. Only previews cross on initial display and copy uses the native ID.
 
 Worst p95 improved 96.3%. JSON still rewrites the file per flushed revision.
 With the target met there is no measured need to migrate to SQLite.
+
+### Configuration
+
+A temporary round trip followed by 100 unchanged saves made zero JSON
+encodes or replacements. A nested rule edit and a mode repair made one
+each. The existing 400 ms UI debounce reads the live configuration and
+shutdown removes the timer before flushing. Configuration stays version 2
+and owner-only. A structural comparison still traverses the settings.

@@ -61,6 +61,24 @@ class TestConfig(unittest.TestCase):
             self.assertEqual((loaded.click.mode, loaded.click.key_name, loaded.click.hold_duration_ms),
                              ("hold", "enter", 850))
 
+    def test_repeated_config_saves_skip_serialization_and_repair_mode(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "config.json"
+        cfg = AppConfig()
+        save_config(cfg, path)
+        cfg = load_config(path)
+        with patch("core.config.json.dumps", wraps=json.dumps) as encode:
+            for _ in range(100):
+                save_config(cfg, path)
+            encode.assert_not_called()
+            cfg.chat.rules[0].messages.append("synthetic")
+            save_config(cfg, path)
+            self.assertEqual(encode.call_count, 1)
+            path.chmod(0o644)
+            save_config(cfg, path)
+            self.assertEqual(encode.call_count, 2)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(load_config(path).chat.rules[0].messages[-1], "synthetic")
+
     def test_save_config_is_atomic_with_0600_permissions(self) -> None:
         import stat
 

@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -403,19 +404,38 @@ def load_config(path: Path = CONFIG_FILE) -> AppConfig:
             if isinstance(recent, list):
                 cfg.gdrive.recent_downloads = [r for r in recent if isinstance(r, dict)
                                                and isinstance(r.get("path"), str)][:10]
+        cfg._persisted = (_file_stamp(path), raw)
         return cfg
     except (OSError, ValueError, TypeError, AttributeError, OverflowError):
         return AppConfig()
 
 
+_save_lock = threading.Lock()
+
+
+def _file_stamp(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if info.st_mode & 0o777 != 0o600 or path.is_symlink():
+        return None
+    return path.absolute(), info.st_dev, info.st_ino, info.st_ctime_ns
+
+
 def save_config(cfg: AppConfig, path: Path = CONFIG_FILE) -> None:
-    """Persist configuration atomically to disk with owner-only permissions."""
-    parent = path.parent
-    if not parent.exists():
+    """Serialize the latest live state under one lock, including delayed UI saves."""
+    with _save_lock:
+        payload = {"version": 2, **asdict(cfg)}
+        stamp = _file_stamp(path)
+        if stamp and getattr(cfg, "_persisted", None) == (stamp, payload):
+            return
+        parent = path.parent
         parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-    encoded = json.dumps({"version": 2, **asdict(cfg)}, ensure_ascii=False, indent=2)
-    with TemporaryDirectory(dir=parent) as tmp:
-        staged = Path(tmp) / path.name
-        staged.write_text(encoded, encoding="utf-8")
-        os.chmod(staged, 0o600)
-        staged.replace(path)
+        encoded = json.dumps(payload, ensure_ascii=False, indent=2)
+        with TemporaryDirectory(dir=parent) as tmp:
+            staged = Path(tmp) / path.name
+            staged.write_text(encoded, encoding="utf-8")
+            os.chmod(staged, 0o600)
+            staged.replace(path)
+        cfg._persisted = (_file_stamp(path), payload)
