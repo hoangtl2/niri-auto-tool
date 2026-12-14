@@ -797,6 +797,9 @@ class LocalDropServer:
         self._lock = threading.RLock()
         self._cond = threading.Condition(self._lock)
         self._state_version = 0
+        self._event_frame = None
+        self._addresses = []
+        self._addresses_due = 0
         self._transfers = {}
         self._thumb_cache: OrderedDict[tuple[str, str], bytes] = OrderedDict()
         self._thumb_generation = 0
@@ -839,6 +842,7 @@ class LocalDropServer:
     def _notify_state_changed(self):
         with self._cond:
             self._state_version += 1
+            self._event_frame = None
             self._cond.notify_all()
 
     def set_lang(self, lang: str) -> None:
@@ -1072,11 +1076,14 @@ class LocalDropServer:
 
     def snapshot(self) -> dict:
         with self._lock:
+            if self.is_running and time.monotonic() >= self._addresses_due:
+                self._addresses = list_lan_ips()
+                self._addresses_due = time.monotonic() + 5
             return {
                 "running": self.is_running,
                 "url": self.url,
                 "lan_ip": self.lan_ip,
-                "lan_ips": list_lan_ips() if self.is_running else [],
+                "lan_ips": [dict(a) for a in self._addresses] if self.is_running else [],
                 "port": self.port,
                 "qr_data_url": self.qr_data_url,
                 "save_dir": str(self.save_dir),
@@ -1273,12 +1280,14 @@ class LocalDropServer:
                                 if (server_ref._httpd is not httpd or server_ref.pin_token != self.pin_session
                                         or self._access_reason()):
                                     return
-                                state = None
+                                frame = b": ping\n\n"
                                 if version != server_ref._state_version:
                                     version = server_ref._state_version
-                                    state = server_ref._public_state()
-                            frame = ": ping" if state is None else "event: state\ndata: " + json.dumps(state, ensure_ascii=False)
-                            self.wfile.write((frame + "\n\n").encode("utf-8"))
+                                    if server_ref._event_frame is None:
+                                        state = json.dumps(server_ref._public_state(), ensure_ascii=False)
+                                        server_ref._event_frame = f"event: state\ndata: {state}\n\n".encode()
+                                    frame = server_ref._event_frame
+                            self.wfile.write(frame)
                             self.wfile.flush()
                     except OSError:
                         return
@@ -1570,6 +1579,9 @@ class LocalDropServer:
             thread = self._thread
             self._httpd = None
             self.clipboard_text = self.clipboard_sender = self.clipboard_updated_at = ""
+            self._event_frame = None
+            self._addresses_due = 0
+            self._addresses.clear()
             self._thumb_cache.clear()
             self._thumb_generation += 1
             if self._transfers:

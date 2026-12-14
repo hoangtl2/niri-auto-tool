@@ -337,3 +337,12 @@ Reordering the first rule to last preserved active textarea and selection.
 Studio appended 100 cards in 47 ms and another 400 in 127 ms including
 layout, excluding image decoding. Lazy images and keyboard-accessible DOM
 remain in place. Large grids still incur initial layout cost.
+
+### Drop and Drive
+
+Two loopback SSE streams consumed two revisions with two public snapshot
+builds instead of four. Stop closed both streams and evicted the frame.
+Authorization is still checked per stream. LAN lists may lag by five seconds.
+Mock Drive queue tests verified one browser launch and close, three page
+closes and ordered output despite failure of the second document. Real
+Drive and personal documents were excluded.

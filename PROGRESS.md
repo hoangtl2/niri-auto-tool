@@ -206,10 +206,10 @@ MODE: AUTONOMOUS_PERFORMANCE_ENGINEERING
 TARGET_BRANCH: perf/v2.1-performance-efficiency
 TOTAL_PHASES: 14
 CURRENT_PHASE: 9
-CURRENT_TASK: 9.2
-LAST_COMPLETED_TASK: 9.1
-LAST_VERIFIED_PUSH: 81b7103252e7ea8bb7f376ba63630b620017fbbf
-PENDING_TASKS: 9.2 and remaining unchecked items below
+CURRENT_TASK: A5
+LAST_COMPLETED_TASK: 9.2
+LAST_VERIFIED_PUSH: 5486ffec96aec0dcc2fcc5aebdf1691cf3fd63f0
+PENDING_TASKS: A5 and remaining unchecked items below
 KNOWN_BLOCKERS: native GPU qualification pending, see PERFORMANCE.md
 ```
 
@@ -244,8 +244,8 @@ Git history and the remote ref take precedence over the last recorded push.
 - [x] 8.2 Incremental previews, ID retrieval, full search and latency measurements. ui/vault.py, ui/window.py and WebKit Vault send preview deltas only while visible. Full-text background search and ID-based operations verified. 56 tests passed, one display test skipped. Full benchmark p95 0.066–2.405 ms, three reloads per size.
 - [x] 8.3 Coalesce configuration writes and flush safely. core/config.py skips unchanged saves across controller calls under a single lock. Existing 400 ms debounce and final live-state flush retained. tests/test_core.py verifies 100 duplicates, nested edits and permission repair. 115 passed, one display test skipped.
 - [x] 9.1 Reduce bridge, Chat rule, Studio and hidden DOM work. ui/window.py batches previews. ui/web/app.js reuses rule nodes and preserves selection on reorder. Studio skips unchanged badges. scripts/check_ui.py --scale-test verified 200 rules and 500 cards on WebKit. Weston 125/125 and Node Studio history passed.
-- [~] 9.2 Check Drop streaming, caches, SSE and Drive queue teardown.
-- [ ] A5 Storage, IPC and frontend audit.
+- [x] 9.2 Check Drop streaming, caches, SSE and Drive queue teardown. core/local_drop.py shares frames after authorization and caches LAN discovery for five seconds. ui/drop.py no longer logs synced content. 66 tests and Node Drop rendering passed. Existing Drive queue verified with one mock browser, three page closures and retry/cancel coverage.
+- [~] A5 Storage, IPC and frontend audit.
 - [ ] 10.1 Apply Eco, Balanced and Performance policies with compatible defaults.
 - [ ] 10.2 Bilingual accessible controls, restart guidance, reset and persistence.
 - [ ] 11.1 Mixed workflows, pressure, cancellation, retry and shutdown stress.

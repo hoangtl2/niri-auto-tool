@@ -591,6 +591,23 @@ class LocalDropServerTests(unittest.TestCase):
                 self.server.set_lan_ip(invalid)
         self.assertEqual(self.server.url, snap["url"])
 
+    def test_share_frame_across_authorized_streams_and_release_on_stop(self):
+        opener = self._authenticated()
+        with (patch.object(self.server, "_public_state", wraps=self.server._public_state) as state,
+              opener.open(self.base + "/api/events", timeout=2) as one,
+              opener.open(self.base + "/api/events", timeout=2) as two):
+            for revision in (1, 2):
+                if revision == 2:
+                    self.server.set_clipboard("sample", sender="phone")
+                frames = [[stream.readline() for _ in range(3)] for stream in (one, two)]
+                self.assertEqual(frames[0], frames[1])
+                self.assertEqual(frames[0][0], b"event: state\n")
+                self.assertEqual(state.call_count, revision)
+            self.server.stop()
+            self.assertIsNone(self.server._event_frame)
+            self.assertEqual(one.read(), b"")
+            self.assertEqual(two.read(), b"")
+
     def test_event_stream(self):
         opener = self._authenticated()
         with opener.open(self.base + "/api/events", timeout=2) as stream:
@@ -1028,7 +1045,7 @@ class ClipboardActionsTests(unittest.TestCase):
         with patch("ui.drop.send_desktop_notification") as notify:
             self.controller._on_server_event("clipboard_sync", phone)
             self.clipboard.set.assert_not_called()
-            self.win.log.assert_called_once_with("[Local Drop] Clipboard · Phone text")
+            self.win.log.assert_called_once_with("[Local Drop] Clipboard Synced")
             notify.assert_called_once_with("Local Drop · Clipboard Synced", "Phone text",
                                            app=self.win.get_application(), notification_id="drop")
             set_auto(True)
