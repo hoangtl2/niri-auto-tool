@@ -30,6 +30,7 @@ from core.vesktop_cdp import (
 )
 from .studio import Studio
 from .jobs import Jobs
+from .workflow import Workflow
 from .drop import LocalDropController
 from .media import MediaStudioController
 from .ocr import ScreenOcrController
@@ -167,6 +168,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.vault = ClipboardVaultController(self)
         self.niri_hub = NiriHubController(self)
         self.jobs = Jobs(self)
+        self.workflow = Workflow(self)
         self._apply_policy()
         self._mount_webview()
         self.connect("notify::is-active", self._on_active_changed)
@@ -386,6 +388,9 @@ class MainWindow(Adw.ApplicationWindow):
         try:
             data = raw if isinstance(raw, dict) else json.loads(raw)
             action = data["action"]
+            if action.startswith("flow_"):
+                self.workflow.handle(data)
+                return False
             if action.startswith("jobs_"):
                 self.jobs.handle(data)
                 return False
@@ -439,6 +444,8 @@ class MainWindow(Adw.ApplicationWindow):
                     self._ensure_tick()
             elif action == "view":
                 self.active_view = data["view"]
+                if self.active_view == "workflow":
+                    self.workflow.push()
                 if self.active_view == "vault":
                     self.vault.push_state()
                 self.niri_hub.watch(self.active_view == "niri")
@@ -1071,6 +1078,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.ipc = None
         if hasattr(self, "jobs"):
             self.jobs.close()
+        if hasattr(self, "workflow"):
+            self.workflow.close()
         self.studio.cleanup()
         self.media.cleanup()
         self.ocr.cleanup()
@@ -1101,6 +1110,7 @@ class MainWindow(Adw.ApplicationWindow):
         if self.cfg.background and (
             self.studio.operation or self.media.operation or self.drive.is_running
             or self.drop.is_running or self.ocr.is_running
+            or getattr(getattr(self, "workflow", None), "is_running", False)
             or self.vault.watcher.is_running or self.busy()
         ):
             save_config(self.cfg)

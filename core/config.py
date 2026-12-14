@@ -270,6 +270,7 @@ class AppConfig:
     active_preset: str
     performance_profile: str = "balanced"
     heavy_workers: int = 0
+    workflows: dict[str, list[str]] = field(default_factory=dict)
     background: bool = False
     glass: bool = True
     theme: int = 0
@@ -283,6 +284,7 @@ class AppConfig:
 
     def __init__(self, chat=None, click=None, *, presets=None, active_preset="Default",
                  gdrive=None, studio=None, drop=None, media=None, ocr=None, vault=None):
+        self.workflows = {}
         self.gdrive = gdrive or GDriveConfig()
         self.studio = studio if studio is not None else StudioConfig()
         self.drop = drop if drop is not None else DropConfig()
@@ -377,6 +379,15 @@ def load_config(path: Path = CONFIG_FILE) -> AppConfig:
             cfg = AppConfig(presets=presets, active_preset=raw.get("active_preset"))
         else:
             cfg = AppConfig(presets={"Default": _parse_preset(raw)})
+        flows = raw.get("workflows")
+        if isinstance(flows, dict) and flows:
+            from .workflows import STEPS
+            for name, steps in flows.items():
+                if (0 < len(name.strip()) <= 48 and isinstance(steps, list) and 0 < len(steps) <= len(STEPS)
+                        and all(isinstance(step, str) and step in STEPS for step in steps)):
+                    cfg.workflows[name] = steps
+                    if len(cfg.workflows) == 32:
+                        break
         studio = raw.get("studio", {})
         output_dir = studio.get("output_dir") if isinstance(studio, dict) else None
         if isinstance(output_dir, str) and output_dir.strip():

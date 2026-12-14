@@ -3,7 +3,7 @@
   <h1>Niri Auto Tool</h1>
   <p>
     <strong>Bộ công cụ desktop gọn nhẹ cho Fedora Linux + Niri (Wayland)</strong><br />
-    Auto Chat trên Vesktop · Auto Click · Tải PDF Drive · PDF Studio · Local Drop · Media Studio · Screen OCR · Kho Clipboard · Niri Hub
+    Auto Chat trên Vesktop · Auto Click · Tải PDF Drive · PDF Studio · Local Drop · Media Studio · Screen OCR · Kho Clipboard · Niri Hub · Quy trình
   </p>
   <p>
     <img src="https://img.shields.io/badge/Fedora-Linux-51A2DA?style=flat-square&logo=fedora&logoColor=white" alt="Fedora Linux" />
@@ -29,6 +29,7 @@
 | `Ctrl+7` | **Screen OCR & Quick Snip** | Chụp vùng hoặc toàn màn hình trên Wayland bằng `grim` và `slurp`, hoặc lấy ảnh từ clipboard. Nhận dạng tiếng Việt và tiếng Anh bằng `tesseract`, tự đảo ngược ảnh nền tối trước khi nhận dạng, hỗ trợ nhận dạng lại (Re-OCR), lịch sử và chuyển kết quả sang Local Drop, Media Studio hoặc PDF Studio. |
 | `Ctrl+8` | **Clipboard Vault & Snippets** | Lưu lịch sử clipboard cục bộ quyền `0600`, chống trùng lặp, ghim mục quan trọng, lọc khóa bí mật/token, tìm kiếm tiếng Việt không dấu, snippet động (`{date}`, `{time}`, `{year}`, `{weekday}`), theo dõi clipboard Wayland (`wl-paste --watch`) và đẩy nhanh sang Local Drop. |
 | `Ctrl+9` | **Niri Workspace & Window Hub** | Ảnh chụp nhanh Workspace / Cửa sổ / Màn hình từ Niri IPC, lọc theo tên ứng dụng hoặc tiêu đề, chuyển/đặt tên workspace, Focus / Float / Move / Close cửa sổ, chạy thao tác Niri an toàn (`toggle-overview`, `center-column`, `maximize-column`, `fullscreen-window`) và lưu **Macro Niri** nhanh (chuyển workspace hoặc focus/mở ứng dụng). |
+| `Ctrl+0` | **Quy trình** | Sắp xếp các bước, lưu mẫu và chạy tác vụ PDF, video hoặc OCR vào Vault. |
 
 ---
 
@@ -168,3 +169,13 @@ Ctrl+L hiển thị các tác vụ đang chạy, chuyển đến công cụ ho�
 PDF Studio có thể chọn trang nghi trắng hoặc trùng theo ảnh thu nhỏ. Kiểm tra lại trước khi xóa. Bật OCR tiếng Việt, Anh hoặc cả hai để xuất PDF tìm kiếm được. Tùy chọn này raster hóa trang, cần Poppler, Tesseract và gói ngôn ngữ tương ứng. Tắt OCR nếu cần giữ đồ họa vector.
 
 Media Studio hỗ trợ MP4 bằng CPU, Auto, NVENC, QSV và VA-API. Auto mã hóa thử một khung hình rồi dự phòng CPU khi GPU lỗi. Mục tiêu MiB là ước tính bitrate một lượt và có thể tạo tệp lớn hơn bản gốc. Chọn 0 để dùng mức chất lượng. GPU thật chưa được xác minh trên môi trường headless.
+
+### v2.5
+
+Mở Quy trình bằng Ctrl+0. Chọn tệp, kéo thả hoặc nhập danh sách từ Local Drop và Media. Sắp xếp tệp và bước bằng kéo thả hoặc nút mũi tên. Lưu tối đa 32 mẫu theo tên, chỉ gồm loại bước. Các mẫu không chứa đường dẫn hay lệnh shell. Chọn Chạy để bắt đầu và Hủy để dừng. Có thể theo dõi bằng Ctrl+L.
+
+- Quét tài liệu dùng ảnh hoặc PDF và tạo PDF OCR trong thư mục của PDF Studio.
+- Chụp và lưu chữ cần danh sách đầu vào trống, dùng grim và slurp. Nếu đã có ảnh, bỏ bước chụp. Văn bản được lọc theo thiết lập Vault.
+- Nén video nhận một video và xuất MP4 cao tối đa 1080 px vào thư mục Media, tắt sao chép metadata toàn cục và chương. Không tự động gửi tệp ra mạng.
+
+Thử nghiệm riêng với Weston bằng `python3 scripts/check_ui.py --workflow --renderer low-memory --out /tmp/niri-workflow-test` với thư mục kết quả chưa tồn tại.

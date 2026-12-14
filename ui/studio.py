@@ -213,6 +213,9 @@ class Studio:
 
     def drop(self, _target, files, _x, _y):
         paths = [f.get_path() for f in files.get_files()]
+        if self.window.active_view == "workflow":
+            self.window.workflow.add(paths)
+            return True
         if self.window.active_view == "drop":
             self.window.drop.share_dropped_paths(paths, switch_tab=False)
         elif self.window.active_view == "media":

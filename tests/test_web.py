@@ -228,7 +228,9 @@ assert.equal(writes, 5);
         html = (web / "index.html").read_text()
         app = (web / "app.js").read_text()
         dock = re.search(r'<nav class="glass-dock".*?</nav>', html, re.S)[0]
-        self.assertEqual(len(re.findall(r"<button data-view=", dock)), 10)
+        self.assertEqual(len(re.findall(r"<button data-view=", dock)), 11)
+        self.assertIn('data-view="workflow"', dock)
+        self.assertIn('key === "0") navigate("workflow")', app)
         self.assertRegex(dock, r'<button data-view="ocr"[^>]*aria-keyshortcuts="Control\+7"')
         self.assertIn('data-icon="ocr"', dock)
         self.assertRegex(html, r'<button id="helpTrigger"[^>]*data-view="help"')

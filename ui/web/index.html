@@ -14,6 +14,7 @@
 <script defer src="palette.js"></script>
 <script defer src="vault.js"></script>
 <script defer src="niri_hub.js"></script>
+<script defer src="workflow.js"></script>
 <script defer src="app.js"></script>
 </head>
 <body>
@@ -38,6 +39,7 @@
       <button data-view="vault" data-i18n="navVault" aria-keyshortcuts="Control+8"><i data-icon="vault" aria-hidden="true"></i></button>
       <button data-view="niri" data-i18n="navNiriHub" aria-keyshortcuts="Control+9"><i data-icon="niri" aria-hidden="true"></i></button>
       <span class="dock-sep" aria-hidden="true"></span>
+      <button data-view="workflow" data-i18n="navWorkflow" aria-keyshortcuts="Control+0"><i data-icon="layers" aria-hidden="true"></i></button>
       <button data-view="log" data-i18n="navLog">Nhật ký</button>
     </nav>
 
@@ -853,6 +855,57 @@
           </div>
           <div id="niriMacrosList" class="niri-list"></div>
           <p id="niriMacrosEmpty" class="muted" data-i18n="niriMacrosEmpty"></p>
+        </section>
+      </div>
+    </article>
+
+    <article id="workflow" class="view" hidden>
+      <section class="hero glass-panel">
+        <div class="hero-main">
+          <h2 data-i18n="navWorkflow"></h2>
+          <div class="actions">
+            <button id="flowRun" class="primary" data-i18n="flowRun"></button>
+            <button id="flowCancel" disabled data-i18n="cancel"></button>
+          </div>
+        </div>
+        <p id="flowStatus" role="status"></p>
+        <button id="flowOpen" hidden data-i18n="flowFolder"></button>
+      </section>
+      <div class="flow-grid">
+        <section class="glass-panel">
+          <h3 data-i18n="flowQueue"></h3>
+          <div class="actions">
+            <button id="flowPick" data-i18n="flowPick"></button>
+            <button id="flowMedia" data-i18n="flowMedia"></button>
+            <button id="flowDrop" data-i18n="flowDrop"></button>
+            <button id="flowClear" data-i18n="clear"></button>
+          </div>
+          <p class="muted" data-i18n="flowOrder"></p>
+          <ol id="flowFiles"></ol>
+        </section>
+        <section class="glass-panel">
+          <h3 data-i18n="flowPreset"></h3>
+          <div class="actions">
+            <button id="flowScan" data-i18n="flowScan"></button>
+            <button id="flowCapture" data-i18n="flowCapture"></button>
+            <button id="flowClip" data-i18n="flowClip"></button>
+          </div>
+          <div class="actions flow-saved">
+            <select id="flowSaved" data-i18n-aria="flowPreset"></select>
+            <button id="flowLoad" data-i18n="flowLoad"></button>
+            <button id="flowDelete" data-i18n="delete"></button>
+          </div>
+          <h3 data-i18n="flowBuild"></h3>
+          <ol id="flowSteps"></ol>
+          <div class="actions">
+            <select id="flowSelect" data-i18n-aria="flowBuild"></select>
+            <button id="flowAdd" data-i18n="flowAdd"></button>
+          </div>
+          <div class="actions flow-saved">
+            <input id="flowName" maxlength="48" data-i18n-aria="flowName" data-i18n-ph="flowName">
+            <button id="flowSave" data-i18n="save"></button>
+          </div>
+          <p data-i18n="flowHelp" class="muted"></p>
         </section>
       </div>
     </article>

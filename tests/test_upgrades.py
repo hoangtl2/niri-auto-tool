@@ -85,3 +85,42 @@ class UpgradeTests(unittest.TestCase):
         from core.pdf_studio import export_pages_to_pdf
         with self.assertRaisesRegex(ValueError, "OCR language"):
             export_pages_to_pdf([], "x.pdf", ocr_lang="bad")
+
+    def test_pipelines_validate_types_and_cancellation(self):
+        from concurrent.futures import CancelledError
+        from threading import Event
+        from core import workflows
+        image = self.root / "test.png"
+        for paths, steps in [([], ["pdf"]), ([image], ["snip", "ocr", "vault"]),
+                             ([image], ["ocr", "compact"]), ([image], ["video"]),
+                             ([image], ["resize", "resize", "pdf"]), ([image], ["unknown"])]:
+            with self.assertRaises(ValueError):
+                workflows.validate(paths, steps)
+        workflows.validate([], ["snip", "ocr", "compact", "vault"])
+        cancel = Event()
+        cancel.set()
+        with self.assertRaises(CancelledError):
+            workflows.run([], ["snip", "ocr", "vault"], self.root, "eng", cancel, lambda *_: None)
+
+    def test_pipeline_ocr_and_pdf(self):
+        from unittest.mock import patch
+        from threading import Event
+        from core import workflows
+        from PIL import Image
+        image = self.root / "input.png"
+        with Image.new("RGB", (600, 600), "white") as img:
+            img.save(image)
+        def run(steps):
+            return workflows.run([image], steps, self.root, "eng", Event(), lambda *_: None)
+        with patch.object(workflows, "run_ocr_image", return_value={"text": " a  b\nc "}):
+            self.assertEqual(run(["ocr", "compact", "vault"]), {"text": "a b c"})
+        with patch.object(workflows, "export_pages_to_pdf", return_value={"path": "new.pdf"}):
+            self.assertEqual(run(["strip", "resize", "pdf"]), {"path": "new.pdf"})
+
+    def test_workflow_presets_persist_without_arbitrary_commands(self):
+        from core.config import AppConfig, load_config, save_config
+        cfg = AppConfig()
+        cfg.workflows = {"receipt": ["ocr", "compact", "vault"], "invalid": ["shell"]}
+        path = self.root / "config.json"
+        save_config(cfg, path)
+        self.assertEqual(load_config(path).workflows, {"receipt": ["ocr", "compact", "vault"]})

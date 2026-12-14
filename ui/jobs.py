@@ -81,7 +81,7 @@ class Jobs:
         w = self.win
         if data["action"] == "jobs_recover":
             self.resolve(data.get("restore") is True)
-        workers = {**w.workers, "drive": w.drive, "drop": w.drop.server,
+        workers = {**w.workers, "drive": w.drive, "drop": w.drop.server, "workflow": w.workflow,
                    "studio": w.studio.worker, "media": w.media.worker, "ocr": w.ocr.worker}
         active = [name for name, worker in workers.items() if worker.is_running]
         if data["action"] == "jobs_stop":

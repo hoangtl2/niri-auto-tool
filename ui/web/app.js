@@ -413,6 +413,7 @@ function backendText(backend) {
   return I18N.t("backendMissing");
 }
 function applyLanguage() {
+  if (current === "workflow") send("flow_list");
   if (!model) return;
   const lang = model.lang || "vi";
   if (I18N.getLang() !== lang) {
@@ -1327,6 +1328,7 @@ window.addEventListener("pagehide", () => {
   pdfStudio.stopMotion();
 });
 window.receive = (event, data) => {
+  if (event === "workflow") return renderWorkflow(data);
   if (event === "jobs") return renderJobs(data);
   if (event === "suspend") return send("suspended", {ticket: data, session: suspendSession()});
   if (event === "restore") return restoreSession(data);
@@ -1475,6 +1477,7 @@ document.addEventListener("keydown", e => {
   else if (key === "7") navigate("ocr");
   else if (key === "8") navigate("vault");
   else if (key === "9") navigate("niri");
+  else if (key === "0") navigate("workflow");
   else if (key === "enter" && current === "studio") $("#makePdf").click();
   else if (key === "l") navigate(current === "log" ? previous : "log");
   else if (key === "enter" && current === "drive") $("#download").click();
@@ -1489,6 +1492,7 @@ document.addEventListener("keydown", e => {
   else return;
   e.preventDefault();
 });
+const renderWorkflow = createWorkflow(send);
 const pdfStudio = createStudio(send, navigate);
 const localDrop = createLocalDrop(send, navigate, () => current === "drop");
 const mediaStudio = createMediaStudio(send, navigate, () => current === "media");

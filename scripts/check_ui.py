@@ -68,6 +68,40 @@ def check(home, output, natural):
             if (actual != "GskCairoRenderer" or policy != WebKit.HardwareAccelerationPolicy.NEVER
                     or "GSK_RENDERER" in os.environ or "GDK_DISABLE" in os.environ):
                 raise AssertionError("renderer policy or environment restoration")
+        if os.getenv("CHECK_WORKFLOW"):
+            from bench_jobs import fixtures
+            fixtures(home, "ocr", os.environ.copy())
+            js("document.querySelector('[data-view=workflow]').click()")
+            wait(3, lambda: win.active_view == "workflow")
+            win.workflow.add([home / "0.png"])
+            js("document.getElementById('flowScan').click()")
+            wait(3, lambda: win.workflow.steps == ["searchable"])
+            js("document.getElementById('flowName').value='Test';document.getElementById('flowSave').click()")
+            wait(3, lambda: win.cfg.workflows.get("Test") == ["searchable"])
+            js("document.getElementById('flowClip').click()")
+            wait(3, lambda: win.workflow.steps == ["video"])
+            js("document.getElementById('flowLoad').click()")
+            wait(3, lambda: win.workflow.steps == ["searchable"])
+            js("document.getElementById('flowRun').click()")
+            wait(30, lambda: win.workflow.status in ("flowDone", "flowFailed", "flowMissing"))
+            if not win.workflow.path:
+                raise AssertionError(win.workflow.detail)
+            text = subprocess.check_output(["pdftotext", win.workflow.path, "-"])
+            if b"2026" not in text:
+                raise AssertionError("missing OCR text")
+            wait(.4)
+            js("document.getAnimations().forEach(a=>{if(a.animationName==='viewIn')a.finish()})")
+            wait(.15)
+            capture("workflow")
+            js("document.getElementById('flowCapture').click()")
+            wait(3, lambda: win.workflow.steps[0] == "snip")
+            js("document.querySelector('#flowSteps li button:last-child').click()")
+            wait(3, lambda: win.workflow.steps[0] == "ocr")
+            js("document.getElementById('flowRun').click()")
+            wait(20, lambda: bool(win.vault.vault.history))
+            if "2026" not in win.vault.vault.history[0].text:
+                raise AssertionError("missing Vault text")
+            return
         if os.getenv("CHECK_ACTIONS"):
             from core.config import ChatRule
 
@@ -145,7 +179,7 @@ def check(home, output, natural):
                 if win.cfg.glass != (i % 2 == 0):
                     js("document.getElementById('glass').click()")
                 wait(.35)
-                for tab in "chat click drive studio drop media ocr vault niri".split():
+                for tab in "chat click drive studio drop media ocr vault niri workflow".split():
                     js(f"document.querySelector('button[data-view={tab}]').click()")
                     wait(.3)
                     # Seatless WebKit may freeze a compositor animation at its first frame.
@@ -342,6 +376,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--renderer", choices=("system", "low-memory"), default="system")
     parser.add_argument("--profile-check", action="store_true")
+    parser.add_argument("--workflow", action="store_true")
     parser.add_argument("--actions", action="store_true")
     parser.add_argument("--matrix", type=int, choices=(1, 2), help="layout check at GTK scale")
     parser.add_argument("--scale-test", action="store_true")
@@ -357,6 +392,8 @@ def main():
         if args.matrix:
             env["CHECK_MATRIX"] = str(args.matrix)
         env["NIRI_AUTO_RENDERER"] = args.renderer
+        if args.workflow:
+            env["CHECK_WORKFLOW"] = "1"
         if args.actions:
             env["CHECK_ACTIONS"] = "1"
         if args.scale_test:

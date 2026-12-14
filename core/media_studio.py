@@ -403,6 +403,7 @@ class MediaTranscodeOptions:
 
     encoder: str = "cpu"
     target_mib: int = 0
+    strip_metadata: bool = False
 
     def validate(self) -> None:
         if not isinstance(self.preset, str) or self.preset not in MEDIA_PRESETS:
@@ -512,6 +513,8 @@ def _transcode_command(source, target, options, info, start, end):
         bitrate = options.audio_bitrate
         bitrate = bitrate[:-1] + ("k" if bitrate[-1].lower() == "k" else "M")
         command += ["-map", "0:a:0", "-c:a", codec, "-b:a", bitrate]
+    if options.strip_metadata:
+        command += ["-map_metadata", "-1", "-map_chapters", "-1"]
     if preset in {"mp4", "m4a"}:
         command += ["-movflags", "+faststart"]
     return [*command, target]

@@ -1696,3 +1696,15 @@ body.window-blurred dialog { animation: none !important; }
 .ruleGrip { cursor: grab; user-select: none; -webkit-user-drag: element; color: var(--muted); font-size: 20px; }
 .ruleTarget { outline: 2px solid var(--accent); }
 .rule-top button { padding: 4px 8px; }
+
+.flow-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 395px), 1fr)); gap: 16px; }
+.flow-grid section { min-width: 0; }
+.flow-grid ol { padding: 0; max-height: 42vh; overflow: auto; color: var(--muted); }
+.flow-grid li { display: flex; align-items: center; gap: 5px; padding: 9px 0; border-bottom: 1px solid var(--border); }
+.flow-grid li[draggable="true"] { cursor: grab; }
+.flow-grid li span { flex: 1; color: var(--text); overflow-wrap: anywhere; }
+.flow-grid li button { padding: 6px 10px; }
+.flow-grid h3:not(:first-child), .flow-grid p, #flowStatus { margin-top: 16px; }
+#flowStatus { overflow-wrap: anywhere; }
+.flow-saved { margin-top: 12px; }
+.flow-saved :is(input,select) { flex: 1; min-width: 100px; max-width: 100%; }
