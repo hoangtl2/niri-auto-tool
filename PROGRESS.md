@@ -206,11 +206,11 @@ MODE: AUTONOMOUS_PERFORMANCE_ENGINEERING
 TARGET_BRANCH: perf/v2.1-performance-efficiency
 TOTAL_PHASES: 14
 CURRENT_PHASE: 13
-CURRENT_TASK: A7
-LAST_COMPLETED_TASK: 13.2
-LAST_VERIFIED_PUSH: a01fc14cf4eda1a111e6154acbdfa1958da8d707
-PENDING_TASKS: A7 and remaining unchecked items below
-KNOWN_BLOCKERS: native GPU qualification pending, see PERFORMANCE.md
+CURRENT_TASK: complete
+LAST_COMPLETED_TASK: A7
+LAST_VERIFIED_PUSH: fdad5256a9439ae7e7124eb77c6c7cfb9d39b5b5
+PENDING_TASKS: none in automated scope, see manual qualifications below
+KNOWN_BLOCKERS: native GPU, physical hover, desktop file drops, screen reader and live integrations unverified
 ```
 
 States are [ ] pending, [~] active, [x] verified and [!] blocked.
@@ -255,4 +255,4 @@ Git history and the remote ref take precedence over the last recorded push.
 - [x] 12.2 Exercise keyboard, pointer, dialogs, motion, localization and accessibility. scripts/check_ui.py --actions exercised Ctrl+1..9/L/K, filter, palette ARIA and focus, modal cancel, VI/EN, rule drag/drop handlers, Drive loading lock, toast expiry and Eco motion. Four snapshots inspected, three Node scripts passed. Synthetic DOM only. Physical hover, OS drops and screen reader remain manual.
 - [x] 13.1 Repeat controlled comparisons against original and investigate gaps. scripts/compare_profiles.py completed 20 UI and 48 job trials against archived 637169e. Image and OCR digests matched and all Vault histories reloaded. Eco met five PSS targets. Documented timing, CPU, serialization and renderer tradeoffs. Six focused tests passed.
 - [x] 13.2 Publish measurements, installation, profiles, limitations and rollback. README.md covers upgrade, rollback, profile choices, render troubleshooting and optional measurement tools. PERFORMANCE.md includes paired results and native UI commands. Verified bash syntax and installation including wrapper --help in a disposable HOME.
-- [~] A7 Final UI, evidence, regression and synchronization audit.
+- [x] A7 Final UI, evidence, regression and synchronization audit. Reviewed 7fc9144..fdad525 and full baseline whitespace, all 68 paired trials, resource ownership, cancellation, private fixture and child lifetimes, UI, VI/EN, compatible settings and dependencies. Weston 340 passed, zero failed or skipped in 27.638 s. Three standalone Node scripts, Python compilation and JS syntax passed. Manual qualifications remain before production. No merge.
