@@ -335,16 +335,35 @@ body.solid .glass-dock {
 .preset-trigger .chev { color: var(--muted); font-size: 11px; transition: transform 0.16s ease; }
 .preset-popover[open] .chev { transform: rotate(180deg); }
 
-.popover-panel {
+.preset-popover .popover-panel {
   position: absolute;
   top: calc(100% + 8px);
-  right: 0;
-  width: 268px;
+  left: 0;
+  background: color-mix(in srgb, var(--panel-solid) 96%, transparent);
+  width: 284px;
+  max-height: calc(100vh - 110px);
+  overflow-y: auto;
   padding: 14px;
   z-index: 50;
   box-shadow: inset 0 1px 0 var(--specular), var(--shadow);
   animation: popIn 0.16s cubic-bezier(.22,1,.36,1);
 }
+
+.performance {
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1fr minmax(110px, auto);
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.performance select { font-size: inherit; min-width: 0; padding: 6px 8px; }
+.performance small, .performance button { grid-column: 1 / -1; font-size: 12px; }
+.performance small { color: var(--muted); line-height: 1.4; }
+.performance #policyHelp { color: var(--accent); }
+.performance button { justify-self: start; padding: 5px 9px; }
+body.eco .hero .ok::before, body.eco main article:not([hidden]) { animation: none; }
 
 @keyframes popIn {
   from { opacity: 0; transform: translateY(-6px) scale(0.98); }

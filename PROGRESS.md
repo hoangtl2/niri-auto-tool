@@ -205,11 +205,11 @@ NEW_TOOLS_CREATED: 4/4
 MODE: AUTONOMOUS_PERFORMANCE_ENGINEERING
 TARGET_BRANCH: perf/v2.1-performance-efficiency
 TOTAL_PHASES: 14
-CURRENT_PHASE: 10
-CURRENT_TASK: 10.2
-LAST_COMPLETED_TASK: 10.1
-LAST_VERIFIED_PUSH: 51b02919d93eb8afe27afe863d909081d51d0f06
-PENDING_TASKS: 10.2 and remaining unchecked items below
+CURRENT_PHASE: 11
+CURRENT_TASK: 11.1
+LAST_COMPLETED_TASK: 10.2
+LAST_VERIFIED_PUSH: 4cdbe830c5abaa2ccb5e7bce34cc786a4b418159
+PENDING_TASKS: 11.1 and remaining unchecked items below
 KNOWN_BLOCKERS: native GPU qualification pending, see PERFORMANCE.md
 ```
 
@@ -247,8 +247,8 @@ Git history and the remote ref take precedence over the last recorded push.
 - [x] 9.2 Check Drop streaming, caches, SSE and Drive queue teardown. core/local_drop.py shares frames after authorization and caches LAN discovery for five seconds. ui/drop.py no longer logs synced content. 66 tests and Node Drop rendering passed. Existing Drive queue verified with one mock browser, three page closures and retry/cancel coverage.
 - [x] A5 Storage, IPC and frontend audit. Reviewed 951b5f6..d5a3384, 15 files. Weston 337/337, JS and Python syntax, Node rendering, permissions, failed writes, restart, hidden state, VI/EN, SSE revocation, cancellation and mocked browser teardown passed. Worst Vault p95 2.405 ms. No new runtime dependencies. Live Drive excluded.
 - [x] 10.1 Apply Eco, Balanced and Performance policies with compatible defaults. core/config.py, ui/bridge.py and launcher load validated policies before GTK. ui/window.py applies workers, cache and scheduling live. tests/test_profiles.py covers twelve combinations, restart, invalid settings and environment priority. Weston 127/127.
-- [~] 10.2 Bilingual accessible controls, restart guidance, reset and persistence.
-- [ ] 11.1 Mixed workflows, pressure, cancellation, retry and shutdown stress.
+- [x] 10.2 Bilingual accessible controls, restart guidance, reset and persistence. ui/web settings, i18n, CSS and scripts/check_ui.py --profile-check cover real VI/EN controls, reset, motion and two launcher sessions. Fixed clipped popover and contrast after native inspection. Weston 53/53. Eco restored Cairo + NEVER and two workers.
+- [~] 11.1 Mixed workflows, pressure, cancellation, retry and shutdown stress.
 - [ ] 11.2 Run 500 switches, 20 cycles and 30 minutes idle, analyze retained resources.
 - [ ] A6 Profiles and stress audit.
 - [ ] 12.1 Inspect nine tools, themes, glass modes, widths, scale and profiles.

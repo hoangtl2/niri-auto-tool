@@ -360,3 +360,9 @@ variables take priority. The worker selector overrides automatic limits,
 subject to CPU and memory headroom. Existing jobs are allowed to finish,
 and a larger pool can take effect at the next batch. Polling suppresses
 inactive checks and backs off repeated failures. No output quality changes.
+
+The preset menu includes automatic or manual workers, profile descriptions,
+restart guidance and reset. Run python3 scripts/check_ui.py --profile-check
+--out /tmp/profile-check with a fresh output path. Two separate processes
+shared one isolated profile. The second restored Eco with two workers and
+Cairo/NEVER. Existing installations default to Balanced.

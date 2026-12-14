@@ -68,6 +68,37 @@ def check(home, output, natural):
             if (actual != "GskCairoRenderer" or policy != WebKit.HardwareAccelerationPolicy.NEVER
                     or "GSK_RENDERER" in os.environ or "GDK_DISABLE" in os.environ):
                 raise AssertionError("renderer policy or environment restoration")
+        if stage := os.getenv("CHECK_POLICY"):
+            from core.resources import budget
+            if stage == "restart":
+                if (win.cfg.performance_profile != "eco" or win.cfg.heavy_workers != 2
+                        or actual != "GskCairoRenderer" or policy != WebKit.HardwareAccelerationPolicy.NEVER):
+                    raise AssertionError("restart did not restore Eco")
+            js("document.querySelector('#presetMenu').open=true")
+            wait(.3)
+            if js("""(() => {const r = document.querySelector('.popover-panel').getBoundingClientRect();
+                     return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;})()""") != "true":
+                raise AssertionError("menu clipped")
+            capture("menu-" + stage)
+            js("document.getElementById('resetPolicy').click()")
+            wait(3, lambda: win.cfg.performance_profile == "balanced" and not win.cfg.heavy_workers)
+            if stage == "restart":
+                return
+            for profile in ("performance", "balanced", "eco"):
+                js(f"document.getElementById('policy').value='{profile}';"
+                   "document.getElementById('policy').dispatchEvent(new Event('change'))")
+                wait(3, lambda: win.cfg.performance_profile == profile)
+                if js("document.body.classList.contains('eco')") != str(profile == "eco").lower():
+                    raise AssertionError("motion policy")
+            js("document.getElementById('heavyWorkers').value='2';"
+               "document.getElementById('heavyWorkers').dispatchEvent(new Event('change'))")
+            wait(3, lambda: win.cfg.heavy_workers == 2)
+            if budget.workers(4) != min(2, os.process_cpu_count() or 1):
+                raise AssertionError("worker limit")
+            js("document.querySelector('#lang').click(); document.querySelector('#presetMenu').open=true")
+            wait(.4)
+            capture("menu-en")
+            return
         if os.getenv("CHECK_SCALE"):
             from core.config import ChatRule
             for count in (1, 50, 200):
@@ -214,6 +245,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--renderer", choices=("system", "low-memory"), default="system")
+    parser.add_argument("--profile-check", action="store_true")
     parser.add_argument("--scale-test", action="store_true")
     parser.add_argument("--natural", action="store_true", help="use the full background timer")
     parser.add_argument("--child", type=Path, help=argparse.SUPPRESS)
@@ -226,6 +258,14 @@ def main():
         env["NIRI_AUTO_RENDERER"] = args.renderer
         if args.scale_test:
             env["CHECK_SCALE"] = "1"
+        if args.profile_check:
+            env.pop("NIRI_AUTO_RENDERER")
+            for stage in ("initial", "restart"):
+                env["CHECK_POLICY"] = stage
+                subprocess.run([sys.executable, str(Path(__file__).resolve()), "--out",
+                                str(args.out.resolve()), "--child", tmp],
+                               cwd=tmp, env=env, check=True, timeout=60)
+            return
         subprocess.run([sys.executable, str(Path(__file__).resolve()), "--out", str(args.out.resolve()),
                         "--child", tmp] + (["--natural"] if args.natural else []),
                        cwd=tmp, env=env, check=True, timeout=350 if args.natural else 120)

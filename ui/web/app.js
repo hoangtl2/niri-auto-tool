@@ -395,6 +395,7 @@ function applyLanguage() {
     clipboardVault.refreshI18n();
     niriHub.refreshI18n();
   }
+  syncPolicy();
   syncDefaultRuleCopy();
   highlights();
   scheduleDockIndicatorUpdate();
@@ -417,6 +418,24 @@ $("#theme").onchange = e => edit("app", "theme", e.target.selectedIndex);
 for (const b of all("[data-theme-pick]")) b.onclick = () => edit("app", "theme", Number(b.dataset.themePick));
 $("#glass").onclick = () => edit("app", "glass", !model.glass);
 $("#lang").onclick = () => edit("app", "lang", model.lang === "en" ? "vi" : "en");
+function syncPolicy() {
+  const profile = model.performance_profile;
+  $("#policy").value = profile;
+  $("#heavyWorkers").value = String(model.heavy_workers);
+  document.body.classList.toggle("eco", profile === "eco");
+  const hints = {eco: "policyEco", balanced: "policyBalanced", performance: "policyPerformance"};
+  setText($("#policyHelp"), I18N.t(hints[profile]));
+}
+$("#policy").onchange = e => {
+  edit("app", "performance_profile", e.target.value);
+  syncPolicy();
+};
+$("#heavyWorkers").onchange = e => edit("app", "heavy_workers", Number(e.target.value));
+$("#resetPolicy").onclick = () => {
+  edit("app", "performance_profile", "balanced");
+  edit("app", "heavy_workers", 0);
+  syncPolicy();
+};
 $("#background").onchange = e => edit("app", "background", e.target.checked);
 for (const b of all("[data-mouse]")) b.onclick = () => edit("click", "button", b.dataset.mouse);
 for (const b of all("[data-click-mode]")) b.onclick = () => edit("click", "mode", b.dataset.clickMode);
@@ -1182,7 +1201,17 @@ function render(s) {
     renderDrive(s.gdrive);
   }
 }
+function fitPresetMenu() {
+  const menu = $("#presetMenu");
+  if (!menu.open) return;
+  const panel = menu.querySelector(".popover-panel");
+  const anchor = menu.getBoundingClientRect();
+  panel.style.left = Math.min(0, innerWidth - anchor.left - panel.offsetWidth - 12) + "px";
+  panel.style.maxHeight = Math.max(100, innerHeight - anchor.bottom - 20) + "px";
+}
+window.addEventListener("resize", fitPresetMenu);
 $("#presetMenu").addEventListener("toggle", () => {
+  fitPresetMenu();
   if ($("#presetMenu").open && lastState) renderStats(lastState);
 });
 let lastStatsSignature = "";

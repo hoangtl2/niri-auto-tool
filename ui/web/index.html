@@ -60,6 +60,24 @@
             <button id="delete" data-i18n="delete">Xóa</button>
           </div>
           <div class="popover-sep" role="separator"></div>
+          <section class="performance" aria-labelledby="policyLabel">
+            <label for="policy" id="policyLabel" data-i18n="policyLabel">Hiệu năng</label>
+            <select id="policy" aria-describedby="policyHelp policyRestart" data-i18n-title="policyLabel">
+              <option value="eco">Eco</option>
+              <option value="balanced">Balanced</option>
+              <option value="performance">Performance</option>
+            </select>
+            <small id="policyHelp" aria-live="polite"></small>
+            <label for="heavyWorkers" data-i18n="workerLabel">Số luồng xử lý</label>
+            <select id="heavyWorkers" data-i18n-title="workerHint" aria-describedby="workerHint">
+              <option value="0" data-i18n="workersAuto">Tự động</option>
+              <option>1</option><option>2</option><option>4</option>
+            </select>
+            <small id="workerHint" data-i18n="workerHint"></small>
+            <small id="policyRestart" data-i18n="policyRestart"></small>
+            <button type="button" id="resetPolicy" data-i18n="policyDefault">Khôi phục mặc định</button>
+          </section>
+          <div class="popover-sep" role="separator"></div>
           <dl id="stats"></dl>
         </div>
       </details>
