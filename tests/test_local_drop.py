@@ -640,6 +640,31 @@ class LocalDropServerTests(unittest.TestCase):
             self.server.stop()
             self.assertEqual(stream.read(), b"")
 
+    def test_stop_interrupts_stalled_upload_and_preserves_completed_files(self):
+        import time
+        opener = self._authenticated()
+        self._upload(opener, "done.mp4", b"complete")
+        started = threading.Event()
+        self.server._emit = lambda event, data: (
+            started.set() if event == "transfer_progress" and data["active"] else None
+        )
+        with socket.create_connection(("127.0.0.1", self.server.port), timeout=2) as peer:
+            peer.sendall((
+                f"POST /api/upload HTTP/1.1\r\nHost: localhost\r\nX-Drop-Token: {self.server.token}\r\n"
+                "X-File-Name: partial.mp4\r\nContent-Length: 1048576\r\n\r\npartial"
+            ).encode())
+            self.assertTrue(started.wait(2))
+            partial = self.recv_dir / "partial.mp4"
+            self.assertTrue(partial.exists())
+            self.server.stop()
+            deadline = time.monotonic() + 2
+            while partial.exists() and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertFalse(partial.exists())
+            self.assertIsNone(self.server.snapshot()["transfer"])
+            self.assertEqual((self.recv_dir / "done.mp4").read_bytes(), b"complete")
+            self.assertEqual([f.name for f in self.server.received_files], ["done.mp4"])
+
     def test_transfer_progress_and_received_dismissal(self):
         opener = self._authenticated()
         source = self.root / "transfer.bin"

@@ -291,6 +291,10 @@ def _render_mobile_html(lang: str, host_label: str, reason: str | None = None) -
         "uploading": "Uploading" if en else "Đang gửi",
         "uploadedOk": "Sent!" if en else "Đã gửi xong!",
         "uploadErr": "Upload failed" if en else "Gửi thất bại",
+        "cancelUpload": "Stop sending" if en else "Dừng gửi",
+        "uploadCanceled": "Stopped sending" if en else "Đã dừng gửi",
+        "confirmed": "Confirmed by laptop" if en else "Laptop đã xác nhận",
+        "remaining": "Remaining" if en else "Còn khoảng",
         "phone": "Phone" if en else "Điện thoại",
         "laptop": "Laptop",
     }
@@ -361,8 +365,9 @@ def _render_mobile_html(lang: str, host_label: str, reason: str | None = None) -
   .progress-wrap {{ margin-top: 12px; display: grid; gap: 6px; }}
   [hidden] {{ display: none !important; }}
   .track {{ height: 6px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }}
-  .bar {{ height: 100%; width: 0%; background: var(--accent); transition: width 0.12s linear; }}
-  @media (prefers-reduced-motion: reduce) {{ .bar {{ transition: none; }} }}
+  .bar {{ height: 100%; transform-origin: left; transform: scaleX(0); background: var(--accent); }}
+  #cancelUpload {{ margin-top: 12px; color: var(--red); }}
+  #progLabel {{ overflow-wrap: anywhere; }}
   .pill {{ display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(112,181,217,0.18); color: var(--accent); margin-right: 6px; }}
   .status-msg {{ margin-top: 8px; font-size: 13px; min-height: 18px; }}
   .clip-preview {{ padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: rgba(0,0,0,.22); }}
@@ -417,9 +422,10 @@ def _render_mobile_html(lang: str, host_label: str, reason: str | None = None) -
     <button id="pickBtn" class="btn primary" type="button">{html.escape(copy["pickBtn"])}</button>
     <div id="progWrap" class="progress-wrap" hidden>
       <div class="sub" id="progLabel"></div>
-      <div class="track"><div class="bar" id="progBar"></div></div>
+      <div class="track" id="uploadMeter" role="progressbar" aria-labelledby="progLabel" aria-valuenow="0"><div class="bar" id="progBar"></div></div>
+      <button id="cancelUpload" class="btn" type="button">{html.escape(copy["cancelUpload"])}</button>
     </div>
-    <div id="uploadMsg" class="status-msg muted"></div>
+    <div id="uploadMsg" class="status-msg muted" role="status"></div>
   </section>
 
   <section class="card" aria-labelledby="clipTitle">
@@ -492,46 +498,63 @@ function fallbackCopy(text) {{
   }}
 }}
 
+let activeUpload = null;
+function uploadProgress(pct) {{
+  $("progBar").style.transform = `scaleX(${{pct / 100}})`;
+  $("uploadMeter").setAttribute("aria-valuenow", pct);
+}}
+
 function uploadOne(file, idx, total) {{
   return new Promise((resolve, reject) => {{
     const started = performance.now();
     const xhr = new XMLHttpRequest();
+    activeUpload = xhr;
     xhr.open("POST", "/api/upload");
     xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
     xhr.upload.onprogress = e => {{
-      if (!e.lengthComputable) return;
-      const pct = Math.round((100 * e.loaded) / e.total);
-      const speed = e.loaded * 1000 / Math.max(1, performance.now() - started);
-      $("progBar").style.width = pct + "%";
-      $("progLabel").textContent = `${{T.uploading}} (${{idx + 1}}/${{total}}): ${{file.name}} · ${{pct}}% · ${{fmtSize(speed)}}/s`;
+      if (!e.lengthComputable || !e.total || activeUpload !== xhr) return;
+      const elapsed = performance.now() - started;
+      const pct = Math.floor((100 * e.loaded) / e.total);
+      const speed = e.loaded * 1000 / Math.max(1, elapsed);
+      const seconds = Math.ceil((e.total - e.loaded) / speed);
+      const eta = elapsed >= 1000 && speed && seconds > 0
+        ? ` · ${{T.remaining}} ${{Math.floor(seconds / 60)}}:${{String(seconds % 60).padStart(2, "0")}}` : "";
+      uploadProgress(pct);
+      $("progLabel").textContent = `${{T.uploading}} (${{idx + 1}}/${{total}}): ${{file.name}} · ${{pct}}% · ${{fmtSize(speed)}}/s${{eta}}`;
     }};
     xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject();
     xhr.onerror = () => reject();
+    xhr.onabort = () => reject(new DOMException("Canceled", "AbortError"));
     xhr.send(file);
   }});
 }}
 
 $("pickBtn").onclick = () => $("fileInput").click();
+$("cancelUpload").onclick = () => activeUpload?.abort();
 $("fileInput").onchange = async () => {{
   const files = [...$("fileInput").files];
-  if (!files.length) return;
+  if (activeUpload || !files.length) return;
+  $("pickBtn").hidden = true;
   $("progWrap").hidden = false;
   $("uploadMsg").textContent = "";
   let ok = 0;
   try {{
     for (let i = 0; i < files.length; i++) {{
-      $("progBar").style.width = "0%";
+      uploadProgress(0);
       $("progLabel").textContent = `${{T.uploading}} (${{i + 1}}/${{files.length}}): ${{files[i].name}}`;
       await uploadOne(files[i], i, files.length);
       ok++;
     }}
-    $("progBar").style.width = "100%";
     $("uploadMsg").style.color = "var(--green)";
     $("uploadMsg").textContent = `${{T.uploadedOk}} (${{ok}}/${{files.length}})`;
-  }} catch {{
+  }} catch (error) {{
     $("uploadMsg").style.color = "var(--red)";
-    $("uploadMsg").textContent = T.uploadErr;
+    const reason = error?.name === "AbortError" ? T.uploadCanceled : T.uploadErr;
+    $("uploadMsg").textContent = `${{reason}} · ${{T.confirmed}} ${{ok}}/${{files.length}}`;
   }} finally {{
+    activeUpload = null;
+    $("progWrap").hidden = true;
+    $("pickBtn").hidden = false;
     $("fileInput").value = "";
   }}
 }};
@@ -1307,10 +1330,11 @@ class LocalDropServer:
                         state = dict(active=True, direction=direction, name=name, total=total,
                                      transferred=transferred, speed_bps=transferred / max(now - started, 0.001))
                         with server_ref._lock:
-                            if server_ref._httpd is httpd:
-                                server_ref._transfers[self] = state
-                                if next(reversed(server_ref._transfers)) is self:
-                                    server_ref._emit("transfer_progress", state)
+                            if server_ref._httpd is not httpd:
+                                raise ConnectionResetError("Local Drop stopped")
+                            server_ref._transfers[self] = state
+                            if next(reversed(server_ref._transfers)) is self:
+                                server_ref._emit("transfer_progress", state)
 
                     try:
                         progress(started)
@@ -1591,7 +1615,8 @@ class LocalDropServer:
             self._addresses.clear()
             self._thumb_cache.clear()
             self._thumb_generation += 1
-            if self._transfers:
+            transfers = tuple(self._transfers)
+            if transfers:
                 self._transfers.clear()
                 self._emit("transfer_progress", {"active": False})
             self._cond.notify_all()
@@ -1604,6 +1629,12 @@ class LocalDropServer:
             self._clear_clients()
             self._pin_failures.clear()
             self.pin_code = self.pin_token = ""
+        # Unblock handlers waiting for a stalled peer, including partial uploads.
+        for handler in transfers:
+            try:
+                handler.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # Peer already disconnected.
         if httpd is not None:
             try:
                 httpd.shutdown()

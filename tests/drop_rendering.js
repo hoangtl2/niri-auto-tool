@@ -53,6 +53,11 @@ assert.equal(byId("dropRecvCount").textContent, "0");
 assert.equal(byId("dropTransferName").textContent, "vi:dropReceiving:example.pdf");
 const bar = byId("dropTransferBar");
 assert.equal(bar.style.transform, "scaleX(0.5)");
+assert.doesNotMatch(byId("dropTransferStats").textContent, /dropRemaining/);
+drop.receiveTransfer({...transfer, transferred: 2048, total: 67 * 1024});
+assert.match(byId("dropTransferStats").textContent, /vi:dropRemaining:1:05$/);
+drop.receiveTransfer({...transfer, speed_bps: 0});
+assert.doesNotMatch(byId("dropTransferStats").textContent, /dropRemaining|Infinity|NaN/);
 for (const [transferred, total, fraction] of [[0, 0, 0], [1, 4, 0.25], [4, 4, 1], [5, 4, 1]]) {
   drop.receiveTransfer({...transfer, name: "clip.mp4", transferred, total});
   assert.equal(bar.style.transform, `scaleX(${fraction})`);
