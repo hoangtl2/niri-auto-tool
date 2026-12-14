@@ -542,15 +542,20 @@ function wireRuleOrder(card, id, index) {
 const cards = new Map();
 $("#addRule").onclick = () => send("rule", {op: "add"});
 function buildRules(rules) {
+  const old = new Map(cards);
   cards.clear();
-  $("#rules").replaceChildren();
+  const parent = $("#rules");
+  const ids = new Set(rules.map(r => r.id));
+  for (const [id, el] of old) if (!ids.has(id)) el.remove();
   for (const rule of rules) {
     const id = rule.id;
-    const card = $("#ruleTemplate").content.firstElementChild.cloneNode(true);
+    const card = old.get(id) || $("#ruleTemplate").content.firstElementChild.cloneNode(true);
     const find = q => card.querySelector(q);
     cards.set(id, card);
     wireRuleOrder(card, id, cards.size - 1);
-    $("#rules").append(card);
+    const pos = cards.size - 1;
+    if (parent.children[pos] !== card) parent.insertBefore(card, parent.children[pos] || null);
+    setText(find(".preview span"), rule.preview || "");
     const speeds = [...card.querySelectorAll(".speeds button")];
     const highlight = () => {
       for (const b of speeds) b.classList.toggle("active", parseInt(b.textContent) === rule.interval_sec);
@@ -558,7 +563,10 @@ function buildRules(rules) {
     for (const input of card.querySelectorAll("[data-key]")) {
       const key = input.dataset.key;
       if (input.type === "checkbox") input.checked = rule[key];
-      else input.value = key === "messages" ? rule[key].join("\n") : rule[key];
+      else {
+        const value = key === "messages" ? rule[key].join("\n") : String(rule[key]);
+        if (input.value !== value) input.value = value;
+      }
       input.oninput = () => {
         if (!input.validity.valid) return;
         const value = input.type === "checkbox" ? input.checked :
@@ -1278,6 +1286,30 @@ window.receive = (event, data) => {
   if (event === "vault_notice") return window.receive("notice", I18N.t(data));
   if (event === "niri") niriHub.receive(data);
   if (event === "niri_notice") return window.receive("notice", I18N.t(data));
+  if (event === "rule_order") {
+    const rules = model.chat.rules;
+    const byId = new Map(rules.map(r => [r.id, r]));
+    if (data.length !== rules.length || data.some(id => !byId.has(id))) return;
+    const focus = document.activeElement;
+    const selection = focus?.selectionStart != null && [focus.selectionStart, focus.selectionEnd];
+    rules.splice(0, rules.length, ...data.map(id => byId.get(id)));
+    const parent = $("#rules");
+    const source = $("#planSource"), selected = source.value;
+    data.forEach((id, i) => {
+      const card = cards.get(id);
+      if (parent.children[i] !== card) parent.insertBefore(card, parent.children[i]);
+      wireRuleOrder(card, id, i);
+      source.options[i].value = id;
+      source.options[i].text = rules[i].name;
+    });
+    source.value = selected;
+    if (parent.contains(focus)) {
+      focus.focus({preventScroll: true});
+      if (selection) focus.setSelectionRange(...selection);
+    }
+    hideTimeline();
+    return;
+  }
   if (event === "form") form(data);
   if (event === "state" && model) render(data);
   if (event === "niri_windows" && model) renderNiriWindows(data);

@@ -344,9 +344,10 @@ class MainWindow(Adw.ApplicationWindow):
         return False
 
     def form(self):
-        self.emit("form", form_state(self.cfg))
-        for rule in self.cfg.chat.rules:
-            self.emit("preview", [rule.id, preview("\n".join(rule.messages))])
+        data = form_state(self.cfg)
+        for rule in data["chat"]["rules"]:
+            rule["preview"] = preview("\n".join(rule["messages"]))
+        self.emit("form", data)
 
     def message(self, manager, value):
         if self.web is not None and self.web.get_uri() == INDEX:
@@ -579,7 +580,10 @@ class MainWindow(Adw.ApplicationWindow):
             elif op == "insert":
                 rules.append(ChatRule(name=data["name"], messages=cfg.templates[data["name"]].copy(), enabled=False))
         save_config(self.cfg)
-        self.form()
+        if op == "move":
+            self.emit("rule_order", [r.id for r in rules])
+        else:
+            self.form()
 
     def scan_niri_windows(self):
         def deliver(windows):

@@ -180,6 +180,9 @@ function createStudio(send, navigate) {
     pages.forEach((page, index) => {
       const card = cards.get(page.key);
       if (!card) return;
+      const badgeKey = [index, index === last, I18N.getLang(), page.label].join("|");
+      if (card._badgeKey === badgeKey) return;
+      card._badgeKey = badgeKey;
       const src = card.querySelector(".source");
       const label = displayLabel(page);
       if (src) src.textContent = src.title = label;
@@ -1039,7 +1042,7 @@ function createStudio(send, navigate) {
         render();
         syncLayout();
         if (!byId("studio").hidden && !motionDisabled()) {
-          added.forEach((entry, i) => {
+          added.slice(0, 24).forEach((entry, i) => {
             const el = cards.get(entry.key);
             if (!el) return;
             el.animate(

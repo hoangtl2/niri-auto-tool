@@ -326,3 +326,14 @@ encodes or replacements. A nested rule edit and a mode repair made one
 each. The existing 400 ms UI debounce reads the live configuration and
 shutdown removes the timer before flushing. Configuration stays version 2
 and owner-only. A structural comparison still traverses the settings.
+
+### Chat and Studio DOM
+
+Three low-memory runs of scripts/check_ui.py --scale-test measured median
+form dispatch through a WebKit DOM count of 78.57 ms for the first single
+rule, 39.10 ms for 50 and 107.59 ms for 200. The first call includes cold
+initialization. Initial preview dispatch dropped from N+1 calls to one.
+Reordering the first rule to last preserved active textarea and selection.
+Studio appended 100 cards in 47 ms and another 400 in 127 ms including
+layout, excluding image decoding. Lazy images and keyboard-accessible DOM
+remain in place. Large grids still incur initial layout cost.

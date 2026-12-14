@@ -68,6 +68,34 @@ def check(home, output, natural):
             if (actual != "GskCairoRenderer" or policy != WebKit.HardwareAccelerationPolicy.NEVER
                     or "GSK_RENDERER" in os.environ or "GDK_DISABLE" in os.environ):
                 raise AssertionError("renderer policy or environment restoration")
+        if os.getenv("CHECK_SCALE"):
+            from core.config import ChatRule
+            for count in (1, 50, 200):
+                win.cfg.chat.rules = [ChatRule(name=f"R{i}", messages=["offline"]) for i in range(count)]
+                start = time.perf_counter()
+                win.form()
+                if int(js("document.querySelector('#rules').children.length")) != count:
+                    raise AssertionError("rule count")
+                print("rules", count, round((time.perf_counter() - start) * 1000, 2))
+            js("window.field = document.querySelector('#rules textarea'); field.focus(); field.setSelectionRange(1,3)")
+            win.chat_plan_action(dict(op="move", id=win.cfg.chat.rules[0].id, index=199))
+            if js("document.activeElement===field && field.selectionEnd===3 && "
+                  "document.querySelector('#rules').lastElementChild.contains(field)") != "true":
+                raise AssertionError("rule order or selection")
+            js("document.querySelector('[data-view=studio]').click()")
+            wait(.3)
+            for count in (100, 400):
+                print("append pages", count, js("""(() => {
+                    const start = performance.now();
+                    window.receive('studio', ['append', Array.from({length:%d}, (_, i) =>
+                      ({id:'sample'+i, label:'Test '+i, kind:'pdf', thumb_data_url:''}))]);
+                    return [document.getElementById('pageGrid').children.length,
+                            document.getElementById('pageGrid').offsetHeight, performance.now()-start].join(',');
+                })()""" % count))
+            if js("document.getElementById('pageGrid').children.length") != "500":
+                raise AssertionError("page count")
+            checked.append("scale")
+            return
         for theme in range(5):
             js(f"""document.querySelector('[data-theme-pick="{theme}"]').click()""")
             for glass in (True, False):
@@ -186,6 +214,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--renderer", choices=("system", "low-memory"), default="system")
+    parser.add_argument("--scale-test", action="store_true")
     parser.add_argument("--natural", action="store_true", help="use the full background timer")
     parser.add_argument("--child", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -195,6 +224,8 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="niri-check-") as tmp, display(Path(tmp)) as env:
         env["NIRI_AUTO_RENDERER"] = args.renderer
+        if args.scale_test:
+            env["CHECK_SCALE"] = "1"
         subprocess.run([sys.executable, str(Path(__file__).resolve()), "--out", str(args.out.resolve()),
                         "--child", tmp] + (["--natural"] if args.natural else []),
                        cwd=tmp, env=env, check=True, timeout=350 if args.natural else 120)
