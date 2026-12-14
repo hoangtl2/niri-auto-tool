@@ -12,6 +12,15 @@ def run(root, renderer, mode):
             or not (Path.cwd() / "wayland-bench").is_socket()):
         raise RuntimeError("Use bench_ui.py to create a private session")
     sys.path.insert(0, root)
+    from contextlib import ExitStack
+    startup = ExitStack()
+    options = {}
+    if renderer in ("eco", "balanced", "performance"):
+        from core.config import AppConfig
+        from niri_auto_tool.rendering import renderer as policy
+        config = AppConfig()
+        config.performance_profile = renderer
+        options = dict(config=config, software_webkit=startup.enter_context(policy(renderer)))
     from ui import window
     from gi.repository import GLib, WebKit
     window.discover_vesktop_target = lambda *args, **kwargs: SimpleNamespace(title="Synthetic")
@@ -79,9 +88,10 @@ def run(root, renderer, mode):
         manager.connect("script-message-received::bench", lambda _, v: replies.append(v.to_string()))
         return frame()
 
-    app = window.NiriAutoToolApp()
+    app = window.NiriAutoToolApp(**options)
     app.register(None)
     app.activate()
+    startup.close()
     win = app.win
     smoke = mode == "smoke"
     stress = mode == "stress"
@@ -123,7 +133,9 @@ def run(root, renderer, mode):
                 point(f"sleep{cycle}_{delay}")
             start = time.monotonic()
             app.activate()
-            interactive()
+            restored = interactive()
+            if stress and (restored != tab or win.active_view != tab):
+                raise RuntimeError(f"lost active view during cycle {cycle}")
             wakes.append(1000 * (time.monotonic() - start))
             wait(5 if stress else 1)
             point(f"wake{cycle}")

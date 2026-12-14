@@ -11,7 +11,7 @@ import time
 
 from benchmark import HERE, Tree, compare, environment, schedule, stats, summarize, usage
 
-RENDERERS = ("default", "cairo", "gl", "vulkan", "never", "cairo-never", "cairo-software")
+RENDERERS = ("default", "cairo", "gl", "vulkan", "never", "cairo-never", "cairo-software", "eco", "balanced", "performance")
 
 
 @contextmanager
@@ -53,9 +53,9 @@ def display(home):
         raise RuntimeError((home / "weston.log").read_text())
 
 
-def observe(home, root, renderer, mode):
+def observe(home, root, renderer, mode, checkpoint=None):
     with display(home) as env:
-        if renderer not in ("default", "never"):
+        if renderer not in ("default", "never", "eco", "balanced", "performance"):
             env["GSK_RENDERER"] = renderer.split("-")[0]
         if renderer == "cairo-software":
             env["GDK_DISABLE"] = "gl:vulkan"
@@ -79,6 +79,9 @@ def observe(home, root, renderer, mode):
                 if key == "interactive":
                     interactive = 1000 * (marker["time"] - start)
                 points[key] = dict(tree.sample(), **marker)
+                if checkpoint:
+                    with checkpoint.open("a") as stream:
+                        print(json.dumps({key: points[key]}), file=stream)
                 if not key.startswith("sleep") and not points[key]["web"]:
                     raise RuntimeError(f"missing WebKitWebProcess at {key}")
                 proc.stdin.write(b"ok\n")
@@ -106,9 +109,12 @@ def main():
     parser.add_argument("--compare", type=Path)
     args = parser.parse_args()
     report = dict(mode=args.mode, runs={}, summary={})
+    checkpoint = args.out.with_suffix(".points.jsonl") if args.mode == "stress" else None
+    if checkpoint:
+        checkpoint.touch(exist_ok=False)
     for renderer in schedule(args.renderers, 5 if args.mode == "full" else 1):
         with tempfile.TemporaryDirectory(prefix="niri-gui-") as tmp:
-            row = observe(Path(tmp), args.root.resolve(), renderer, args.mode)
+            row = observe(Path(tmp), args.root.resolve(), renderer, args.mode, checkpoint)
         report["runs"].setdefault(renderer, []).append(row)
         report["summary"][renderer] = summarize(report["runs"][renderer])
         if args.compare:

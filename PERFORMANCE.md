@@ -381,3 +381,9 @@ The stress job runner with --jobs lifecycle pdf media ocr vault reaped
 loopback servers and ran ten loops each of PDF (106.4 MiB peak), Media
 (173.6 MiB) and OCR (62.9 MiB). This is a repeated workload peak, not
 the three-trial reference. Vault peak was 61.0 MiB.
+
+### Extended Eco run
+
+Run `python3 scripts/bench_ui.py --mode stress --renderers eco --out "$tmp/stress.json"` with a fresh path. All 500 switches were verified (median 34.1 ms, p95 61.8 ms). PSS 184.4 at switch 100, 192.3 at 500, 181.3 settled and 178.8 MiB after 30 real idle minutes. Idle CPU 0.035%, zero JS payload, writes or new observed processes. All 20 wakes restored Media (median 535 ms, p95 553 ms), median teardown 8.8 ms. Web process absent at all 60 sleep samples, median PSS at 3/12/30 seconds 105.2/104.5/104.5 MiB.
+
+PSS and USS stepped up together late in the run. From cycles 5 to 20 sleep PSS rose 104.0 → 129.6 and wake 168.8 → 213.4 MiB. RSS stayed 277.6 → 277.8 and 443.0 → 442.8 respectively, consistent with a change in page sharing, cause unconfirmed. Cycles 15 → 20 PSS stabilized at 130.3 → 129.6 and 213.6 → 213.4. FDs stable 90 asleep / 176 awake, processes 5 / 11, sleeping threads 21. No sustained rise in this sample. This cannot rule out all leaks.
