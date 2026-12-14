@@ -44,14 +44,20 @@ drop.refreshI18n();
 drop.flush();
 assert.equal(byId("dropPill").hidden, false);
 assert.equal(byId("dropPill").textContent, "vi:dropHeaderPill:0");
-assert.equal(byId("dropTransferBar").style.width, undefined);
+assert.equal(byId("dropTransferBar").style.transform, undefined);
 assert.equal(listRenders, 0);
 
 visible = true;
 drop.flush();
 assert.equal(byId("dropRecvCount").textContent, "0");
 assert.equal(byId("dropTransferName").textContent, "vi:dropReceiving:example.pdf");
-assert.equal(byId("dropTransferBar").style.width, "50%");
+const bar = byId("dropTransferBar");
+assert.equal(bar.style.transform, "scaleX(0.5)");
+for (const [transferred, total, fraction] of [[0, 0, 0], [1, 4, 0.25], [4, 4, 1], [5, 4, 1]]) {
+  drop.receiveTransfer({...transfer, name: "clip.mp4", transferred, total});
+  assert.equal(bar.style.transform, `scaleX(${fraction})`);
+  assert.equal(bar.style.width, undefined);
+}
 drop.flush();
 assert.equal(listRenders, 1);
 

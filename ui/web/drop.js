@@ -190,8 +190,9 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
       `${fmtSize(transfer.speed_bps)}/s · ${fmtSize(transfer.transferred)} / ${fmtSize(transfer.total)}`
     );
     const bar = byId("dropTransferBar");
-    const pct = (transfer.total ? 100 * transfer.transferred / transfer.total : 0) + "%";
-    if (bar.style.width !== pct) bar.style.width = pct;
+    const fraction = transfer.total > 0 ? Math.min(1, Math.max(0, transfer.transferred / transfer.total)) : 0;
+    const transform = `scaleX(${fraction})`;
+    if (bar.style.transform !== transform) bar.style.transform = transform;
   }
 
   function updateHeaderPill(s) {

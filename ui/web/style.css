@@ -1438,9 +1438,17 @@ body.dragging-page, body.dragging-page * { cursor: grabbing !important; user-sel
 #dropClipPreview { max-height: 5.92em; overflow: auto; margin: 0; user-select: text; }
 #dropClipMeta { margin-bottom: 5px; }
 .drop-clip-actions { flex-wrap: wrap; }
+/* Avoid re-blurring the live progress panel on every WebKit paint. */
+.drop-hero:has(#dropTransfer:not([hidden])) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: var(--panel-solid);
+}
 #dropTransfer { margin-top: 12px; }
 .drop-transfer-info { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; }
 #dropTransfer .track { position: static; margin-top: 4px; border-radius: 3px; }
+/* Upload ticks arrive every 150 ms. Avoid continuous width layout and repaint. */
+#dropTransferBar { transform-origin: left; transform: scaleX(0); transition: none; }
 #dropTransferName { overflow-wrap: anywhere; }
 #dropTransferStats { color: var(--muted); }
 #dropClearShared { margin-left: 0; }
