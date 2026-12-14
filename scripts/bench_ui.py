@@ -29,7 +29,7 @@ def owned(cmd, **kwargs):
 
 
 @contextmanager
-def display(home):
+def display(home, width=1440, height=960, scale=1):
     env = environment(home)
     env.update(GDK_BACKEND="wayland", WAYLAND_DISPLAY="wayland-bench")
     with ExitStack() as stack:
@@ -41,8 +41,8 @@ def display(home):
         if not env["DBUS_SESSION_BUS_ADDRESS"]:
             raise RuntimeError("private D-Bus failed")
         weston = stack.enter_context(owned(
-            ["weston", "--no-config", "-B", "headless", "--socket=wayland-bench", "--width=1440",
-             "--height=960", "--idle-time=0", f"--log={home / 'weston.log'}"], env=env))
+            ["weston", "--no-config", "-B", "headless", "--socket=wayland-bench", f"--width={width}",
+             f"--height={height}", f"--scale={scale}", "--idle-time=0", f"--log={home / 'weston.log'}"], env=env))
         for _ in range(200):
             if (home / env["WAYLAND_DISPLAY"]).is_socket():
                 yield env

@@ -68,6 +68,41 @@ def check(home, output, natural):
             if (actual != "GskCairoRenderer" or policy != WebKit.HardwareAccelerationPolicy.NEVER
                     or "GSK_RENDERER" in os.environ or "GDK_DISABLE" in os.environ):
                 raise AssertionError("renderer policy or environment restoration")
+        if scale := os.getenv("CHECK_MATRIX"):
+            if win.get_scale_factor() != int(scale):
+                raise AssertionError("unexpected display scale")
+            for i, width in enumerate((480, 620, 800, 1024, 1220, 1440, 1920)):
+                win.set_default_size(width, 800)
+                wait(4, lambda: win.get_width() == width)
+                profile = ("eco", "balanced", "performance")[i % 3]
+                js(f"document.getElementById('policy').value='{profile}';"
+                   "document.getElementById('policy').dispatchEvent(new Event('change'))")
+                wait(3, lambda: win.cfg.performance_profile == profile)
+                js(f"""document.querySelector('[data-theme-pick="{i % 5}"]').click()""")
+                if i:
+                    js("document.querySelector('#lang').click()")
+                if win.cfg.glass != (i % 2 == 0):
+                    js("document.getElementById('glass').click()")
+                wait(.35)
+                for tab in "chat click drive studio drop media ocr vault niri".split():
+                    js(f"document.querySelector('button[data-view={tab}]').click()")
+                    wait(.3)
+                    # Seatless WebKit may freeze a compositor animation at its first frame.
+                    js("""document.getAnimations().forEach(a => {
+                        if (a.animationName === 'viewIn') a.finish()
+                    })""")
+                    wait(.1)
+                    if js("getComputedStyle(document.querySelector('article:not([hidden])')).opacity") != "1":
+                        raise AssertionError("invisible tab")
+                    state = json.loads(js("""JSON.stringify([
+                        document.querySelector('article:not([hidden])').id,
+                        innerWidth, document.documentElement.scrollWidth,
+                        document.querySelector('article:not([hidden])').clientWidth
+                    ])"""))
+                    if state[0] != tab or state[1] != width or state[2] > width or not state[3]:
+                        raise AssertionError((width, tab, state))
+                    capture(f"{width}-{tab}")
+            return
         if stage := os.getenv("CHECK_POLICY"):
             from core.resources import budget
             if stage == "restart":
@@ -246,6 +281,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--renderer", choices=("system", "low-memory"), default="system")
     parser.add_argument("--profile-check", action="store_true")
+    parser.add_argument("--matrix", type=int, choices=(1, 2), help="layout check at GTK scale")
     parser.add_argument("--scale-test", action="store_true")
     parser.add_argument("--natural", action="store_true", help="use the full background timer")
     parser.add_argument("--child", type=Path, help=argparse.SUPPRESS)
@@ -254,7 +290,10 @@ def main():
         check(args.child, args.out, args.natural)
         return
     args.out.mkdir(parents=True, exist_ok=False)
-    with tempfile.TemporaryDirectory(prefix="niri-check-") as tmp, display(Path(tmp)) as env:
+    size = (2100, 960, args.matrix) if args.matrix else ()
+    with tempfile.TemporaryDirectory(prefix="niri-check-") as tmp, display(Path(tmp), *size) as env:
+        if args.matrix:
+            env["CHECK_MATRIX"] = str(args.matrix)
         env["NIRI_AUTO_RENDERER"] = args.renderer
         if args.scale_test:
             env["CHECK_SCALE"] = "1"
@@ -268,7 +307,7 @@ def main():
             return
         subprocess.run([sys.executable, str(Path(__file__).resolve()), "--out", str(args.out.resolve()),
                         "--child", tmp] + (["--natural"] if args.natural else []),
-                       cwd=tmp, env=env, check=True, timeout=350 if args.natural else 120)
+                       cwd=tmp, env=env, check=True, timeout=350 if args.natural or args.matrix else 120)
 
 
 if __name__ == "__main__":

@@ -206,10 +206,10 @@ MODE: AUTONOMOUS_PERFORMANCE_ENGINEERING
 TARGET_BRANCH: perf/v2.1-performance-efficiency
 TOTAL_PHASES: 14
 CURRENT_PHASE: 12
-CURRENT_TASK: 12.1
-LAST_COMPLETED_TASK: A6
-LAST_VERIFIED_PUSH: 6d4e596d1e301edee29a7f0f961b5be5db6f7874
-PENDING_TASKS: 12.1 and remaining unchecked items below
+CURRENT_TASK: 12.2
+LAST_COMPLETED_TASK: 12.1
+LAST_VERIFIED_PUSH: 7fc914412a355df8414bf2a33028fe2fab2bd30c
+PENDING_TASKS: 12.2 and remaining unchecked items below
 KNOWN_BLOCKERS: native GPU qualification pending, see PERFORMANCE.md
 ```
 
@@ -251,8 +251,8 @@ Git history and the remote ref take precedence over the last recorded push.
 - [x] 11.1 Mixed workflows, pressure, cancellation, retry and shutdown stress. tests/test_rules_drive.py mixed fixture ran all nine tool paths with fake endpoints, 50 policy changes, 500 Vault entries and byte-checked upload. 11 focused tests passed. Full heavy stress ran 10 loops per imaging tool, 20 server lifetimes and reaped 40 children. No active reservations remained.
 - [x] 11.2 Run 500 switches, 20 cycles and 30 minutes idle, analyze retained resources. Eco completed all 500 switches, 30 idle minutes, 20 restored views and 60 WebKit exit checks. Nine focused tests passed. See PERFORMANCE.md for the PSS step.
 - [x] A6 Profiles and stress audit. Reviewed 51b0291..6d4e596 including resource locks, timer replacement, process cleanup, stop/cancel paths, validated old settings, isolated fixtures and VI/EN controls. No new runtime dependencies. Compared sleep plateau and stable descriptors. Weston 340/340 plus 11 launcher snapshots, scheduled worker, shutdown and session restore passed. Python, JS and whitespace checks clean.
-- [~] 12.1 Inspect nine tools, themes, glass modes, widths, scale and profiles.
-- [ ] 12.2 Exercise keyboard, pointer, dialogs, motion, localization and accessibility.
+- [x] 12.1 Inspect nine tools, themes, glass modes, widths, scale and profiles. Checked nine tools at 480/620/800/1024/1220/1440/1920 logical px, Weston scale 1 and 2. 126 native snapshots with DOM checks, rotating live policies and languages. Inspected representative layouts and 10 theme/glass captures. Seatless snapshot harness finishes viewIn explicitly. 48 focused tests passed.
+- [~] 12.2 Exercise keyboard, pointer, dialogs, motion, localization and accessibility.
 - [ ] 13.1 Repeat controlled comparisons against original and investigate gaps.
 - [ ] 13.2 Publish measurements, installation, profiles, limitations and rollback.
 - [ ] A7 Final UI, evidence, regression and synchronization audit.
