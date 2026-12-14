@@ -8,13 +8,15 @@ import shutil
 import subprocess
 import threading
 import unicodedata
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
+
+from .resources import budget, decoded_mib, page_mib
 
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 COMPRESS = {"none", "screen", "ebook", "printer"}
@@ -32,6 +34,19 @@ class PageItem:
     label: str
     thumb_data_url: str = ""
     thumb_path: str = ""
+    fingerprint: str = ""
+    blank_hint: bool = False
+
+    def classify_thumb(self):
+        import hashlib
+        from PIL import Image
+        try:
+            with Image.open(self.thumb_path) as img, closing(img.convert("RGB")) as rgb:
+                self.fingerprint = hashlib.sha256(rgb.tobytes()).hexdigest()
+                self.blank_hint = all(low >= 245 for low, high in rgb.getextrema())
+        except OSError:
+            # Suggestions are optional for unreadable thumbnails.
+            return
 
 
 def _run(*args, cwd=None):
@@ -53,35 +68,50 @@ def _source(raw):
     return path
 
 
+def _image_cost(path):
+    from PIL import Image
+
+    with closing(Image.open(path)) as source:
+        return decoded_mib(source.size, 16)
+
+
 def _image(path, rotation=0):
     from PIL import Image, ImageOps
 
-    with closing(Image.open(path)) as source:
-        img = ImageOps.exif_transpose(source)
-        if img.has_transparency_data:
-            rgba = img if img.mode == "RGBA" else img.convert("RGBA")
-            try:
-                rgb = Image.new("RGB", rgba.size, "white")
-                rgb.paste(rgba, mask=rgba.getchannel("A"))
-            finally:
-                if rgba is not img and rgba is not source:
-                    rgba.close()
-            if img is not source:
+    # A decoded RGB page already owns the required pixels. Transfer it to
+    # the caller directly when there is no orientation transform.
+    img = Image.open(path)
+    try:
+        img.load()
+        if img.getexif().get(274, 1) in range(2, 9):
+            oriented = ImageOps.exif_transpose(img)
+            if oriented is not img:
                 img.close()
+                img = oriented
+        if img.has_transparency_data:
+            with ExitStack() as stack:
+                rgba = img if img.mode == "RGBA" else stack.enter_context(closing(img.convert("RGBA")))
+                alpha = stack.enter_context(closing(rgba.getchannel("A")))
+                rgb = Image.new("RGB", rgba.size, "white")
+                try:
+                    rgb.paste(rgba, mask=alpha)
+                except BaseException:
+                    rgb.close()
+                    raise
+            img.close()
             img = rgb
         elif img.mode != "RGB":
             rgb = img.convert("RGB")
-            if img is not source:
-                img.close()
-            img = rgb
-        elif img is source:
-            img = source.copy()
-    if rotation:
-        try:
-            return img.rotate(-rotation, expand=True)
-        finally:
             img.close()
-    return img
+            img = rgb
+        if rotation:
+            rotated = img.rotate(-rotation, expand=True)
+            img.close()
+            img = rotated
+        return img
+    except BaseException:
+        img.close()
+        raise
 
 
 def _blank_image(rotation: int, size=A4_150):
@@ -104,33 +134,35 @@ def _validate_pdf_password(password: str, *, required: bool = False) -> str:
     return password
 
 
-def _apply_scan_filter(img, scan_filter: str):
+def _apply_scan_filter(img, scan_filter: str, *, consume=False):
     from PIL import ImageEnhance, ImageOps
 
     _validate_scan_filter(scan_filter)
     if scan_filter == "none":
         return img if img.mode == "RGB" else img.convert("RGB")
-    gray = ImageOps.grayscale(img)
-    if scan_filter == "grayscale":
-        try:
+    with closing(ImageOps.grayscale(img)) as gray:
+        if consume:
+            img.close()
+        if scan_filter == "grayscale":
             return gray.convert("RGB")
-        finally:
-            gray.close()
-    stretched = enhanced = sharpened = binary = None
-    try:
         stretched = ImageOps.autocontrast(gray, cutoff=2)
+    with closing(stretched):
         enhanced = ImageEnhance.Contrast(stretched).enhance(1.35)
+    with closing(enhanced):
         sharpened = ImageEnhance.Sharpness(enhanced).enhance(1.4)
+    with closing(sharpened):
         binary = sharpened.point(lambda p: 255 if p > 225 else p)
+    with closing(binary):
         return binary.convert("RGB")
-    finally:
-        for stage in (binary, sharpened, enhanced, stretched, gray):
-            if stage is not None:
-                stage.close()
 
 
 def _thumb(data):
     return "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
+
+
+def _check_cancelled(event):
+    if event is not None and event.is_set():
+        raise CancelledError
 
 
 def _notify(emit, current, total):
@@ -138,7 +170,7 @@ def _notify(emit, current, total):
         emit("progress", dict(current=current, total=total))
 
 
-def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | None = None) -> list[PageItem]:
+def inspect_and_load_files(paths: list[str], *, emit=None, cancel_event=None, thumb_dir: Path | None = None) -> list[PageItem]:
     if not paths:
         raise ValueError("Chọn ít nhất một tệp.")
     items = []
@@ -151,11 +183,12 @@ def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | Non
             return target
 
         for index, raw in enumerate(paths, 1):
+            _check_cancelled(cancel_event)
             path = _source(raw)
             if emit:
                 emit("stage", f"Đang đọc {path.name}…")
             if path.suffix.lower() == ".pdf":
-                with TemporaryDirectory() as tmp:
+                with budget.reserve(decoded_mib((180, 180)), cancel_event), TemporaryDirectory(dir=thumb_dir) as tmp:
                     _run("pdftoppm", "-jpeg", "-jpegopt", "quality=76", "-scale-to", "180",
                          path, Path(tmp) / "preview")
                     thumbs = sorted(Path(tmp).glob("preview-*.jpg"),
@@ -168,10 +201,11 @@ def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | Non
                         if thumb_dir is None:
                             item.thumb_data_url = _thumb(thumb.read_bytes())
                         else:
-                            shutil.copyfile(thumb, disk_target(item))
+                            thumb.replace(disk_target(item))
+                            item.classify_thumb()
                         items.append(item)
             else:
-                with closing(_image(path)) as img:
+                with budget.reserve(_image_cost(path), cancel_event), closing(_image(path)) as img:
                     img.thumbnail((180, 180))
                     item = PageItem(uuid4().hex, "image", str(path), 1, 0, path.name)
                     if thumb_dir is None:
@@ -180,8 +214,10 @@ def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | Non
                         item.thumb_data_url = _thumb(data.getvalue())
                     else:
                         img.save(disk_target(item), "JPEG", quality=76)
+                        item.classify_thumb()
                     items.append(item)
             _notify(emit, index, len(paths))
+            _check_cancelled(cancel_event)
         rollback.pop_all()
     return items
 
@@ -189,7 +225,8 @@ def inspect_and_load_files(paths: list[str], *, emit=None, thumb_dir: Path | Non
 def render_page_preview(page: PageItem, output_path: Path, max_dim: int = 1400) -> Path:
     if max_dim <= 0:
         raise ValueError("Kích thước xem trước không hợp lệ.")
-    with TemporaryDirectory(dir=output_path.parent) as tmp:
+    cost = _image_cost(page.source_path) if page.kind == "image" else decoded_mib((max_dim, max_dim))
+    with budget.reserve(cost), TemporaryDirectory(dir=output_path.parent) as tmp:
         jpeg = Path(tmp) / "page.jpg"
         if page.kind == "pdf":
             source = _source(page.source_path)
@@ -270,7 +307,7 @@ def _image_pdf(item, folder, index, fit, scan_filter="none"):
 
     path = folder / f"image-{index}.pdf"
     with closing(_image(item.source_path, item.rotation)) as source, closing(
-        _apply_scan_filter(source, scan_filter)
+        _apply_scan_filter(source, scan_filter, consume=True)
     ) as img:
         if fit == "a4":
             with closing(Image.new("RGB", A4_150, "white")) as sheet, closing(
@@ -309,7 +346,7 @@ def _render_page_image(item, png, dpi):
 def _clean_scan_pdf_page(item, folder, index):
     path = folder / f"clean-{index}.pdf"
     with closing(_render_page_image(item, path.with_suffix(".png"), 200)) as source:
-        with closing(_apply_scan_filter(source, "clean_scan")) as img:
+        with closing(_apply_scan_filter(source, "clean_scan", consume=True)) as img:
             img.save(path, resolution=200.0, quality=92)
     return path
 
@@ -328,7 +365,7 @@ def _nup_pdf(pages, folder, index, nup, scan_filter):
             with ExitStack() as stack:
                 img = stack.enter_context(closing(_render_page_image(item, path.with_suffix(".png"), 150)))
                 if scan_filter != "none":
-                    img = stack.enter_context(closing(_apply_scan_filter(img, scan_filter)))
+                    img = stack.enter_context(closing(_apply_scan_filter(img, scan_filter, consume=True)))
                 with closing(ImageOps.contain(img, (cell_width, cell_height), Image.Resampling.LANCZOS)) as scaled:
                     x = margin + column * (cell_width + gap) + (cell_width - scaled.width) // 2
                     y = margin + row * (cell_height + gap) + (cell_height - scaled.height) // 2
@@ -423,10 +460,33 @@ def _publish_directory(folder, base):
         return target
 
 
+def _ocr_sheet(sheet, folder, index, lang, cancel_event):
+    # Render the composed sheet so rotations, scan filters and n-up survive OCR.
+    from .media_studio import _run_auxiliary
+
+    stem = folder / f"ocr-{index}"
+    png = stem.with_suffix(".png")
+    try:
+        with budget.reserve(page_mib(240) + 80, cancel_event):
+            _run_auxiliary(["pdftoppm", "-singlefile", "-scale-to", "3000", "-png", sheet, stem],
+                           120, cancel_event)
+            _run_auxiliary(["tesseract", png, stem, "-l", lang, "pdf"], 300, cancel_event)
+    except FileNotFoundError as exc:
+        raise RuntimeError("Install poppler-utils and tesseract for OCR") from exc
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f"OCR failed: {exc.stderr[:240]}") from exc
+    finally:
+        png.unlink(missing_ok=True)
+    return stem.with_suffix(".pdf")
+
+
 def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="original",
                         compress="none", *, split_every: int = 0, page_numbers: bool = False,
                         watermark: str = "", scan_filter: str = "none", user_password: str = "",
-                        owner_password: str = "", nup: int = 1, emit=None) -> dict:
+                        owner_password: str = "", nup: int = 1, ocr_lang: str = "",
+                        emit=None, cancel_event=None) -> dict:
+    if ocr_lang not in ("", "eng", "vie", "vie+eng"):
+        raise ValueError("Invalid OCR language")
     user_password = _validate_pdf_password(user_password)
     owner_password = _validate_pdf_password(owner_password)
     _validate(pages)
@@ -449,17 +509,21 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
         chunks = (sheet_count + step - 1) // step
         finalize = bool(compress != "none" or page_numbers or watermark or scan_filter == "grayscale"
                         or user_password)
-        total = sheet_count + chunks * (1 + int(finalize))
+        total = sheet_count * (2 if ocr_lang else 1) + chunks * (1 + int(finalize))
+        _check_cancelled(cancel_event)
         if nup == 1:
             clean_scan = scan_filter == "clean_scan"
             extracted = {} if clean_scan else _extract_pages(pages, folder)
             for i, page in enumerate(pages, 1):
+                _check_cancelled(cancel_event)
                 if page.kind == "blank":
                     part = _blank_pdf(folder, i, page.rotation)
                 elif page.kind == "image":
-                    part = _image_pdf(page, folder, i, page_fit, scan_filter)
+                    with budget.reserve(_image_cost(page.source_path), cancel_event):
+                        part = _image_pdf(page, folder, i, page_fit, scan_filter)
                 elif clean_scan:
-                    part = _clean_scan_pdf_page(page, folder, i)
+                    with budget.reserve(page_mib(200, scan_filter), cancel_event):
+                        part = _clean_scan_pdf_page(page, folder, i)
                 else:
                     part = extracted[page.source_path, page.source_page]
                     if page.rotation:
@@ -471,8 +535,19 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
                 _notify(emit, i, total)
         else:
             for i, start in enumerate(range(0, len(pages), nup), 1):
-                parts.append(_nup_pdf(pages[start:start + nup], folder, i, nup, scan_filter))
+                sheet = pages[start:start + nup]
+                cost = max(_image_cost(p.source_path) if p.kind == "image" else page_mib(150, scan_filter)
+                           for p in sheet)
+                with budget.reserve(cost + decoded_mib(A4_150, 4), cancel_event):
+                    parts.append(_nup_pdf(sheet, folder, i, nup, scan_filter))
                 _notify(emit, i, total)
+        if ocr_lang:
+            if emit:
+                emit("stage", f"OCR · {ocr_lang}")
+            for i, part in enumerate(parts):
+                _check_cancelled(cancel_event)
+                parts[i] = _ocr_sheet(part, folder, i, ocr_lang, cancel_event)
+                _notify(emit, sheet_count + i + 1, total)
         if emit:
             emit("stage", "Đang ghép PDF…")
         split_dir = folder / "split"
@@ -480,8 +555,9 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
             split_dir.mkdir()
         names = []
         total_bytes = 0
-        done = len(parts)
+        done = len(parts) * (2 if ocr_lang else 1)
         for idx, start in enumerate(range(0, len(parts), step), 1):
+            _check_cancelled(cancel_event)
             chunk = parts[start:start + step]
             if split_every and len(chunk) == 1:
                 merged = chunk[0]
@@ -490,6 +566,7 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
                 _run("pdfunite", *chunk, merged)
             done += 1
             _notify(emit, done, total)
+            _check_cancelled(cancel_event)
             if compress != "none" and emit:
                 emit("stage", "Đang nén PDF…")
             result = _finalize_pdf(merged, folder / f"final-{idx}.pdf", compress=compress,
@@ -508,6 +585,7 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
                     result.unlink(missing_ok=True)
                 if len(chunk) > 1:
                     merged.unlink(missing_ok=True)
+        _check_cancelled(cancel_event)
         if split_every:
             published = _publish_directory(split_dir, target.parent / target.stem)
             return dict(dir=str(published), paths=[str(published / name) for name in names],
@@ -521,7 +599,7 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
             return dict(path=str(path), name=path.name, pages=sheet_count, size_mb=round(size/1048576, 2))
 
 
-def unlock_pdf(input_path: str, output_dir: str, password: str, *, emit=None) -> dict:
+def unlock_pdf(input_path: str, output_dir: str, password: str, *, emit=None, cancel_event=None) -> dict:
     source = _source(input_path)
     if source.suffix.lower() != ".pdf":
         raise ValueError("Chọn tệp PDF để gỡ mật khẩu.")
@@ -546,6 +624,7 @@ def unlock_pdf(input_path: str, output_dir: str, password: str, *, emit=None) ->
             count = re.search(rb"^Pages:[ \t]+(\d+)", info, re.MULTILINE)
             if count:
                 pages = int(count[1])
+        _check_cancelled(cancel_event)
         size = dst.stat().st_size
         for path in _candidates(root / f"{source.stem}-unlocked.pdf"):
             try:
@@ -559,14 +638,15 @@ def unlock_pdf(input_path: str, output_dir: str, password: str, *, emit=None) ->
 
 def export_pages_to_images(pages: list[PageItem], output_dir: str, fmt="png",
                            dpi=150, *, scan_filter: str = "none", emit=None,
-                           max_workers: int | None = None) -> dict:
+                           max_workers: int | None = None, cancel_event=None) -> dict:
     _validate(pages)
     _validate_scan_filter(scan_filter)
     if fmt not in ("png", "jpg") or dpi not in (150, 200, 300) or not str(output_dir).strip():
         raise ValueError("Tùy chọn xuất ảnh không hợp lệ.")
     if max_workers is not None and (type(max_workers) is not int or max_workers < 1):
         raise ValueError("Tùy chọn xuất ảnh không hợp lệ.")
-    workers = max(1, min(len(pages), max_workers or min(4, os.cpu_count() or 2)))
+    workers = budget.workers(len(pages), max_workers)
+    cancelled = cancel_event or threading.Event()
     pad = max(3, len(str(len(pages))))
     root = Path(output_dir).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -577,25 +657,36 @@ def export_pages_to_images(pages: list[PageItem], output_dir: str, fmt="png",
 
         def _render_one(i, item):
             png = Path(tmp) / f"render-{i:0{pad}d}.png"
-            with closing(_render_page_image(item, png, dpi)) as img, closing(
-                _apply_scan_filter(img, scan_filter)
-            ) as filtered:
+            cost = _image_cost(item.source_path) if item.kind == "image" else page_mib(dpi, scan_filter)
+            with (budget.reserve(cost, cancelled, requested=max_workers),
+                  closing(_render_page_image(item, png, dpi)) as img,
+                  closing(_apply_scan_filter(img, scan_filter, consume=True)) as filtered):
+                if cancelled.is_set():
+                    raise CancelledError
                 filtered.save(folder / f"page-{i:0{pad}d}.{fmt}", dpi=(dpi, dpi), quality=95)
 
         with ThreadPoolExecutor(max_workers=workers) as executor:
-            futures = []
+            remaining = iter(enumerate(pages, 1))
+            pending = set()
             completed = 0
             try:
-                for i, item in enumerate(pages, 1):
-                    futures.append(executor.submit(_render_one, i, item))
-                for future in as_completed(futures):
-                    future.result()
-                    completed += 1
-                    _notify(emit, completed, len(pages))
+                while completed < len(pages):
+                    if cancelled.is_set():
+                        raise CancelledError
+                    while len(pending) < workers and (entry := next(remaining, None)):
+                        pending.add(executor.submit(_render_one, *entry))
+                    finished, pending = wait(pending, return_when=FIRST_COMPLETED)
+                    for future in finished:
+                        future.result()
+                        completed += 1
+                        _notify(emit, completed, len(pages))
             except BaseException:
-                for future in futures:
+                cancelled.set()
+                for future in pending:
                     future.cancel()
                 raise
+        if cancelled.is_set():
+            raise CancelledError
         target = _publish_directory(folder, root / name)
         return dict(dir=str(target), count=len(pages), format=fmt)
 
@@ -607,6 +698,11 @@ class PdfStudioWorker:
     def __init__(self, on_event):
         self.emit = on_event
         self.thread = None
+        self._cancel = threading.Event()
+
+    def cancel(self, *, notify=False):
+        self._notify_cancel = notify
+        self._cancel.set()
 
     @property
     def is_running(self):
@@ -616,12 +712,19 @@ class PdfStudioWorker:
         if self.is_running:
             raise ValueError("PDF Studio đang xử lý.")
         work = self.operations[operation]
+        self._notify_cancel = False
+        self._cancel.clear()
+        kwargs["cancel_event"] = self._cancel
 
         def run():
             try:
                 if operation in ("pdf", "images"):
                     self.emit("stage", "Đang xuất trang…")
                 result = work(*args, emit=self.emit, **kwargs)
+            except CancelledError:
+                if self._notify_cancel:
+                    self.emit("cancelled", None)
+                return
             except Exception as exc:
                 self.emit("error", str(exc))
             else:

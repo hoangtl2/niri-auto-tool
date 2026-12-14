@@ -591,6 +591,23 @@ class LocalDropServerTests(unittest.TestCase):
                 self.server.set_lan_ip(invalid)
         self.assertEqual(self.server.url, snap["url"])
 
+    def test_share_frame_across_authorized_streams_and_release_on_stop(self):
+        opener = self._authenticated()
+        with (patch.object(self.server, "_public_state", wraps=self.server._public_state) as state,
+              opener.open(self.base + "/api/events", timeout=2) as one,
+              opener.open(self.base + "/api/events", timeout=2) as two):
+            for revision in (1, 2):
+                if revision == 2:
+                    self.server.set_clipboard("sample", sender="phone")
+                frames = [[stream.readline() for _ in range(3)] for stream in (one, two)]
+                self.assertEqual(frames[0], frames[1])
+                self.assertEqual(frames[0][0], b"event: state\n")
+                self.assertEqual(state.call_count, revision)
+            self.server.stop()
+            self.assertIsNone(self.server._event_frame)
+            self.assertEqual(one.read(), b"")
+            self.assertEqual(two.read(), b"")
+
     def test_event_stream(self):
         opener = self._authenticated()
         with opener.open(self.base + "/api/events", timeout=2) as stream:
@@ -622,6 +639,31 @@ class LocalDropServerTests(unittest.TestCase):
             self.assertEqual(state()["shared"], [])
             self.server.stop()
             self.assertEqual(stream.read(), b"")
+
+    def test_stop_interrupts_stalled_upload_and_preserves_completed_files(self):
+        import time
+        opener = self._authenticated()
+        self._upload(opener, "done.mp4", b"complete")
+        started = threading.Event()
+        self.server._emit = lambda event, data: (
+            started.set() if event == "transfer_progress" and data["active"] else None
+        )
+        with socket.create_connection(("127.0.0.1", self.server.port), timeout=2) as peer:
+            peer.sendall((
+                f"POST /api/upload HTTP/1.1\r\nHost: localhost\r\nX-Drop-Token: {self.server.token}\r\n"
+                "X-File-Name: partial.mp4\r\nContent-Length: 1048576\r\n\r\npartial"
+            ).encode())
+            self.assertTrue(started.wait(2))
+            partial = self.recv_dir / "partial.mp4"
+            self.assertTrue(partial.exists())
+            self.server.stop()
+            deadline = time.monotonic() + 2
+            while partial.exists() and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertFalse(partial.exists())
+            self.assertIsNone(self.server.snapshot()["transfer"])
+            self.assertEqual((self.recv_dir / "done.mp4").read_bytes(), b"complete")
+            self.assertEqual([f.name for f in self.server.received_files], ["done.mp4"])
 
     def test_transfer_progress_and_received_dismissal(self):
         opener = self._authenticated()
@@ -1028,7 +1070,7 @@ class ClipboardActionsTests(unittest.TestCase):
         with patch("ui.drop.send_desktop_notification") as notify:
             self.controller._on_server_event("clipboard_sync", phone)
             self.clipboard.set.assert_not_called()
-            self.win.log.assert_called_once_with("[Local Drop] Clipboard · Phone text")
+            self.win.log.assert_called_once_with("[Local Drop] Clipboard Synced")
             notify.assert_called_once_with("Local Drop · Clipboard Synced", "Phone text",
                                            app=self.win.get_application(), notification_id="drop")
             set_auto(True)

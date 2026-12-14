@@ -14,6 +14,7 @@
 <script defer src="palette.js"></script>
 <script defer src="vault.js"></script>
 <script defer src="niri_hub.js"></script>
+<script defer src="workflow.js"></script>
 <script defer src="app.js"></script>
 </head>
 <body>
@@ -38,6 +39,7 @@
       <button data-view="vault" data-i18n="navVault" aria-keyshortcuts="Control+8"><i data-icon="vault" aria-hidden="true"></i></button>
       <button data-view="niri" data-i18n="navNiriHub" aria-keyshortcuts="Control+9"><i data-icon="niri" aria-hidden="true"></i></button>
       <span class="dock-sep" aria-hidden="true"></span>
+      <button data-view="workflow" data-i18n="navWorkflow" aria-keyshortcuts="Control+0"><i data-icon="layers" aria-hidden="true"></i></button>
       <button data-view="log" data-i18n="navLog">Nhật ký</button>
     </nav>
 
@@ -59,6 +61,24 @@
             <button id="rename" data-i18n="rename">Đổi tên</button>
             <button id="delete" data-i18n="delete">Xóa</button>
           </div>
+          <div class="popover-sep" role="separator"></div>
+          <section class="performance" aria-labelledby="policyLabel">
+            <label for="policy" id="policyLabel" data-i18n="policyLabel">Hiệu năng</label>
+            <select id="policy" aria-describedby="policyHelp policyRestart" data-i18n-title="policyLabel">
+              <option value="eco">Eco</option>
+              <option value="balanced">Balanced</option>
+              <option value="performance">Performance</option>
+            </select>
+            <small id="policyHelp" aria-live="polite"></small>
+            <label for="heavyWorkers" data-i18n="workerLabel">Số luồng xử lý</label>
+            <select id="heavyWorkers" data-i18n-title="workerHint" aria-describedby="workerHint">
+              <option value="0" data-i18n="workersAuto">Tự động</option>
+              <option>1</option><option>2</option><option>4</option>
+            </select>
+            <small id="workerHint" data-i18n="workerHint"></small>
+            <small id="policyRestart" data-i18n="policyRestart"></small>
+            <button type="button" id="resetPolicy" data-i18n="policyDefault">Khôi phục mặc định</button>
+          </section>
           <div class="popover-sep" role="separator"></div>
           <dl id="stats"></dl>
         </div>
@@ -92,6 +112,11 @@
   </header>
 
   <main>
+    <section id="recovery" class="glass-panel actions" hidden>
+      <span data-i18n="jobsRecover"></span>
+      <button id="recoverYes" class="primary" data-i18n="jobsRestore"></button>
+      <button id="recoverNo" data-i18n="jobsDiscard"></button>
+    </section>
     <article id="chat">
       <section class="hero glass-panel">
         <div class="hero-main">
@@ -304,6 +329,8 @@
       <div class="head sheetTitle">
         <h3 data-i18n="docPagesHeading">Trang tài liệu</h3>
         <span id="selection"></span>
+        <button id="selectDuplicates" data-i18n="selectDuplicates"></button>
+        <button id="selectBlanks" data-i18n="selectBlanks"></button>
         <button id="selectAll">Chọn tất cả</button>
       </div>
 
@@ -359,6 +386,10 @@
               <label id="splitSizeLabel" hidden><span data-i18n="splitSize">Số trang mỗi tệp</span><input id="splitSize" type="number" value="1" min="1" max="10000"></label>
             </fieldset>
             <label><input id="pdfPageNumbers" type="checkbox"><span data-i18n="pageNumbers">Đánh số trang (1 / N)</span></label>
+            <label><span data-i18n="pdfTextLayer"></span><select id="pdfOcr">
+              <option value="" data-i18n="ocrDisabled"></option><option value="vie+eng">VI + EN</option>
+              <option value="vie">VI</option><option value="eng">EN</option>
+            </select></label>
             <label><span data-i18n="watermarkLabel">Chữ chìm</span><input id="pdfWatermark" maxlength="64" data-i18n-ph="watermarkPh"></label>
             <label for="pdfPassword" data-i18n="pdfPasswordLabel">Mật khẩu PDF</label>
             <div class="actions pdf-password-row">
@@ -609,6 +640,13 @@
               <label><span data-i18n="mediaTrimEnd"></span><input id="mediaEnd" type="text" placeholder="0:00"></label>
             </div>
             <small class="muted" data-i18n="mediaTrimHint"></small>
+            <div class="actions">
+              <label><span data-i18n="mediaEncoder"></span><select id="mediaEncoder">
+                <option value="cpu">CPU · x264</option><option value="auto">Auto</option>
+                <option value="nvenc">NVIDIA NVENC</option><option value="qsv">Intel QSV</option>
+                <option value="vaapi">VA-API</option></select></label>
+              <label><span data-i18n="mediaTarget"></span><input id="mediaTarget" type="number" min="0" max="100000" value="0"></label>
+            </div>
             <label class="switch-row"><input id="mediaMute" type="checkbox" role="switch">
               <span data-i18n="mediaMute"></span></label>
           </div>
@@ -714,6 +752,16 @@
           <label class="switch-row"><input type="checkbox" role="switch" data-vault-setting="ignore_sensitive"><span data-i18n="vaultIgnoreSensitive"></span></label>
           <label class="vault-limit"><span data-i18n="vaultMaxItems"></span><input type="number" min="10" max="500" step="1" required data-vault-setting="max_items"></label>
         </div>
+        <div class="actions">
+          <label><span data-i18n="vaultKeep"></span> <select data-vault-setting="retention_days">
+            <option>0</option><option>1</option><option>7</option><option>30</option>
+          </select></label>
+          <label><span data-i18n="vaultPause"></span> <select id="vaultPause">
+            <option value="0" data-i18n="vaultNormal"></option>
+            <option value="5">5 min</option><option value="15">15 min</option><option value="30">30 min</option>
+          </select></label>
+          <button type="button" id="vaultMerge" disabled data-i18n="vaultMerge"></button>
+        </div>
         <p id="vaultError" class="error" role="alert" hidden></p>
       </section>
 
@@ -722,6 +770,8 @@
         <div class="choices" role="group">
           <button type="button" class="active" data-vault-filter="all" data-i18n="vaultFilterAll" aria-pressed="true"></button>
           <button type="button" data-vault-filter="pinned" data-i18n="vaultFilterPinned" aria-pressed="false"></button>
+          <button type="button" data-vault-filter="links" data-i18n="vaultLinks" aria-pressed="false"></button>
+          <button type="button" data-vault-filter="colors" data-i18n="vaultColor" aria-pressed="false"></button>
           <button type="button" data-vault-filter="snippets" data-i18n="vaultFilterSnippets" aria-pressed="false"></button>
         </div>
       </section>
@@ -809,7 +859,63 @@
       </div>
     </article>
 
-    <article id="log" hidden><section class="glass-panel"><h3><i data-icon="log"></i><span data-i18n="logTitle">Nhật ký hoạt động</span><button id="clear" data-i18n="clear">Xóa</button></h3>
+    <article id="workflow" class="view" hidden>
+      <section class="hero glass-panel">
+        <div class="hero-main">
+          <h2 data-i18n="navWorkflow"></h2>
+          <div class="actions">
+            <button id="flowRun" class="primary" data-i18n="flowRun"></button>
+            <button id="flowCancel" disabled data-i18n="cancel"></button>
+          </div>
+        </div>
+        <p id="flowStatus" role="status"></p>
+        <button id="flowOpen" hidden data-i18n="flowFolder"></button>
+      </section>
+      <div class="flow-grid">
+        <section class="glass-panel">
+          <h3 data-i18n="flowQueue"></h3>
+          <div class="actions">
+            <button id="flowPick" data-i18n="flowPick"></button>
+            <button id="flowMedia" data-i18n="flowMedia"></button>
+            <button id="flowDrop" data-i18n="flowDrop"></button>
+            <button id="flowClear" data-i18n="clear"></button>
+          </div>
+          <p class="muted" data-i18n="flowOrder"></p>
+          <ol id="flowFiles"></ol>
+        </section>
+        <section class="glass-panel">
+          <h3 data-i18n="flowPreset"></h3>
+          <div class="actions">
+            <button id="flowScan" data-i18n="flowScan"></button>
+            <button id="flowCapture" data-i18n="flowCapture"></button>
+            <button id="flowClip" data-i18n="flowClip"></button>
+          </div>
+          <div class="actions flow-saved">
+            <select id="flowSaved" data-i18n-aria="flowPreset"></select>
+            <button id="flowLoad" data-i18n="flowLoad"></button>
+            <button id="flowDelete" data-i18n="delete"></button>
+          </div>
+          <h3 data-i18n="flowBuild"></h3>
+          <ol id="flowSteps"></ol>
+          <div class="actions">
+            <select id="flowSelect" data-i18n-aria="flowBuild"></select>
+            <button id="flowAdd" data-i18n="flowAdd"></button>
+          </div>
+          <div class="actions flow-saved">
+            <input id="flowName" maxlength="48" data-i18n-aria="flowName" data-i18n-ph="flowName">
+            <button id="flowSave" data-i18n="save"></button>
+          </div>
+          <p data-i18n="flowHelp" class="muted"></p>
+        </section>
+      </div>
+    </article>
+
+    <article id="log" hidden>
+      <section class="glass-panel">
+        <h3 data-i18n="jobsTitle"></h3>
+        <div id="jobList"></div>
+      </section>
+      <section class="glass-panel"><h3><i data-icon="log"></i><span data-i18n="logTitle">Nhật ký hoạt động</span><button id="clear" data-i18n="clear">Xóa</button></h3>
       <input type="search" id="filter" data-i18n-ph="filterPh" data-i18n-aria="filterPh" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
 
     <article id="help" hidden>

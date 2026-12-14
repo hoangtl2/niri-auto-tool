@@ -15,6 +15,16 @@ function createClipboardVault(send, navigate, isVisible) {
   );
 
   let snapshot = null;
+  let searchTimer, matching = null;
+  const cards = new WeakMap();
+  function scheduleSearch() {
+    if (!snapshot?.revision) return flush(true);
+    clearTimeout(searchTimer);
+    matching = null;
+    const query = searchInput.value;
+    if (!query.trim()) return flush(true);
+    searchTimer = setTimeout(() => send("vault_search", {query}), 140);
+  }
   let dirty = false;
   let filterMode = "all";
   let editingSnippetId = "";
@@ -71,15 +81,25 @@ function createClipboardVault(send, navigate, isVisible) {
     setHidden(byId("vaultSnippetCancel"), true);
   }
 
+  const selected = new Set();
+  const merge = byId("vaultMerge");
+  const pause = byId("vaultPause");
+  if (pause) pause.onchange = () => send("vault_pause", {minutes: Number(pause.value)});
+  if (merge) merge.onclick = () => send("vault_merge", {ids: [...selected]});
+
   function renderHistory(items, queryTerms) {
     const show = filterMode !== "snippets";
     setHidden(byId("vaultHistoryPanel"), !show);
     if (!show) return;
 
     const filtered = items.filter(item =>
-      (filterMode !== "pinned" || item.pinned) && matchesTerms(queryTerms, item.text, item.source));
+      (filterMode !== "links" || /^https?:\/\//i.test(item.text.trim())) &&
+      (filterMode !== "colors" || /^#(?:[a-f0-9]{3,4}|[a-f0-9]{6}|[a-f0-9]{8})$/i.test(item.text.trim())) &&
+      (filterMode !== "pinned" || item.pinned) && (matching ? matching.has(item.id) : matchesTerms(queryTerms, item.text, item.source)));
     const list = byId("vaultHistoryList");
-    list.replaceChildren(...filtered.map(item => {
+    const nodes = filtered.map(item => {
+      const cached = cards.get(item);
+      if (cached?.lang === I18N.getLang()) return cached.card;
       const card = document.createElement("div");
       card.className = "vault-item";
       if (item.pinned) card.dataset.pinned = "true";
@@ -103,7 +123,16 @@ function createClipboardVault(send, navigate, isVisible) {
         chars: formatNumber(item.chars ?? item.text.length),
         time: (item.updated_at || "").slice(11, 16) || item.updated_at || "",
       });
-      meta.append(sourceBadge, info);
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = selected.has(item.id);
+      check.setAttribute("aria-label", I18N.t("vaultMerge") + " · " + info.textContent);
+      check.onchange = () => {
+        if (check.checked) selected.add(item.id);
+        else selected.delete(item.id);
+        merge.disabled = !selected.size;
+      };
+      meta.append(check, sourceBadge, info);
 
       const rowActions = document.createElement("div");
       rowActions.className = "actions";
@@ -120,8 +149,16 @@ function createClipboardVault(send, navigate, isVisible) {
       preview.textContent = item.text.length > 420 ? item.text.slice(0, 420) + "…" : item.text;
 
       card.append(head, preview);
+      cards.set(item, {card, lang: I18N.getLang()});
       return card;
-    }));
+    });
+    if (list.insertBefore) {
+      const keep = new Set(nodes);
+      for (const child of [...list.children]) if (!keep.has(child)) child.remove();
+      nodes.forEach((node, i) => {
+        if (list.children[i] !== node) list.insertBefore(node, list.children[i] || null);
+      });
+    } else list.replaceChildren(...nodes);
 
     const empty = byId("vaultHistoryEmpty");
     setHidden(empty, !!filtered.length);
@@ -133,7 +170,7 @@ function createClipboardVault(send, navigate, isVisible) {
     setHidden(byId("vaultSnippetsPanel"), !show);
     if (!show) return;
 
-    const filtered = snippets.filter(s => matchesTerms(queryTerms, s.title, s.tag, s.body));
+    const filtered = snippets.filter(s => matching ? matching.has(s.id) : matchesTerms(queryTerms, s.title, s.tag, s.body));
     const list = byId("vaultSnippetList");
     list.replaceChildren(...filtered.map(snippet => {
       const card = document.createElement("div");
@@ -158,7 +195,7 @@ function createClipboardVault(send, navigate, isVisible) {
       rowActions.append(
         makeButton("copy", () => send("vault_copy_snippet", {id: snippet.id})),
         makeButton("vaultSendDrop", () => send("vault_send_to_drop", {snippet_id: snippet.id})),
-        makeButton("vaultEdit", () => startEditSnippet(snippet)),
+        makeButton("vaultEdit", () => snapshot.revision ? send("vault_edit_snippet", {id: snippet.id}) : startEditSnippet(snippet)),
         makeButton("delete", () => {
           if (editingSnippetId === snippet.id) resetSnippetForm();
           send("vault_remove_snippet", {id: snippet.id});
@@ -195,6 +232,9 @@ function createClipboardVault(send, navigate, isVisible) {
       history = [], snippets = [], settings: config = {}, watching = false, error = "",
       total_history = 0, pinned_count = 0, total_snippets = 0,
     } = snapshot;
+    if (pause) pause.value = String(snapshot.paused || 0);
+    for (const id of selected) if (!history.some(item => item.id === id)) selected.delete(id);
+    if (merge) merge.disabled = !selected.size;
     const rawQuery = searchInput.value;
     const lang = I18N.getLang();
     if (
@@ -247,7 +287,7 @@ function createClipboardVault(send, navigate, isVisible) {
       flush(true);
     };
   }
-  searchInput.oninput = () => flush(true);
+  searchInput.oninput = scheduleSearch;
   byId("vaultCapture").onclick = () => send("vault_capture");
   byId("vaultClearUnpinned").onclick = () => send("vault_clear_unpinned");
   byId("vaultSnippetSave").onclick = () => {
@@ -277,8 +317,31 @@ function createClipboardVault(send, navigate, isVisible) {
   }
 
   return {
+    suspend: () => ({editingSnippetId, filterMode}),
+    restore(state) {
+      ({editingSnippetId, filterMode} = state);
+      setHidden(byId("vaultSnippetCancel"), !editingSnippetId);
+      setText(byId("vaultSnippetSave"), I18N.t(editingSnippetId ? "vaultUpdateSnippet" : "vaultAddSnippet"));
+      dirty = true;
+    },
+    matches(data) {
+      if (data.revision !== snapshot?.revision || data.query !== searchInput.value) return;
+      matching = new Set(data.ids);
+      flush(true);
+    },
+    edit: startEditSnippet,
     receive(data) {
+      if (data.delta && snapshot) {
+        data.snippets ??= snapshot.snippets;
+        const rows = new Map(snapshot.history.map(item => [item.id, item]));
+        for (const id of data.removed) rows.delete(id);
+        for (const item of data.history) rows.set(item.id, item);
+        const first = rows.get(data.first);
+        rows.delete(data.first);
+        data.history = first ? [first, ...rows.values()] : [...rows.values()];
+      }
       snapshot = data;
+      if (data.revision && searchInput.value.trim()) scheduleSearch();
       dirty = true;
       flush();
     },

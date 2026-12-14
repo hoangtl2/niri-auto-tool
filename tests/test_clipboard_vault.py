@@ -179,7 +179,7 @@ class VaultConfigAndControllerTests(unittest.TestCase):
         self.assertEqual(reloaded.vault, VaultConfig(watch_clipboard=True, max_items=120, ignore_sensitive=False))
 
         state = form_state(reloaded)
-        self.assertEqual(state["vault"], {"watch_clipboard": True, "max_items": 120, "ignore_sensitive": False})
+        self.assertEqual(state["vault"], {"watch_clipboard": True, "max_items": 120, "ignore_sensitive": False, "retention_days": 0})
 
         edit(reloaded, "vault", "max_items", 50)
         edit(reloaded, "vault", "watch_clipboard", False)
@@ -259,3 +259,73 @@ class VaultConfigAndControllerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BackgroundStorage(unittest.TestCase):
+    def test_burst_restart_and_retry(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "vault.json"
+        results = []
+        vault = ClipboardVault(path, max_items=500, on_write=results.append)
+        write = vault.writer.write
+        attempts = []
+
+        def flaky(snapshot):
+            attempts.append(snapshot)
+            if len(attempts) == 1:
+                raise OSError("simulated")
+            write(snapshot)
+
+        vault.writer.write = flaky
+        for i in range(100):
+            vault.add_clip(f"synthetic {i}")
+        vault.toggle_pin(vault.history[0].id)
+        vault.close()
+        self.assertEqual(vault.writer.saved, 101)
+        self.assertLess(len(attempts), 10)
+        self.assertEqual(ClipboardVault(path, max_items=500).history, vault.history)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertIsNone(vault.writer.thread)
+
+    def test_failure_retains_previous_file_and_new_revision_can_recover(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "vault.json"
+        ClipboardVault(path).add_clip("before")
+        vault = ClipboardVault(path, on_write=lambda ok: None)
+        with patch.object(vault.writer, "write", side_effect=OSError("full")):
+            vault.add_clip("after")
+            with self.assertRaises(OSError):
+                vault.close()
+        self.assertEqual(ClipboardVault(path).history[0].text, "before")
+        vault.close()
+        self.assertEqual(ClipboardVault(path).history[0].text, "after")
+
+    def test_preview_delta_full_search_and_hidden_resync(self):
+        import queue
+        from ui.vault import ClipboardVaultController
+        win = Mock(cfg=AppConfig(), active_view="vault", hibernated=False)
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "vault.json"
+        ctrl = ClipboardVaultController(win, path)
+        self.addCleanup(ctrl.cleanup)
+        text = "x" * 1000 + " đường phố"
+        ctrl.add_text(text)
+        first = win.emit.call_args.args[1]
+        self.assertFalse(first["delta"])
+        self.assertNotIn("đường", str(first))
+        ctrl.add_text("other")
+        delta = win.emit.call_args.args[1]
+        self.assertTrue(delta["delta"])
+        self.assertEqual(len(delta["history"]), 1)
+        self.assertNotIn("snippets", delta)
+        jobs = queue.Queue()
+        with patch("ui.vault.GLib.idle_add", side_effect=lambda *args: jobs.put(args)):
+            ctrl.handle(dict(action="vault_search", query="duong pho"))
+            while win.emit.call_args.args[0] != "vault_matches":
+                fn, *args = jobs.get(timeout=2)
+                fn(*args)
+        self.assertEqual(win.emit.call_args.args[1]["ids"], [first["first"]])
+        win.active_view = "chat"
+        win.emit.reset_mock()
+        ctrl.add_text("hidden")
+        win.emit.assert_not_called()
+        win.active_view = "vault"
+        ctrl.push_state()
+        self.assertEqual(len(win.emit.call_args.args[1]["history"]), 3)

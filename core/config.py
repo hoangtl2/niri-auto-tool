@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -16,6 +17,7 @@ from .autoclick import normalize_key_name
 from .clipboard_vault import DEFAULT_MAX_ITEMS, MAX_ITEMS_LIMIT, MIN_MAX_ITEMS
 from .media_studio import IMAGE_FORMATS, MEDIA_PRESETS
 from .screen_ocr import OcrOptions
+from .resources import PROFILES
 
 CONFIG_DIR = Path.home() / ".config" / "niri-auto-tool"
 CONFIG_FILE = CONFIG_DIR / "config.json"
@@ -204,9 +206,14 @@ class VaultConfig:
     watch_clipboard: bool = False
     max_items: int = DEFAULT_MAX_ITEMS
     ignore_sensitive: bool = True
+    retention_days: int = 0
 
     def update(self, key, value):
-        if key == "max_items":
+        if key == "retention_days":
+            value = _config_integer(value)
+            if value not in (0, 1, 7, 30):
+                raise ValueError("Invalid retention")
+        elif key == "max_items":
             value = _config_integer(value)
             if not MIN_MAX_ITEMS <= value <= MAX_ITEMS_LIMIT:
                 raise ValueError(f"max_items: {MIN_MAX_ITEMS}–{MAX_ITEMS_LIMIT}")
@@ -261,6 +268,9 @@ class Preset:
 class AppConfig:
     presets: dict[str, Preset]
     active_preset: str
+    performance_profile: str = "balanced"
+    heavy_workers: int = 0
+    workflows: dict[str, list[str]] = field(default_factory=dict)
     background: bool = False
     glass: bool = True
     theme: int = 0
@@ -274,6 +284,7 @@ class AppConfig:
 
     def __init__(self, chat=None, click=None, *, presets=None, active_preset="Default",
                  gdrive=None, studio=None, drop=None, media=None, ocr=None, vault=None):
+        self.workflows = {}
         self.gdrive = gdrive or GDriveConfig()
         self.studio = studio if studio is not None else StudioConfig()
         self.drop = drop if drop is not None else DropConfig()
@@ -368,6 +379,15 @@ def load_config(path: Path = CONFIG_FILE) -> AppConfig:
             cfg = AppConfig(presets=presets, active_preset=raw.get("active_preset"))
         else:
             cfg = AppConfig(presets={"Default": _parse_preset(raw)})
+        flows = raw.get("workflows")
+        if isinstance(flows, dict) and flows:
+            from .workflows import STEPS
+            for name, steps in flows.items():
+                if (0 < len(name.strip()) <= 48 and isinstance(steps, list) and 0 < len(steps) <= len(STEPS)
+                        and all(isinstance(step, str) and step in STEPS for step in steps)):
+                    cfg.workflows[name] = steps
+                    if len(cfg.workflows) == 32:
+                        break
         studio = raw.get("studio", {})
         output_dir = studio.get("output_dir") if isinstance(studio, dict) else None
         if isinstance(output_dir, str) and output_dir.strip():
@@ -390,6 +410,12 @@ def load_config(path: Path = CONFIG_FILE) -> AppConfig:
                     continue
         if "presets" not in raw:
             return cfg
+        profile = raw.get("performance_profile")
+        if isinstance(profile, str) and profile in PROFILES:
+            cfg.performance_profile = profile
+        workers = raw.get("heavy_workers")
+        if type(workers) is int and workers in (0, 1, 2, 4):
+            cfg.heavy_workers = workers
         cfg.background = raw.get("background") is True
         cfg.glass = raw.get("glass") is not False
         theme = raw.get("theme")
@@ -403,19 +429,38 @@ def load_config(path: Path = CONFIG_FILE) -> AppConfig:
             if isinstance(recent, list):
                 cfg.gdrive.recent_downloads = [r for r in recent if isinstance(r, dict)
                                                and isinstance(r.get("path"), str)][:10]
+        cfg._persisted = (_file_stamp(path), raw)
         return cfg
     except (OSError, ValueError, TypeError, AttributeError, OverflowError):
         return AppConfig()
 
 
+_save_lock = threading.Lock()
+
+
+def _file_stamp(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if info.st_mode & 0o777 != 0o600 or path.is_symlink():
+        return None
+    return path.absolute(), info.st_dev, info.st_ino, info.st_ctime_ns
+
+
 def save_config(cfg: AppConfig, path: Path = CONFIG_FILE) -> None:
-    """Persist configuration atomically to disk with owner-only permissions."""
-    parent = path.parent
-    if not parent.exists():
+    """Serialize the latest live state under one lock, including delayed UI saves."""
+    with _save_lock:
+        payload = {"version": 2, **asdict(cfg)}
+        stamp = _file_stamp(path)
+        if stamp and getattr(cfg, "_persisted", None) == (stamp, payload):
+            return
+        parent = path.parent
         parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-    encoded = json.dumps({"version": 2, **asdict(cfg)}, ensure_ascii=False, indent=2)
-    with TemporaryDirectory(dir=parent) as tmp:
-        staged = Path(tmp) / path.name
-        staged.write_text(encoded, encoding="utf-8")
-        os.chmod(staged, 0o600)
-        staged.replace(path)
+        encoded = json.dumps(payload, ensure_ascii=False, indent=2)
+        with TemporaryDirectory(dir=parent) as tmp:
+            staged = Path(tmp) / path.name
+            staged.write_text(encoded, encoding="utf-8")
+            os.chmod(staged, 0o600)
+            staged.replace(path)
+        cfg._persisted = (_file_stamp(path), payload)

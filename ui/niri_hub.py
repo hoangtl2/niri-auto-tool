@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import threading
+from dataclasses import replace
+from core.niri_ipc import Events
 from pathlib import Path
 
 import gi
@@ -32,6 +35,10 @@ class NiriHubController:
         self.window = window
         self._closed = False
         self._refreshing = False
+        self._again = False
+        self._pending_macro = None
+        self._events = None
+        self._retry = 0
         self.error = ""
         self.snapshot = {
             "available": False,
@@ -45,7 +52,7 @@ class NiriHubController:
         self.store = NiriMacroStore(macros_path)
 
     def push_state(self) -> None:
-        if self._closed:
+        if self._closed or getattr(self.window, "hibernated", False) is True:
             return
         error = self.error or self.snapshot.get("error", "")
         self.window.emit(
@@ -63,8 +70,55 @@ class NiriHubController:
             return
         self.window.emit("niri_notice", key)
 
+    def watch(self, active):
+        if not active:
+            if self._retry:
+                GLib.source_remove(self._retry)
+                self._retry = 0
+            if self._events:
+                self._events.close()
+                self._events = None
+            return
+        if self._closed or self._events or self._retry or not os.getenv("NIRI_SOCKET"):
+            return
+        events = self._events = Events()
+        queued = threading.Event()
+
+        def refresh():
+            queued.clear()
+            if events is self._events:
+                self.refresh_async()
+            return False
+
+        def invalidate():
+            if not queued.is_set():
+                queued.set()
+                GLib.timeout_add(100, refresh)
+
+        def retry():
+            self._retry = 0
+            self.watch(True)
+            return False
+
+        def disconnected():
+            if events is self._events:
+                self._events = None
+                self.refresh_async()
+                self._retry = GLib.timeout_add_seconds(5, retry)
+            return False
+
+        def run():
+            events.watch(invalidate)
+            if not events.closed:
+                GLib.idle_add(disconnected)
+
+        threading.Thread(target=run, name="hub-events", daemon=True).start()
+
     def refresh_async(self) -> None:
-        if self._closed or self._refreshing:
+        if self._closed:
+            return
+        if self._refreshing:
+            self._again = True
             return
         self._refreshing = True
 
@@ -79,7 +133,22 @@ class NiriHubController:
         self._refreshing = False
         if self._closed:
             return False
+        if self._again:
+            self._again = False
+            self.refresh_async()
+            return False
         self.snapshot = snap
+        macro, self._pending_macro = self._pending_macro, None
+        if macro is not None and self.store.get_macro(macro.id) == macro:
+            try:
+                result = execute_macro(macro, snapshot=snap)
+            except (KeyError, ValueError, RuntimeError) as exc:
+                self.error = str(exc)
+            else:
+                self.error = ""
+                self.notice({"focused": "niriMacroFocused", "launched": "niriMacroLaunched"}
+                            .get(result.get("action"), "niriMacroDone"))
+                self.refresh_async()
         self.push_state()
         return False
 
@@ -135,13 +204,10 @@ class NiriHubController:
                 macro = self.store.get_macro(str(data.get("id") or ""))
                 if macro is None:
                     return
-                cached = self.snapshot if self.snapshot.get("available") else None
-                res = execute_macro(macro, snapshot=cached)
-                notice_key = {
-                    "focused": "niriMacroFocused",
-                    "launched": "niriMacroLaunched",
-                }.get(res.get("action"), "niriMacroDone")
-                self.notice(notice_key)
+                if self._pending_macro is None:
+                    self._pending_macro = replace(macro)
+                    self.refresh_async()
+                return
             else:
                 return
         except (KeyError, ValueError, RuntimeError) as exc:
@@ -154,3 +220,5 @@ class NiriHubController:
 
     def cleanup(self) -> None:
         self._closed = True
+        self._pending_macro = None
+        self.watch(False)

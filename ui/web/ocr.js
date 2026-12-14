@@ -21,7 +21,7 @@ function createScreenOcr(send, navigate, isVisible) {
   const captureLabels = {snip: "ocrSnip", fullscreen: "ocrFullscreen", clipboard: "ocrClipboard"};
   const languageLabels = {"vie+eng": "ocrLangBoth", vie: "ocrLangVi", eng: "ocrLangEn"};
   let snapshot, renderedId, renderedHistory, renderedLanguages;
-  let dirty = false;
+  let dirty = false, draft;
 
   function imageLabel(item) {
     return item.capture ? I18N.t(captureLabels[item.capture]) : item.name;
@@ -122,7 +122,8 @@ function createScreenOcr(send, navigate, isVisible) {
       renderedHistory = signature;
     }
     if (id !== renderedId) {
-      editor.value = result?.text || "";
+      editor.value = draft && draft.id === id ? draft.text : result?.text || "";
+      draft = null;
       if (result?.preview) image.src = result.preview;
       else image.removeAttribute("src");
       renderedId = id;
@@ -166,6 +167,15 @@ function createScreenOcr(send, navigate, isVisible) {
   byId("ocrTextToDrop").onclick = () => send("ocr_send_to_drop", {text: editor.value});
 
   return {
+    suspend: () => draft || {id: renderedId, text: editor.value},
+    restore(state) {
+      draft = state;
+      if (state.id === renderedId) {
+        editor.value = state.text;
+        draft = null;
+        renderCount();
+      }
+    },
     receive(data) {
       snapshot = data;
       dirty = true;

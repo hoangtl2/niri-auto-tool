@@ -291,6 +291,12 @@ def _render_mobile_html(lang: str, host_label: str, reason: str | None = None) -
         "uploading": "Uploading" if en else "Đang gửi",
         "uploadedOk": "Sent!" if en else "Đã gửi xong!",
         "uploadErr": "Upload failed" if en else "Gửi thất bại",
+        "pause": "Pause" if en else "Tạm dừng",
+        "resume": "Resume" if en else "Tiếp tục",
+        "cancelUpload": "Stop sending" if en else "Dừng gửi",
+        "uploadCanceled": "Stopped sending" if en else "Đã dừng gửi",
+        "confirmed": "Confirmed by laptop" if en else "Laptop đã xác nhận",
+        "remaining": "Remaining" if en else "Còn khoảng",
         "phone": "Phone" if en else "Điện thoại",
         "laptop": "Laptop",
     }
@@ -361,8 +367,9 @@ def _render_mobile_html(lang: str, host_label: str, reason: str | None = None) -
   .progress-wrap {{ margin-top: 12px; display: grid; gap: 6px; }}
   [hidden] {{ display: none !important; }}
   .track {{ height: 6px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }}
-  .bar {{ height: 100%; width: 0%; background: var(--accent); transition: width 0.12s linear; }}
-  @media (prefers-reduced-motion: reduce) {{ .bar {{ transition: none; }} }}
+  .bar {{ height: 100%; transform-origin: left; transform: scaleX(0); background: var(--accent); }}
+  #cancelUpload {{ margin-top: 12px; color: var(--red); }}
+  #progLabel {{ overflow-wrap: anywhere; }}
   .pill {{ display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(112,181,217,0.18); color: var(--accent); margin-right: 6px; }}
   .status-msg {{ margin-top: 8px; font-size: 13px; min-height: 18px; }}
   .clip-preview {{ padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: rgba(0,0,0,.22); }}
@@ -417,9 +424,11 @@ def _render_mobile_html(lang: str, host_label: str, reason: str | None = None) -
     <button id="pickBtn" class="btn primary" type="button">{html.escape(copy["pickBtn"])}</button>
     <div id="progWrap" class="progress-wrap" hidden>
       <div class="sub" id="progLabel"></div>
-      <div class="track"><div class="bar" id="progBar"></div></div>
+      <div class="track" id="uploadMeter" role="progressbar" aria-labelledby="progLabel" aria-valuenow="0"><div class="bar" id="progBar"></div></div>
+      <button id="pauseUpload" class="btn" type="button" hidden></button>
+      <button id="cancelUpload" class="btn" type="button">{html.escape(copy["cancelUpload"])}</button>
     </div>
-    <div id="uploadMsg" class="status-msg muted"></div>
+    <div id="uploadMsg" class="status-msg muted" role="status"></div>
   </section>
 
   <section class="card" aria-labelledby="clipTitle">
@@ -492,46 +501,173 @@ function fallbackCopy(text) {{
   }}
 }}
 
+// SubtleCrypto is usually unavailable on HTTP LAN origins.
+async function checksum(blob) {{
+  const input = await blob.arrayBuffer();
+  const hex = bytes => [...bytes].map(x => x.toString(16).padStart(2, "0")).join("");
+  if (crypto.subtle) return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", input)));
+  const size = input.byteLength;
+  const padded = new Uint8Array(Math.ceil((size + 9) / 64) * 64);
+  padded.set(new Uint8Array(input));
+  padded[size] = 128;
+  const view = new DataView(padded.buffer);
+  view.setUint32(padded.length - 4, size * 8);
+  const k = new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0xfc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x6ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+  const h = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
+                             0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+  const w = new Uint32Array(64);
+  const rot = (x,n) => (x >>> n) | (x << (32-n));
+  for (let i=0; i<padded.length; i+=64) {{
+    if (i && i % 524288 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let j=0; j<16; j++) w[j] = view.getUint32(i+4*j);
+    for (let j=16; j<64; j++) {{
+      const x = w[j-15], y = w[j-2];
+      w[j] = w[j-16] + (rot(x,7)^rot(x,18)^(x>>>3)) + w[j-7] + (rot(y,17)^rot(y,19)^(y>>>10));
+    }}
+    let [a,b,c,d,e,f,g,z] = h;
+    for (let j=0; j<64; j++) {{
+      const t = z + (rot(e,6)^rot(e,11)^rot(e,25)) + ((e&f)^(~e&g)) + k[j] + w[j];
+      const u = (rot(a,2)^rot(a,13)^rot(a,22)) + ((a&b)^(a&c)^(b&c));
+      z=g; g=f; f=e; e=(d+t)|0; d=c; c=b; b=a; a=(t+u)|0;
+    }}
+    h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=z;
+  }}
+  for (let j=0; j<8; j++) view.setUint32(j*4,h[j]);
+  return hex(padded.subarray(0,32));
+}}
+
+let batch = null;
+async function uploadParts(file, idx, count) {{
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,"0")).join("");
+  const token = batch;
+  const start = performance.now();
+  let offset = 0;
+  const pause = $("pauseUpload");
+  pause.hidden = false;
+  pause.textContent = T.pause;
+  let resume = null;
+  function toggle() {{
+    if (token.paused && !resume) {{ token.paused = false; pause.textContent = T.pause; return; }}
+    if (resume) {{
+      const next = resume;
+      resume = null;
+      pause.textContent = T.pause;
+      next();
+    }} else {{
+      token.paused = true;
+      pause.textContent = T.resume;
+      token.controller?.abort();
+    }}
+  }}
+  pause.onclick = toggle;
+  token.cancel = () => {{
+    token.controller?.abort();
+    if (resume) toggle();
+  }};
+  try {{
+    while (offset < file.size) {{
+      if (token.paused && !token.canceled) {{
+        await new Promise(resolve => {{ resume = resolve; }});
+        token.paused = false;
+      }}
+      if (token.canceled) throw new DOMException("Canceled", "AbortError");
+      const data = file.slice(offset, offset + 4194304);
+      const hash = await checksum(data);
+      if (token.canceled || token.paused) continue;
+      token.controller = new AbortController();
+      try {{
+        const res = await fetch("/api/chunk", {{method:"POST", body:data, signal:token.controller.signal,
+          headers:{{"X-Upload-Id":id,"X-Offset":offset,"X-Size":file.size,"X-SHA256":hash,
+                   "X-File-Name":encodeURIComponent(file.name)}}}});
+        if (!res.ok) throw new Error(T.uploadErr);
+        offset = (await res.json()).offset;
+        const speed = offset * 1000 / Math.max(1, performance.now()-start);
+        const left = Math.ceil((file.size-offset)/speed);
+        uploadProgress(Math.floor(100*offset/file.size));
+        $("progLabel").textContent = T.uploading+" ("+(idx+1)+"/"+count+"): "+file.name+
+          " · "+fmtSize(offset)+" / "+fmtSize(file.size)+" · "+fmtSize(speed)+"/s"+
+          (speed && left ? " · "+T.remaining+" "+Math.floor(left/60)+":"+String(left%60).padStart(2,"0") : "");
+      }} catch (error) {{
+        if (!token.canceled) {{
+          token.paused = true;
+          pause.textContent = T.resume;
+          if (error.name !== "AbortError") $("progLabel").textContent = T.uploadErr+" · "+file.name;
+        }}
+      }}
+    }}
+  }} finally {{
+    pause.hidden = true;
+    token.cancel = null;
+    if (token.canceled) fetch("/api/chunk",{{method:"POST",headers:{{"X-Upload-Id":id,"X-Cancel":"1"}}}}).catch(()=>{{}});
+  }}
+}}
+
+let activeUpload = null;
+function uploadProgress(pct) {{
+  $("progBar").style.transform = `scaleX(${{pct / 100}})`;
+  $("uploadMeter").setAttribute("aria-valuenow", pct);
+}}
+
 function uploadOne(file, idx, total) {{
   return new Promise((resolve, reject) => {{
     const started = performance.now();
     const xhr = new XMLHttpRequest();
+    activeUpload = xhr;
     xhr.open("POST", "/api/upload");
     xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
     xhr.upload.onprogress = e => {{
-      if (!e.lengthComputable) return;
-      const pct = Math.round((100 * e.loaded) / e.total);
-      const speed = e.loaded * 1000 / Math.max(1, performance.now() - started);
-      $("progBar").style.width = pct + "%";
-      $("progLabel").textContent = `${{T.uploading}} (${{idx + 1}}/${{total}}): ${{file.name}} · ${{pct}}% · ${{fmtSize(speed)}}/s`;
+      if (!e.lengthComputable || !e.total || activeUpload !== xhr) return;
+      const elapsed = performance.now() - started;
+      const pct = Math.floor((100 * e.loaded) / e.total);
+      const speed = e.loaded * 1000 / Math.max(1, elapsed);
+      const seconds = Math.ceil((e.total - e.loaded) / speed);
+      const eta = elapsed >= 1000 && speed && seconds > 0
+        ? ` · ${{T.remaining}} ${{Math.floor(seconds / 60)}}:${{String(seconds % 60).padStart(2, "0")}}` : "";
+      uploadProgress(pct);
+      $("progLabel").textContent = `${{T.uploading}} (${{idx + 1}}/${{total}}): ${{file.name}} · ${{pct}}% · ${{fmtSize(speed)}}/s${{eta}}`;
     }};
     xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject();
     xhr.onerror = () => reject();
+    xhr.onabort = () => reject(new DOMException("Canceled", "AbortError"));
     xhr.send(file);
   }});
 }}
 
 $("pickBtn").onclick = () => $("fileInput").click();
+$("cancelUpload").onclick = () => {{
+  if (!batch) return;
+  batch.canceled = true;
+  batch.cancel?.();
+  activeUpload?.abort();
+}};
 $("fileInput").onchange = async () => {{
   const files = [...$("fileInput").files];
-  if (!files.length) return;
+  if (batch || !files.length) return;
+  batch = {{canceled:false}};
+  $("pickBtn").hidden = true;
   $("progWrap").hidden = false;
   $("uploadMsg").textContent = "";
   let ok = 0;
   try {{
     for (let i = 0; i < files.length; i++) {{
-      $("progBar").style.width = "0%";
+      uploadProgress(0);
       $("progLabel").textContent = `${{T.uploading}} (${{i + 1}}/${{files.length}}): ${{files[i].name}}`;
-      await uploadOne(files[i], i, files.length);
+      if (batch.canceled) throw new DOMException("Canceled", "AbortError");
+      if (files[i].size > 4194304) await uploadParts(files[i], i, files.length);
+      else await uploadOne(files[i], i, files.length);
       ok++;
     }}
-    $("progBar").style.width = "100%";
     $("uploadMsg").style.color = "var(--green)";
     $("uploadMsg").textContent = `${{T.uploadedOk}} (${{ok}}/${{files.length}})`;
-  }} catch {{
+  }} catch (error) {{
     $("uploadMsg").style.color = "var(--red)";
-    $("uploadMsg").textContent = T.uploadErr;
+    const reason = error?.name === "AbortError" ? T.uploadCanceled : T.uploadErr;
+    $("uploadMsg").textContent = `${{reason}} · ${{T.confirmed}} ${{ok}}/${{files.length}}`;
   }} finally {{
+    batch = null;
+    activeUpload = null;
+    $("progWrap").hidden = true;
+    $("pickBtn").hidden = false;
     $("fileInput").value = "";
   }}
 }};
@@ -797,9 +933,13 @@ class LocalDropServer:
         self._lock = threading.RLock()
         self._cond = threading.Condition(self._lock)
         self._state_version = 0
+        self._event_frame = None
+        self._addresses = []
+        self._addresses_due = 0
         self._transfers = {}
         self._thumb_cache: OrderedDict[tuple[str, str], bytes] = OrderedDict()
         self._thumb_generation = 0
+        self._thumb_limit = _THUMB_CACHE_SIZE
         self.save_dir = Path(save_dir).expanduser()
         self._emit = on_event or (lambda _event, _payload: None)
         self.lang = "en" if lang == "en" else "vi"
@@ -839,6 +979,7 @@ class LocalDropServer:
     def _notify_state_changed(self):
         with self._cond:
             self._state_version += 1
+            self._event_frame = None
             self._cond.notify_all()
 
     def set_lang(self, lang: str) -> None:
@@ -1002,6 +1143,12 @@ class LocalDropServer:
         with self._lock:
             return next((item for item in self.received_files if item.id == file_id), None)
 
+    def set_thumbnail_limit(self, limit):
+        with self._lock:
+            self._thumb_limit = max(1, limit)
+            while len(self._thumb_cache) > self._thumb_limit:
+                self._thumb_cache.popitem(last=False)
+
     def get_thumbnail(self, kind: str, file_id: str) -> bytes | None:
         if kind not in ("shared", "received"):
             return None
@@ -1036,7 +1183,7 @@ class LocalDropServer:
                 return None
             thumbnail = self._thumb_cache.setdefault(key, rendered)
             self._thumb_cache.move_to_end(key)
-            if len(self._thumb_cache) > _THUMB_CACHE_SIZE:
+            if len(self._thumb_cache) > self._thumb_limit:
                 self._thumb_cache.popitem(last=False)
             return thumbnail
 
@@ -1072,11 +1219,14 @@ class LocalDropServer:
 
     def snapshot(self) -> dict:
         with self._lock:
+            if self.is_running and time.monotonic() >= self._addresses_due:
+                self._addresses = list_lan_ips()
+                self._addresses_due = time.monotonic() + 5
             return {
                 "running": self.is_running,
                 "url": self.url,
                 "lan_ip": self.lan_ip,
-                "lan_ips": list_lan_ips() if self.is_running else [],
+                "lan_ips": [dict(a) for a in self._addresses] if self.is_running else [],
                 "port": self.port,
                 "qr_data_url": self.qr_data_url,
                 "save_dir": str(self.save_dir),
@@ -1098,6 +1248,8 @@ class LocalDropServer:
             if self._httpd is not None:
                 return self.snapshot()
             token = secrets.token_urlsafe(12)
+            from .drop_chunks import CHUNK, Uploads
+            uploads = Uploads()
             server_ref = self
 
             class Handler(BaseHTTPRequestHandler):
@@ -1273,28 +1425,31 @@ class LocalDropServer:
                                 if (server_ref._httpd is not httpd or server_ref.pin_token != self.pin_session
                                         or self._access_reason()):
                                     return
-                                state = None
+                                frame = b": ping\n\n"
                                 if version != server_ref._state_version:
                                     version = server_ref._state_version
-                                    state = server_ref._public_state()
-                            frame = ": ping" if state is None else "event: state\ndata: " + json.dumps(state, ensure_ascii=False)
-                            self.wfile.write((frame + "\n\n").encode("utf-8"))
+                                    if server_ref._event_frame is None:
+                                        state = json.dumps(server_ref._public_state(), ensure_ascii=False)
+                                        server_ref._event_frame = f"event: state\ndata: {state}\n\n".encode()
+                                    frame = server_ref._event_frame
+                            self.wfile.write(frame)
                             self.wfile.flush()
                     except OSError:
                         return
 
-                def _stream_file(self, src, dst, direction, name, total):
+                def _stream_file(self, src, dst, direction, name, total, offset=0, full=None):
                     started = last_emit = time.monotonic()
                     transferred = 0
 
                     def progress(now):
-                        state = dict(active=True, direction=direction, name=name, total=total,
-                                     transferred=transferred, speed_bps=transferred / max(now - started, 0.001))
+                        state = dict(active=True, direction=direction, name=name, total=full or total,
+                                     transferred=offset + transferred, speed_bps=transferred / max(now - started, 0.001))
                         with server_ref._lock:
-                            if server_ref._httpd is httpd:
-                                server_ref._transfers[self] = state
-                                if next(reversed(server_ref._transfers)) is self:
-                                    server_ref._emit("transfer_progress", state)
+                            if server_ref._httpd is not httpd:
+                                raise ConnectionResetError("Local Drop stopped")
+                            server_ref._transfers[self] = state
+                            if next(reversed(server_ref._transfers)) is self:
+                                server_ref._emit("transfer_progress", state)
 
                     try:
                         progress(started)
@@ -1447,12 +1602,70 @@ class LocalDropServer:
 
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
+                def _received(self, dest, total, chunked=False):
+                    entry = ReceivedFile(
+                        id=uuid4().hex[:12],
+                        name=dest.name,
+                        path=str(dest),
+                        size_bytes=total,
+                        received_at=datetime.now().strftime("%H:%M:%S"),
+                        is_studio_compatible=dest.suffix.lower() in STUDIO_EXTENSIONS,
+                        has_preview=dest.suffix.lower() in PREVIEW_EXTS,
+                    )
+                    payload = asdict(entry)
+                    with server_ref._lock:
+                        live = server_ref._httpd is httpd
+                        reason = self._access_reason()
+                        if live and not reason:
+                            server_ref.received_files.insert(0, entry)
+                            server_ref._notify_state_changed()
+                    if not live or reason:
+                        dest.unlink(missing_ok=True)
+                        self._forbidden(reason)
+                        return
+                    server_ref._emit("received_file", payload)
+                    self._send_json(HTTPStatus.OK, {"offset": total} if chunked else payload)
+                    return
+                def _chunk(self):
+                    self.close_connection = True
+                    uid = self.headers.get("X-Upload-Id", "")
+                    if not self.client_id or not re.fullmatch("[0-9a-f]{32}", uid):
+                        return self._send_json(400, {"error": "Invalid upload"})
+                    key = self.client_id, uid
+                    if self.headers.get("X-Cancel") == "1":
+                        uploads.cancel(key)
+                        return self._send_json(200, {"canceled": True})
+                    try:
+                        length = int(self.headers.get("Content-Length", ""))
+                        offset = int(self.headers.get("X-Offset", ""))
+                        total = int(self.headers.get("X-Size", ""))
+                        if not 0 < length <= CHUNK or not 0 <= offset <= total - length:
+                            raise ValueError("Invalid range")
+                        name = sanitize_drop_filename(urllib.parse.unquote(self.headers["X-File-Name"] or "file"))
+                        with server_ref._lock:
+                            folder = server_ref.save_dir
+                        data = BytesIO()
+                        self.connection.settimeout(60)
+                        self._stream_file(self.rfile, data, "upload", name, length, offset, total)
+                        with server_ref._lock:
+                            if server_ref._httpd is not httpd or self._access_reason():
+                                return self._forbidden()
+                        pos, dest = uploads.append(key, folder, name, offset, total, data.getvalue(),
+                                                   self.headers.get("X-SHA256", ""))
+                    except (OSError, ValueError, OverflowError):
+                        return self._send_json(400, {"error": "Upload failed"})
+                    if dest:
+                        return self._received(dest, total, True)
+                    self._send_json(200, {"offset": pos})
+
                 def do_POST(self) -> None:  # noqa: N802
                     route = urllib.parse.urlsplit(self.path).path
                     if not self._check_auth(protected=route != "/api/pin"):
                         return
                     if route == "/api/pin":
                         return self._verify_pin()
+                    if route == "/api/chunk":
+                        return self._chunk()
                     if route == "/api/upload":
                         raw_len = self.headers.get("Content-Length")
                         try:
@@ -1481,28 +1694,7 @@ class LocalDropServer:
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                             return
 
-                        entry = ReceivedFile(
-                            id=uuid4().hex[:12],
-                            name=dest.name,
-                            path=str(dest),
-                            size_bytes=total,
-                            received_at=datetime.now().strftime("%H:%M:%S"),
-                            is_studio_compatible=dest.suffix.lower() in STUDIO_EXTENSIONS,
-                            has_preview=dest.suffix.lower() in PREVIEW_EXTS,
-                        )
-                        payload = asdict(entry)
-                        with server_ref._lock:
-                            live = server_ref._httpd is httpd
-                            reason = self._access_reason()
-                            if live and not reason:
-                                server_ref.received_files.insert(0, entry)
-                                server_ref._notify_state_changed()
-                        if not live or reason:
-                            dest.unlink(missing_ok=True)
-                            self._forbidden(reason)
-                            return
-                        server_ref._emit("received_file", payload)
-                        self._send_json(HTTPStatus.OK, payload)
+                        self._received(dest, total)
                         return
 
                     if route in ("/api/text", "/api/clipboard"):
@@ -1548,6 +1740,7 @@ class LocalDropServer:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
             httpd = _QuietThreadingHTTPServer((bind_host, port), Handler)
+            httpd.uploads = uploads
             self._httpd = httpd
             self.token = token
             self.regenerate_pin()
@@ -1570,9 +1763,13 @@ class LocalDropServer:
             thread = self._thread
             self._httpd = None
             self.clipboard_text = self.clipboard_sender = self.clipboard_updated_at = ""
+            self._event_frame = None
+            self._addresses_due = 0
+            self._addresses.clear()
             self._thumb_cache.clear()
             self._thumb_generation += 1
-            if self._transfers:
+            transfers = tuple(self._transfers)
+            if transfers:
                 self._transfers.clear()
                 self._emit("transfer_progress", {"active": False})
             self._cond.notify_all()
@@ -1585,8 +1782,15 @@ class LocalDropServer:
             self._clear_clients()
             self._pin_failures.clear()
             self.pin_code = self.pin_token = ""
+        # Unblock handlers waiting for a stalled peer, including partial uploads.
+        for handler in transfers:
+            try:
+                handler.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # Peer already disconnected.
         if httpd is not None:
             try:
+                httpd.uploads.close()
                 httpd.shutdown()
             except Exception:
                 pass

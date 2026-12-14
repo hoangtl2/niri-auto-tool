@@ -268,6 +268,13 @@ function createNiriHub(send, navigate, isVisible) {
   byId("niriMacroCancel").onclick = resetMacroForm;
 
   return {
+    suspend: () => editingMacroId,
+    restore(id) {
+      editingMacroId = id;
+      setHidden(byId("niriMacroCancel"), !id);
+      setText(byId("niriMacroSave"), I18N.t(id ? "niriMacroUpdate" : "niriMacroSave"));
+      dirty = true;
+    },
     receive(data) {
       snapshot = data;
       dirty = true;

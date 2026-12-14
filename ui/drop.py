@@ -49,7 +49,7 @@ class LocalDropController:
         self.push_state()
 
     def push_state(self, *, show: bool = False) -> None:
-        if self.window.closing:
+        if self.window.closing or getattr(self.window, "hibernated", False) is True:
             return
         snap = self.server.snapshot()
         snap["auto_copy_clipboard"] = self.auto_copy_clipboard
@@ -173,7 +173,7 @@ class LocalDropController:
             )
         elif event == "clipboard_sync":
             text = payload.get("text", "")
-            self.window.log(f"[Local Drop] Clipboard · {text[:80]}")
+            self.window.log("[Local Drop] " + self.window.tr("Đã đồng bộ Clipboard", "Clipboard Synced"))
             if self.auto_copy_clipboard and payload.get("sender") == "phone" and text:
                 self.window.get_clipboard().set(text)
             send_desktop_notification(

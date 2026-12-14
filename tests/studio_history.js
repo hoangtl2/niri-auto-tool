@@ -141,3 +141,17 @@ assert.equal(el("previewImage").src, undefined);
 assert.equal(cardF.querySelector("img").src, undefined);
 studio.receive("preview", {...reqF, url: "late-preview"});
 assert.equal(el("previewImage").src, undefined);
+
+// A fresh WebView must be able to reach a deleted page after suspension.
+el("pdfPassword").value = "synthetic";
+assert.equal(studio.suspend(), null);
+el("pdfPassword").value = "";
+const saved = JSON.parse(JSON.stringify(studio.suspend()));
+const revived = context.createStudio((event, data) => {
+  if (event === "pdf_sync") layout = Array.from(data.pages, p => ({...p}));
+}, () => {});
+revived.restore(saved, []);
+revived.undo();
+assert.equal(layout.at(-1).id, "F");
+revived.redo();
+assert.deepEqual(layout, []);

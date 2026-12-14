@@ -1,6 +1,5 @@
 """Native application lifecycle and local-only WebKit bridge."""
 
-import gc
 import json
 import shlex
 import threading
@@ -30,6 +29,8 @@ from core.vesktop_cdp import (
     restart_vesktop_with_cdp,
 )
 from .studio import Studio
+from .jobs import Jobs
+from .workflow import Workflow
 from .drop import LocalDropController
 from .media import MediaStudioController
 from .ocr import ScreenOcrController
@@ -45,7 +46,8 @@ IDLE_HIBERNATE_SECONDS = 180
 THEME_BG = ("#0c1118", "#0a100e", "#151311", "#0a0a0c", "#eef2ea")
 
 
-def build_low_memory_webview(message_handler, policy_handler, recover_handler, thumb_resolver=None):
+def build_low_memory_webview(message_handler, policy_handler, recover_handler, thumb_resolver=None,
+                             *, software_webkit=False):
     """Create an ephemeral WebKitGTK 6.0 WebView tuned for minimal RAM footprint."""
     pressure = WebKit.MemoryPressureSettings.new()
     pressure.set_memory_limit(140)
@@ -94,6 +96,9 @@ def build_low_memory_webview(message_handler, policy_handler, recover_handler, t
         enable_2d_canvas_acceleration=False,
     )
 
+    if software_webkit and hasattr(settings, "set_hardware_acceleration_policy"):
+        settings.set_hardware_acceleration_policy(WebKit.HardwareAccelerationPolicy.NEVER)
+
     manager = WebKit.UserContentManager()
     manager.register_script_message_handler("niriBridge", None)
     web = WebKit.WebView(
@@ -111,10 +116,15 @@ def build_low_memory_webview(message_handler, policy_handler, recover_handler, t
 
 
 class MainWindow(Adw.ApplicationWindow):
+    _sleep_ticket = None
+    _sleep_timeout = 0
+    _session = None
+
     def __init__(self, app):
         super().__init__(application=app, title="Niri Auto Tool")
         self.set_default_size(1220, 800)
-        self.cfg = load_config()
+        self.cfg = app.config or load_config()
+        self._software_webkit = app.software_webkit
         self.ready = self.closing = self.testing = self.connecting = self.hibernated = False
         self._window_active = True
         self.active_view = "chat"
@@ -157,10 +167,13 @@ class MainWindow(Adw.ApplicationWindow):
         self.ocr = ScreenOcrController(self)
         self.vault = ClipboardVaultController(self)
         self.niri_hub = NiriHubController(self)
+        self.jobs = Jobs(self)
+        self.workflow = Workflow(self)
+        self._apply_policy()
         self._mount_webview()
         self.connect("notify::is-active", self._on_active_changed)
         self.connect("close-request", self.close_request)
-        self.poll = GLib.timeout_add_seconds(6, self.refresh)
+        self.poll = GLib.timeout_add_seconds(self._poll_seconds(), self.refresh)
 
     def _resolve_thumb(self, uri: str) -> bytes | Path | None:
         name = uri.split("?", 1)[0].removeprefix("niri-thumb://")
@@ -173,7 +186,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _mount_webview(self):
         self.web, self._web_context, self._network_session, self._user_content_manager, self._web_signals = (
-            build_low_memory_webview(self.message, self.policy, self.recover, self._resolve_thumb)
+            build_low_memory_webview(self.message, self.policy, self.recover, self._resolve_thumb,
+                                     software_webkit=self._software_webkit)
         )
         self.appearance()
         self.set_content(self.web)
@@ -189,6 +203,24 @@ class MainWindow(Adw.ApplicationWindow):
             GLib.source_remove(self._idle_hibernate)
             self._idle_hibernate = 0
 
+    def _poll_seconds(self):
+        return 15 if self.cfg.performance_profile == "eco" else 6
+
+    def _sleep_seconds(self):
+        return {"eco": 60, "performance": 420}.get(self.cfg.performance_profile, IDLE_HIBERNATE_SECONDS)
+
+    def _apply_policy(self):
+        from core.resources import budget
+        profile = self.cfg.performance_profile
+        budget.configure(profile, self.cfg.heavy_workers)
+        self.drop.server.set_thumbnail_limit({"eco": 16, "balanced": 48, "performance": 96}[profile])
+        if self.poll:
+            GLib.source_remove(self.poll)
+            self.poll = GLib.timeout_add_seconds(self._poll_seconds(), self.refresh)
+        if self._idle_hibernate:
+            self._cancel_idle_hibernate()
+            self._idle_hibernate = GLib.timeout_add_seconds(self._sleep_seconds(), self._hibernate_if_idle)
+
     def _on_active_changed(self, *_args):
         if self.closing:
             return
@@ -196,13 +228,14 @@ class MainWindow(Adw.ApplicationWindow):
         self._window_active = active
         self.emit("active", active)
         if active:
+            self._cancel_sleep_request()
             self._cancel_idle_hibernate()
             if self.hibernated:
                 self.wake_ui()
             if not self.poll:
-                self.poll = GLib.timeout_add_seconds(6, self.refresh)
+                self.poll = GLib.timeout_add_seconds(self._poll_seconds(), self.refresh)
         elif self.cfg.background and not self.hibernated and not getattr(self, "_idle_hibernate", 0):
-            self._idle_hibernate = GLib.timeout_add_seconds(IDLE_HIBERNATE_SECONDS, self._hibernate_if_idle)
+            self._idle_hibernate = GLib.timeout_add_seconds(self._sleep_seconds(), self._hibernate_if_idle)
 
     def _hibernate_if_idle(self):
         self._idle_hibernate = 0
@@ -210,12 +243,49 @@ class MainWindow(Adw.ApplicationWindow):
             self.hibernate_ui()
         return False
 
+    def _cancel_sleep_request(self):
+        self._sleep_ticket = None
+        if self._sleep_timeout:
+            GLib.source_remove(self._sleep_timeout)
+            self._sleep_timeout = 0
+
+    def _retry_sleep(self):
+        self._sleep_timeout = 0
+        self._sleep_ticket = None
+        if not self.closing and self.cfg.background and not self.is_active():
+            self._cancel_idle_hibernate()
+            self._idle_hibernate = GLib.timeout_add_seconds(self._sleep_seconds(), self._hibernate_if_idle)
+        return False
+
     def hibernate_ui(self):
         self._cancel_idle_hibernate()
-        if self.hibernated or self.closing:
+        if self.hibernated or self.closing or self._sleep_ticket:
             return
+        if not self.ready or self._session is not None or self.studio.operation == "load":
+            self._retry_sleep()
+            return
+        # Keep the live view until it has acknowledged all transient edits.
+        self._sleep_ticket = uuid4().hex
+        self._sleep_timeout = GLib.timeout_add_seconds(5, self._retry_sleep)
+        self.emit("suspend", self._sleep_ticket)
+
+    def _suspended(self, data):
+        if not self._sleep_ticket or data.get("ticket") != self._sleep_ticket:
+            return
+        self._cancel_sleep_request()
+        session = data.get("session")
+        if (not isinstance(session, dict) or not isinstance(session.get("current"), str)
+                or self.studio.operation == "load"):
+            self._retry_sleep()
+            return
+        self._session = session
         self._last_state = None
         self.studio.close_preview()
+        if self.connecting == "poll":
+            self.probe += 1
+            self.connecting = False
+        if getattr(self, "active_view", "") == "niri":
+            self.niri_hub.watch(False)
         self.hibernated = True
         self.ready = False
         for attr in ("timer", "poll"):
@@ -237,9 +307,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._web_context = None
         self._network_session = None
         self._user_content_manager = None
-        gc.collect()
 
     def wake_ui(self):
+        self._cancel_sleep_request()
         self._cancel_idle_hibernate()
         if self.closing:
             return
@@ -249,7 +319,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.hibernated = False
         self._mount_webview()
         if not self.poll:
-            self.poll = GLib.timeout_add_seconds(6, self.refresh)
+            self.poll = GLib.timeout_add_seconds(self._poll_seconds(), self.refresh)
         if self.busy():
             self._ensure_tick()
 
@@ -257,8 +327,9 @@ class MainWindow(Adw.ApplicationWindow):
         return en if self.cfg.lang == "en" else vi
 
     def recover(self, view, reason):
-        self.ready = False
         if not self.closing and not self.hibernated and view is self.web:
+            self._cancel_sleep_request()
+            self.ready = False
             view.load_uri(INDEX)
 
     def policy(self, view, decision, kind):
@@ -286,20 +357,29 @@ class MainWindow(Adw.ApplicationWindow):
             self.web.evaluate_javascript(script(name, payload), -1, None, None, None, None, None)
 
     def log(self, text, error=False):
+        if getattr(self, "closing", False):
+            return False
         item = [datetime.now().strftime("%H:%M:%S"), text, error]
         self.logs.append(item)
         self.emit("log", item)
         if error:
             self.emit("notice", text)
+        return False
 
     def form(self):
-        self.emit("form", form_state(self.cfg))
-        for rule in self.cfg.chat.rules:
-            self.emit("preview", [rule.id, preview("\n".join(rule.messages))])
+        data = form_state(self.cfg)
+        for rule in data["chat"]["rules"]:
+            rule["preview"] = preview("\n".join(rule["messages"]))
+        self.emit("form", data)
 
     def message(self, manager, value):
         if self.web is not None and self.web.get_uri() == INDEX:
-            GLib.idle_add(self.handle, value.to_string())
+            GLib.idle_add(self._deliver_message, manager, value.to_string())
+
+    def _deliver_message(self, manager, raw):
+        if manager is self._user_content_manager and not self.closing and not self.hibernated:
+            self.handle(raw)
+        return False
 
     def handle(self, raw):
         if self.closing:
@@ -308,37 +388,71 @@ class MainWindow(Adw.ApplicationWindow):
         try:
             data = raw if isinstance(raw, dict) else json.loads(raw)
             action = data["action"]
+            if action.startswith("flow_"):
+                self.workflow.handle(data)
+                return False
+            if action.startswith("jobs_"):
+                self.jobs.handle(data)
+                return False
+            if action == "restored":
+                self._session = None
+                return False
+            if action == "suspended":
+                self._suspended(data)
+                return False
             if action in ("ready", "init"):
                 self.studio.close_preview()
-                self.active_view = "chat"
+                session = self._session
+                self.active_view = session["current"] if session else "chat"
                 self._last_state = None
                 self.ready = True
                 self.emit("active", bool(self.is_active()))
                 self.studio.send("directory", str(self.studio.directory))
                 payload = self.studio.restore_payload()
-                # A fresh WebView has no undo stack referencing hidden sources.
-                obsolete = self.studio.sources.keys() - {page["id"] for page in payload}
-                if obsolete:
-                    self.studio.handle({"action": "pdf_release", "ids": obsolete})
-                if payload:
-                    self.studio.send("append", payload)
-                if self.studio.operation:
-                    self.studio.send("start", self.studio.operation)
+                if not session:
+                    # A fresh view after a crash has no undo references.
+                    obsolete = self.studio.sources.keys() - {page["id"] for page in payload}
+                    if obsolete:
+                        self.studio.handle({"action": "pdf_release", "ids": obsolete})
+                    if payload:
+                        self.studio.send("append", payload)
                 self.form()
                 self.emit("history", list(self.logs))
+                if getattr(getattr(self, "jobs", None), "pending", False):
+                    self.jobs.handle({"action": "jobs_list"})
                 self.drop.push_state(show=self._show_drop_on_ready)
                 self.media.push_state()
                 self.ocr.push_state()
+                if self.active_view == "ocr":
+                    self.ocr.refresh_languages()
+                self.vault.reset_view()
                 self.vault.push_state()
                 self.niri_hub.push_state()
+                if self.active_view == "niri":
+                    self.niri_hub.watch(True)
+                    self.niri_hub.refresh_async()
+                if session:
+                    self.emit("restore", dict(session=session, pages=payload, showDrop=self._show_drop_on_ready))
+                if self.studio.operation:
+                    self.studio.send("start", self.studio.operation)
+                elif session and self.studio.result:
+                    self.studio.send("complete", self.studio.result)
                 self._show_drop_on_ready = False
-                self.refresh()
+                if not session:  # restore navigates, which already triggers refresh
+                    self.refresh()
                 if self.busy():
                     self._ensure_tick()
             elif action == "view":
                 self.active_view = data["view"]
+                if self.active_view == "workflow":
+                    self.workflow.push()
+                if self.active_view == "vault":
+                    self.vault.push_state()
+                self.niri_hub.watch(self.active_view == "niri")
                 if self.active_view == "niri":
                     self.niri_hub.refresh_async()
+                elif self.active_view == "ocr":
+                    self.ocr.refresh_languages()
                 self.refresh()
             elif action.startswith("pdf_"):
                 self.studio.handle(data)
@@ -378,6 +492,8 @@ class MainWindow(Adw.ApplicationWindow):
                 return False
             elif action == "edit":
                 edit(self.cfg, data["section"], data["key"], data["value"], data.get("id"))
+                if data["section"] == "app" and data["key"] in ("performance_profile", "heavy_workers"):
+                    self._apply_policy()
                 if data["section"] == "media":
                     self.media.push_state()
                 elif data["section"] == "ocr":
@@ -386,6 +502,7 @@ class MainWindow(Adw.ApplicationWindow):
                     self.vault.apply_settings()
                 if data["key"] == "background" and not self.cfg.background:
                     self._cancel_idle_hibernate()
+                    self._cancel_sleep_request()
                 if data["key"] == "messages":
                     self.emit("preview", [data.get("id"), preview(data["value"])])
                 if data["key"] in ("glass", "theme"):
@@ -498,7 +615,10 @@ class MainWindow(Adw.ApplicationWindow):
             elif op == "insert":
                 rules.append(ChatRule(name=data["name"], messages=cfg.templates[data["name"]].copy(), enabled=False))
         save_config(self.cfg)
-        self.form()
+        if op == "move":
+            self.emit("rule_order", [r.id for r in rules])
+        else:
+            self.form()
 
     def scan_niri_windows(self):
         def deliver(windows):
@@ -564,6 +684,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.download = dict(running=True, stage=self.tr("Mở liên kết…", "Opening link…"))
 
     def pasted(self, clipboard, result):
+        if self.closing or self.hibernated:
+            return
         try:
             self.emit("paste", clipboard.read_text_finish(result) or "")
         except GLib.Error as exc:
@@ -571,7 +693,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def drive_event(self, event, value):
         if self.closing:
-            return
+            return False
         saved_text = ""
         if event == "item_complete" or (event == "complete" and "path" in value):
             recent = self.cfg.gdrive.recent_downloads
@@ -609,10 +731,12 @@ class MainWindow(Adw.ApplicationWindow):
                     notification_id="drive",
                 )
         self.publish()
+        return False
 
     def save(self):
         self.pending = 0
         save_config(self.cfg)
+        return False
 
     def busy(self):
         return self.testing or any(w.is_running for w in self.workers.values())
@@ -641,6 +765,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.refresh()
 
     def refresh(self):
+        if getattr(self, "closing", False) or getattr(self, "hibernated", False):
+            return False
         if not getattr(self, "_window_active", True) and not (
             self.workers["chat"].is_running or self.connecting or self.testing
         ):
@@ -657,7 +783,12 @@ class MainWindow(Adw.ApplicationWindow):
     def connect_cdp(self, action, rid=None):
         if self.connecting not in (False, "poll") or self.testing:
             return
-        cfg = deepcopy(self.cfg.chat)
+        host, port = self.cfg.chat.cdp_host, self.cfg.chat.cdp_port
+        if action == "poll":
+            if self.connecting or (getattr(self, "_probe_endpoint", None) == (host, port)
+                                   and time.monotonic() < self._probe_due):
+                return
+        cfg = deepcopy(self.cfg.chat) if action == "test" else None
         if action == "test" and self.workers["chat"].is_running:
             raise ValueError(self.tr("Dừng Auto Chat trước khi gửi thử.", "Stop Auto Chat before sending a test."))
         if action == "restart" and self.workers["chat"].is_running:
@@ -677,11 +808,11 @@ class MainWindow(Adw.ApplicationWindow):
             try:
                 if action == "test":
                     rule = next(r for r in cfg.rules if r.id == rid)
-                    title = send_rule_test(rule, cfg.cdp_host, cfg.cdp_port)
+                    title = send_rule_test(rule, host, port)
                 elif action == "restart":
-                    title = restart_vesktop_with_cdp(cfg.cdp_port).title
+                    title = restart_vesktop_with_cdp(port).title
                 else:
-                    title = discover_vesktop_target(cfg.cdp_host, cfg.cdp_port, timeout=1).title
+                    title = discover_vesktop_target(host, port, timeout=1).title
                 GLib.idle_add(done, title, None)
             except Exception as exc:
                 GLib.idle_add(done, "", str(exc))
@@ -690,7 +821,14 @@ class MainWindow(Adw.ApplicationWindow):
             if probe != self.probe or self.closing:
                 return
             self.testing = self.connecting = False
-            if cfg.cdp_port == self.cfg.chat.cdp_port:
+            if (host, port) == (self.cfg.chat.cdp_host, self.cfg.chat.cdp_port):
+                if getattr(self, "_probe_endpoint", None) != (host, port):
+                    self._probe_failures = 0
+                self._probe_endpoint = host, port
+                self._probe_failures = min(4, self._probe_failures + 1) if error else 0
+                delay = min(60, 6 * 2 ** self._probe_failures)
+                self._probe_due = time.monotonic() + delay
+
                 self.channel = title
                 if action != "poll":
                     label = self.tr("Đã gửi thử", "Test sent") if action == "test" else self.tr("Đã kết nối", "Connected")
@@ -741,7 +879,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def event(self, key, event, value):
         if self.closing:
-            return
+            return False
         run = self.runs.setdefault(
             key, dict(start=time.monotonic(), since=time.monotonic(), delay=0, duration=0, limit=0, error=False)
         )
@@ -809,6 +947,7 @@ class MainWindow(Adw.ApplicationWindow):
                 title, desktop_body, urgent=urgent, app=self.get_application(), notification_id=key
             )
         self.publish()
+        return False
 
     def tick(self):
         if self.hibernated or self.closing:
@@ -823,6 +962,8 @@ class MainWindow(Adw.ApplicationWindow):
         return True
 
     def publish(self):
+        if getattr(self, "closing", False):
+            return False
         self.was_busy = self.busy()
         if not (
             getattr(self, "ready", False)
@@ -830,7 +971,7 @@ class MainWindow(Adw.ApplicationWindow):
             and not getattr(self, "hibernated", False)
             and getattr(self, "web", None) is not None
         ):
-            return
+            return False
         state = status(self.workers["chat"], self.workers["click"], self.drop)
         state.update(channel=self.channel, backend=asdict(self.backend), ipc=bool(self.ipc),
                      testing=self.testing, connecting=False if self.connecting == "poll" else self.connecting, busy=self.was_busy)
@@ -881,6 +1022,7 @@ class MainWindow(Adw.ApplicationWindow):
             if payload != self._last_state:
                 self.web.evaluate_javascript(payload, -1, None, None, None, None, None)
                 self._last_state = payload
+        return False
 
     def _dispatch(self, command: str, args=None) -> dict:
         result = Future()
@@ -925,6 +1067,8 @@ class MainWindow(Adw.ApplicationWindow):
             raise
 
     def shutdown(self):
+        self._cancel_sleep_request()
+        self._session = None
         self._cancel_idle_hibernate()
         if self.closing:
             return
@@ -932,6 +1076,10 @@ class MainWindow(Adw.ApplicationWindow):
         if self.ipc:
             self.ipc.stop()
             self.ipc = None
+        if hasattr(self, "jobs"):
+            self.jobs.close()
+        if hasattr(self, "workflow"):
+            self.workflow.close()
         self.studio.cleanup()
         self.media.cleanup()
         self.ocr.cleanup()
@@ -962,6 +1110,7 @@ class MainWindow(Adw.ApplicationWindow):
         if self.cfg.background and (
             self.studio.operation or self.media.operation or self.drive.is_running
             or self.drop.is_running or self.ocr.is_running
+            or getattr(getattr(self, "workflow", None), "is_running", False)
             or self.vault.watcher.is_running or self.busy()
         ):
             save_config(self.cfg)
@@ -973,7 +1122,9 @@ class MainWindow(Adw.ApplicationWindow):
 
 
 class NiriAutoToolApp(Adw.Application):
-    def __init__(self) -> None:
+    def __init__(self, *, software_webkit=False, config=None) -> None:
+        self.config = config
+        self.software_webkit = software_webkit
         super().__init__(application_id="dev.local.NiriAutoTool")
         self.win: MainWindow | None = None
 

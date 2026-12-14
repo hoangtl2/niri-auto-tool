@@ -3,6 +3,7 @@
 import json
 import stat
 import tempfile
+import queue
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -25,6 +26,9 @@ from core.niri_hub import (
 
 
 class NiriHubSnapshotAndActionsTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict("os.environ", NIRI_SOCKET=""))
+
     def test_snapshot_normalizes_and_handles_offline(self):
         workspaces = [
             {"id": 10, "idx": 2, "name": "code", "output": "DP-1", "is_active": False, "is_focused": False, "active_window_id": None},
@@ -215,13 +219,27 @@ class NiriHubControllerTests(unittest.TestCase):
         controller.push_state()
         self.assertEqual(win.emit.call_args.args[0], "niri")
 
+        callbacks = queue.Queue()
+
+        def deliver(fn, *args):
+            callbacks.put((fn, args))
+            return 1
+
+        def drain():
+            while controller._refreshing:
+                fn, args = callbacks.get(timeout=2)
+                fn(*args)
+
         with (
-            patch("ui.niri_hub.GLib.idle_add", side_effect=lambda fn, *a: (fn(*a), 1)[1]),
+            patch("ui.niri_hub.GLib.idle_add", side_effect=deliver),
             patch("ui.niri_hub.query_niri_snapshot", return_value=snap),
+            patch.object(niri_hub, "focus_workspace") as macro_workspace,
+            patch.object(niri_hub, "focus_window") as macro_window,
             patch("ui.niri_hub.focus_window") as f_win,
             patch("ui.niri_hub.run_niri_action") as act,
         ):
             controller.handle({"action": "niri_refresh"})
+            drain()
             self.assertEqual(controller.snapshot["focused_window_id"], 7)
 
             controller.handle({"action": "niri_focus_window", "id": 7})
@@ -235,6 +253,9 @@ class NiriHubControllerTests(unittest.TestCase):
             macro_id = controller.store.macros[0].id
 
             controller.handle({"action": "niri_run_macro", "id": macro_id})
+            drain()
+            macro_workspace.assert_called_once_with("dev")
+            macro_window.assert_called_once_with(7)
             win.emit.assert_any_call("niri_notice", "niriMacroFocused")
 
             controller.handle({"action": "niri_save_macro", "name": "", "workspace": ""})

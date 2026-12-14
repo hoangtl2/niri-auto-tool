@@ -23,9 +23,21 @@ def main(argv=None) -> int:
     if args.json and args.command != "status":
         parser.error("--json requires --status")
     if not args.command:
-        from ui.window import NiriAutoToolApp
+        from contextlib import ExitStack
+        from .rendering import renderer
 
-        return NiriAutoToolApp().run([parser.prog])
+        from core.config import load_config
+
+        config = load_config()
+        with ExitStack() as startup:
+            software_webkit = startup.enter_context(renderer(config.performance_profile))
+            from ui.window import NiriAutoToolApp
+
+            app = NiriAutoToolApp(software_webkit=software_webkit, config=config)
+            # Once the first surface exists, external applications launched
+            # by the user should inherit the original process environment.
+            app.connect_after("activate", lambda *_: startup.close())
+            return app.run([parser.prog])
     try:
         if args.share_drop:
             paths = [str(Path(path).expanduser().resolve()) for path in args.share_drop]

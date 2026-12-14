@@ -61,6 +61,24 @@ class TestConfig(unittest.TestCase):
             self.assertEqual((loaded.click.mode, loaded.click.key_name, loaded.click.hold_duration_ms),
                              ("hold", "enter", 850))
 
+    def test_repeated_config_saves_skip_serialization_and_repair_mode(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "config.json"
+        cfg = AppConfig()
+        save_config(cfg, path)
+        cfg = load_config(path)
+        with patch("core.config.json.dumps", wraps=json.dumps) as encode:
+            for _ in range(100):
+                save_config(cfg, path)
+            encode.assert_not_called()
+            cfg.chat.rules[0].messages.append("synthetic")
+            save_config(cfg, path)
+            self.assertEqual(encode.call_count, 1)
+            path.chmod(0o644)
+            save_config(cfg, path)
+            self.assertEqual(encode.call_count, 2)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(load_config(path).chat.rules[0].messages[-1], "synthetic")
+
     def test_save_config_is_atomic_with_0600_permissions(self) -> None:
         import stat
 
@@ -349,14 +367,15 @@ class TestAutoClick(unittest.TestCase):
         with (
             patch.object(autoclick.time, "monotonic", side_effect=lambda: now),
             patch.object(worker._stop_event, "wait", side_effect=wait) as sleep,
-            patch.object(autoclick, "query_niri_focused_window",
-                         side_effect=[None, {"app_id": "vesktop"}, {"app_id": "firefox"}]) as query,
+            patch.object(autoclick.Reader, "focused",
+                         side_effect=[None, {"app_id": "vesktop"}] + [{"app_id": "firefox"}] * 3) as query,
+            patch.dict(autoclick.os.environ, NIRI_SOCKET="/isolated"),
             patch.object(autoclick, "emit_single_click", callbacks.click),
             patch.object(autoclick, "emit_click_batch") as batch,
         ):
             worker._run_loop(cfg, "ydotool")
 
-        self.assertEqual(query.call_count, 3)
+        self.assertEqual(query.call_count, 5)
         batch.assert_not_called()
         self.assertEqual(sleep.call_args_list, [call(0.2), call(0.2), call(0.01), call(0.01)])
         self.assertEqual(callbacks.mock_calls, [

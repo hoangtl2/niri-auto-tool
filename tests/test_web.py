@@ -228,7 +228,9 @@ assert.equal(writes, 5);
         html = (web / "index.html").read_text()
         app = (web / "app.js").read_text()
         dock = re.search(r'<nav class="glass-dock".*?</nav>', html, re.S)[0]
-        self.assertEqual(len(re.findall(r"<button data-view=", dock)), 10)
+        self.assertEqual(len(re.findall(r"<button data-view=", dock)), 11)
+        self.assertIn('data-view="workflow"', dock)
+        self.assertIn('key === "0") navigate("workflow")', app)
         self.assertRegex(dock, r'<button data-view="ocr"[^>]*aria-keyshortcuts="Control\+7"')
         self.assertIn('data-icon="ocr"', dock)
         self.assertRegex(html, r'<button id="helpTrigger"[^>]*data-view="help"')
@@ -602,6 +604,10 @@ assert.equal(stopMotionCalls, 2);
         self.assertIn("animation: dialogIn", rule(("dialog[open]",)))
         progress = rule(("#mediaProgress > div", ".track > div"))
         self.assertIn("transition: width 0.18s cubic-bezier(.22,1,.36,1);", progress)
+        live = rule((".drop-hero:has(#dropTransfer:not([hidden]))",))
+        self.assertIn("backdrop-filter: none;", live)
+        self.assertIn("-webkit-backdrop-filter: none;", live)
+        self.assertIn("transition: none;", rule(("#dropTransferBar",)))
         self.assertIn("transition:", rule((".dropzone",)))
         self.assertIn("transform 0.12s ease", rule(("button", "select")))
         self.assertIn("--dock-shadow:", rule((":root",)))
@@ -1251,6 +1257,28 @@ class LowMemoryWindowTests(unittest.TestCase):
         win.workers["click"].stop.assert_called_once_with()
         self.assertNotIn("window_paused", win.runs["click"])
 
+    def test_poll_backs_off_without_copying_rules(self):
+        from ui.window import MainWindow
+        win = MainWindow.__new__(MainWindow)
+        win.connecting = win.testing = win.closing = False
+        win.cfg = AppConfig()
+        win.probe = 0
+        win.publish = Mock()
+        win._ensure_tick = Mock()
+        win.log = Mock()
+        win.tr = Mock(return_value="test")
+        with (patch("ui.window.threading.Thread", side_effect=lambda target, daemon: Mock(start=target)),
+              patch("ui.window.GLib.idle_add", side_effect=lambda fn, *args: fn(*args)),
+              patch("ui.window.discover_vesktop_target", side_effect=OSError("offline")) as discover,
+              patch("ui.window.time.monotonic") as now, patch("ui.window.deepcopy") as copy):
+            for tick in range(0, 300, 6):
+                now.return_value = tick
+                win.connect_cdp("poll")
+            self.assertEqual(discover.call_count, 7)
+            win.connect_cdp("check")
+            self.assertEqual(discover.call_count, 8)
+            copy.assert_not_called()
+
     def test_refresh_by_view(self):
         from ui.window import MainWindow
 
@@ -1344,6 +1372,36 @@ class LowMemoryWindowTests(unittest.TestCase):
             call(script("active", True), -1, None, None, None, None, None),
         ])
 
+    def test_sleep_veto_and_late_responses_cannot_discard_view(self):
+        from ui.window import MainWindow
+        win = MainWindow.__new__(MainWindow)
+        win.closing = win.hibernated = False
+        win.ready = True
+        win.cfg = AppConfig()
+        win.cfg.background = True
+        win.web = Mock()
+        win.is_active = Mock(return_value=False)
+        win.studio = Mock(operation=None)
+        win.emit = Mock()
+        with (patch("ui.window.GLib.timeout_add_seconds", return_value=9),
+              patch("ui.window.GLib.source_remove")):
+            win.hibernate_ui()
+            win.hibernate_ui()
+            win.emit.assert_called_once_with("suspend", win._sleep_ticket)
+            win._suspended({"ticket": win._sleep_ticket, "session": None})
+            self.assertTrue(win.ready)
+            self.assertEqual(win._idle_hibernate, 9)
+            win.hibernate_ui()
+            ticket = win._sleep_ticket
+            win.wake_ui()
+            win._suspended({"ticket": ticket, "session": {"current": "chat"}})
+            self.assertFalse(win.hibernated)
+            win.web.terminate_web_process.assert_not_called()
+            win._user_content_manager = object()
+            win.handle = Mock()
+            self.assertFalse(win._deliver_message(object(), "stale"))
+            win.handle.assert_not_called()
+
     def test_dynamic_tick_and_hibernation_lifecycle(self):
         from ui import window as win_mod
         from ui.window import MainWindow
@@ -1397,6 +1455,14 @@ class LowMemoryWindowTests(unittest.TestCase):
             self.assertTrue(win.close_request(win))
             save_cfg.assert_called_once()
             win.set_visible.assert_called_once_with(False)
+            self.assertTrue(win.ready)
+            self.assertFalse(win.hibernated)
+            ticket = win._sleep_ticket
+            self.assertTrue(ticket)
+            win.handle({"action": "suspended", "ticket": "stale", "session": {"current": "chat"}})
+            self.assertTrue(win.ready)
+            win.handle({"action": "suspended", "ticket": ticket, "session": {"current": "studio"}})
+            self.assertEqual(win._session, {"current": "studio"})
             self.assertTrue(win.hibernated)
             self.assertFalse(win.ready)
             self.assertIsNone(win.web)
@@ -1413,7 +1479,7 @@ class LowMemoryWindowTests(unittest.TestCase):
             win.wake_ui()
             self.assertFalse(win.hibernated)
             win._mount_webview.assert_called_once()
-            add_poll.assert_called_once()
+            self.assertEqual(add_poll.call_args_list, [call(5, win._retry_sleep), call(6, win.refresh)])
             self.assertEqual(win.poll, 202)
             self.assertEqual(win.timer, 101)
 

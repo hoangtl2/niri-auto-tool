@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
@@ -20,6 +21,24 @@ from ui.bridge import edit, form_state, script
 
 
 class RuleTests(unittest.TestCase):
+    def test_deadline_and_pause_interrupts(self):
+        signal = chat._ScheduleSignal()
+        for delay, wake, expected in ((3600, signal.interrupt, False),
+                                      (None, signal.interrupt, False), (3600, signal.set, True)):
+            started = threading.Event()
+            result = []
+
+            def wait():
+                started.set()
+                result.append(signal.wait(delay))
+
+            worker = threading.Thread(target=wait, daemon=True)
+            worker.start()
+            self.assertTrue(started.wait(1))
+            wake()
+            worker.join(1)
+            self.assertEqual(result, [expected])
+
     def test_migration_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.json"
@@ -108,17 +127,19 @@ class RuleTests(unittest.TestCase):
         def wait(seconds):
             nonlocal now, pause_waits
             if worker.is_paused:
-                self.assertEqual(seconds, .15)
+                self.assertIsNone(seconds)  # no deadline while paused
                 self.assertEqual(sent, [("A1", 0.)])
                 self.assertEqual(worker.count, 1)
                 now += 40
                 pause_waits += 1
                 if pause_waits == 2:
                     self.assertFalse(worker.toggle_pause())
+            elif now == 0:
+                self.assertEqual(seconds, .5)
+                now += .25  # pause interrupts halfway through the first wait
+                self.assertTrue(worker.toggle_pause())
             else:
                 now += seconds
-                if now == .25:
-                    self.assertTrue(worker.toggle_pause())
             return False
 
         def send(text, **kwargs):
@@ -573,6 +594,70 @@ class DriveTests(unittest.TestCase):
         self.assertEqual(set(result), {"path", "name", "pages", "size_mb", "timestamp"})
         info = subprocess.check_output(["pdfinfo", result["path"]], text=True)
         self.assertRegex(info, r"Pages:\s+3\b")
+
+    def test_mixed_offline_workflow(self):
+        """Use the fake browser from setUp. Never connect to desktop input or Chat."""
+        import urllib.request
+        from concurrent.futures import ThreadPoolExecutor
+        from core import autoclick, media_studio, screen_ocr, pdf_studio
+        from core.config import ClickConfig
+        from core.local_drop import LocalDropServer
+        from core.clipboard_vault import ClipboardVault
+        from core.resources import budget
+        from PIL import ImageDraw
+
+        self.addCleanup(budget.configure, "balanced")
+        image = self.folder / "mixed.png"
+        with Image.new("RGB", (1920, 1080), "white") as sample:
+            ImageDraw.Draw(sample).text((160, 180), "Niri 2026", fill="black", font_size=96)
+            sample.save(image)
+        pages = pdf_studio.inspect_and_load_files([image])
+        vault = ClipboardVault(self.folder / "history.json", max_items=500, on_write=lambda ok: None)
+        self.addCleanup(vault.close)
+        server = LocalDropServer(self.folder / "uploads")
+        self.addCleanup(server.stop)
+        self.enterContext(patch("core.local_drop.list_lan_ips", return_value=[]))
+        address = server.start("127.0.0.1")["url"]
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor())
+        with opener.open(address, timeout=3) as response:
+            response.read()
+        sent = self.enterContext(patch.object(chat, "send_vesktop_message", return_value="#local"))
+        clicks = self.enterContext(patch.object(autoclick, "emit_single_click"))
+        self.enterContext(patch.object(autoclick.Reader, "focused", return_value={"app_id": "fixture"}))
+        self.enterContext(patch.dict("os.environ", NIRI_SOCKET=str(self.folder / "isolated")))
+        with ThreadPoolExecutor(5) as pool:
+            media = pool.submit(media_studio.batch_process_images, [image] * 6, self.folder / "media",
+                                media_studio.ImageOptions(max_width=800))
+            pdf = pool.submit(pdf_studio.export_pages_to_images, pages * 6, self.folder / "pages",
+                              scan_filter="clean_scan")
+            ocr = pool.submit(screen_ocr.run_ocr_image, image, screen_ocr.OcrOptions(lang="eng", psm=6))
+            run = pool.submit(chat.AutoChatWorker()._run_loop,
+                              ChatConfig(rules=[ChatRule(messages=["mock"], max_count=1)]))
+            click = pool.submit(autoclick.AutoClickWorker()._run_loop,
+                                ClickConfig(start_delay_sec=0, interval_ms=20, max_clicks=3,
+                                            window_lock_enabled=True, window_lock_app_id="fixture"), "ydotool")
+            self.worker.start("document_001\ndocument_002", self.cfg, "")
+            request = urllib.request.Request(f"http://127.0.0.1:{server.port}/api/upload",
+                                             data=image.read_bytes(), headers={"X-File-Name": "mixed.png"})
+            with opener.open(request, timeout=5) as response:
+                response.read()
+            for i in range(500):
+                if i % 10 == 0:
+                    budget.configure(("eco", "performance", "balanced")[i // 10 % 3])
+                vault.add_clip(str(i).ljust(32760, "a"), allow_sensitive=True)
+            run.result(5)
+            click.result(5)
+            self.assertIn("2026", ocr.result(20)["text"])
+            self.assertEqual(pdf.result(20)["count"], 6)
+            self.assertEqual(len(media.result(20)["items"]), 6)
+        self.worker._thread.join(10)
+        self.assertEqual(self.events[-1][1]["saved"], 2)
+        self.browser.close.assert_awaited_once()
+        self.assertEqual((sent.call_count, clicks.call_count), (1, 3))
+        self.assertEqual((self.folder / "uploads" / image.name).read_bytes(), image.read_bytes())
+        vault.close()
+        self.assertEqual(len(ClipboardVault(vault.path, max_items=500).history), 500)
+        self.assertEqual((budget._active, budget._reserved, len(budget._queue)), (0, 0, 0))
 
     def test_queue_continues_after_item_failure(self):
         file_ids = ["document_001", "document_002", "document_003"]

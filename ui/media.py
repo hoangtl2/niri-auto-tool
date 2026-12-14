@@ -1,6 +1,7 @@
 """Native queue, file dialogs and worker events for Image / Media Studio."""
 
 import threading
+from concurrent.futures import CancelledError
 from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
@@ -33,6 +34,7 @@ class MediaStudioController:
         self.error = ""
         self._probing = False
         self._closed = False
+        self._probe_stop = threading.Event()
         self._dialogs = Gio.Cancellable()
 
     @property
@@ -44,7 +46,7 @@ class MediaStudioController:
         return Path(self.config.output_dir).expanduser()
 
     def push_state(self):
-        if self._closed:
+        if self._closed or getattr(self.window, "hibernated", False) is True:
             return
         self.window.emit("media", dict(
             queue=[item.copy() for item in self.queue.values()], settings=asdict(self.config),
@@ -72,6 +74,8 @@ class MediaStudioController:
             item_id = uuid4().hex
             self.queue[item_id] = dict(id=item_id, path=str(path), name=path.name, kind=kind, probing=True)
         if len(existing) > initial_count:
+            if hasattr(self.window, "jobs"):
+                self.window.jobs.changed()
             self.push_state()
             self._probe_next()
         elif not existing:
@@ -88,12 +92,14 @@ class MediaStudioController:
 
         def probe():
             try:
-                info = probe_media_info(path)
+                info = probe_media_info(path, cancel_event=self._probe_stop)
+            except CancelledError:
+                return
             except (OSError, RuntimeError, ValueError) as exc:
                 info = {"probe_error": str(exc)}
             GLib.idle_add(self._probed, item_id, info)
 
-        threading.Thread(target=probe, name="media-probe", daemon=True).start()
+        threading.Thread(target=probe, name="media-probe", daemon=False).start()
 
     def _probed(self, item_id, info):
         self._probing = False
@@ -167,6 +173,7 @@ class MediaStudioController:
                 return
             source = item["path"]
             options = MediaTranscodeOptions(
+                encoder=data.get("encoder", "cpu"), target_mib=data.get("target_mib", 0),
                 preset=cfg.media_preset, crf=cfg.media_crf, max_height=cfg.media_max_height,
                 audio_bitrate=cfg.audio_bitrate, start_time=data.get("start", ""),
                 end_time=data.get("end", ""), mute=data.get("mute", False),
@@ -230,9 +237,13 @@ class MediaStudioController:
             self.pick(action == "media_pick_dir")
         elif action == "media_remove":
             self.queue.pop(data["id"], None)
+            if hasattr(self.window, "jobs"):
+                self.window.jobs.changed()
             self.push_state()
         elif action == "media_clear":
             self.queue.clear()
+            if hasattr(self.window, "jobs"):
+                self.window.jobs.changed()
             self.push_state()
         elif action == "media_run":
             self.run(data)
@@ -250,5 +261,6 @@ class MediaStudioController:
 
     def cleanup(self):
         self._closed = True
+        self._probe_stop.set()
         self._dialogs.cancel()
         self.worker.cancel()

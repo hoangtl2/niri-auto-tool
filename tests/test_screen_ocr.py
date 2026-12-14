@@ -383,6 +383,25 @@ class ScreenOcrFileTests(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
+    def test_language_cache_invalidates_on_model_install_and_retries_failure(self):
+        cache = {}
+        models = self.folder / "models"
+        models.mkdir()
+        result = Mock(stdout=f'List of available languages in "{models}" (1):\neng\n')
+        with patch.object(screen_ocr.subprocess, "run", side_effect=[OSError(), result, result]) as run:
+            self.assertEqual(list_ocr_languages(cache), ["eng"])
+            self.assertFalse(cache)
+            self.assertEqual(list_ocr_languages(cache), ["eng"])
+            for _ in range(50):
+                self.assertEqual(list_ocr_languages(cache), ["eng"])
+            self.assertEqual(run.call_count, 2)
+            (models / "vie.traineddata").touch()
+            import os
+            os.utime(models, (1, 1))
+            result.stdout += "vie\n"
+            self.assertEqual(list_ocr_languages(cache), ["eng", "vie"])
+            self.assertEqual(run.call_count, 3)
+
     def test_preprocess_fills_transparency_with_white_and_upscales(self):
         rgba = Image.new("RGBA", (40, 20), (0, 0, 0, 0))
         ImageDraw.Draw(rgba).rectangle((10, 5, 30, 15), fill=(40, 40, 40, 255))

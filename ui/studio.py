@@ -1,7 +1,7 @@
 """Native PDF Studio file selection, drop handling and worker lifecycle."""
 
-import gc
 import re
+import subprocess
 import threading
 from contextlib import closing
 from tempfile import TemporaryDirectory
@@ -34,6 +34,7 @@ class Studio:
         self._thumbs = None
         self._dialogs = Gio.Cancellable()
         self._preview_seq = 0
+        self._preview_thread = self._pending_preview = None
         self._preview_lock = threading.Lock()
         self._render_lock = threading.Lock()
         self._layout_synced = False
@@ -93,7 +94,7 @@ class Studio:
                             if seq != self._preview_seq or self.window.closing:
                                 return
                             jpeg.replace(target)
-                except (OSError, RuntimeError, ValueError):
+                except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
                     if not self.window.closing:
                         GLib.idle_add(deliver, "preview_error", {})
                     return
@@ -105,22 +106,44 @@ class Studio:
             if seq != self._preview_seq and not self.sources and not self.window.closing:
                 GLib.idle_add(self._prune_thumbs)
 
-        threading.Thread(target=render_and_prune, name="studio-preview", daemon=True).start()
+        # The active decode can finish. Keep only the newest pending request
+        # while the user is paging quickly through the lightbox.
+        with self._preview_lock:
+            self._pending_preview = render_and_prune
+            if self._preview_thread is None:
+                self._preview_thread = threading.Thread(target=self._render_previews,
+                                                        name="studio-preview", daemon=False)
+                self._preview_thread.start()
+
+    def _render_previews(self):
+        try:
+            while True:
+                with self._preview_lock:
+                    render, self._pending_preview = self._pending_preview, None
+                    if render is None:
+                        self._preview_thread = None
+                        return
+                render()
+        finally:
+            with self._preview_lock:
+                if self._preview_thread is threading.current_thread():
+                    self._preview_thread = None
 
     def close_preview(self):
         with self._preview_lock:
+            self._pending_preview = None
             self._preview_seq += 1
             if self._thumbs:
                 (Path(self._thumbs.name) / "preview.jpg").unlink(missing_ok=True)
 
     def _prune_thumbs(self):
         if self._thumbs is None:
-            return
+            return False
         if not self.sources:
             self.close_preview()
         # A load writes thumbnails before its sources are registered.
         if self.operation == "load":
-            return
+            return False
         keep = {item.thumb_path for item in self.sources.values()}
         for path in Path(self._thumbs.name).glob("*.jpg"):
             if (path.name != "preview.jpg" and str(path) not in keep
@@ -132,6 +155,7 @@ class Studio:
                 self._thumbs = None
             finally:
                 self._render_lock.release()
+        return False
 
     def _tr(self, vi: str, en: str) -> str:
         translate = getattr(self.window, "tr", None)
@@ -140,9 +164,21 @@ class Studio:
 
     def cleanup(self):
         self._dialogs.cancel()
+        self.worker.cancel()
         self.close_preview()
         thumbs = self._thumbs
         if thumbs is None:
+            return
+        writers = [t for t in (self.worker.thread, self._preview_thread) if t and t.is_alive()]
+        if writers:
+            self._thumbs = None
+
+            def finish():
+                for thread in writers:
+                    thread.join()
+                thumbs.cleanup()
+
+            threading.Thread(target=finish, name="studio-cleanup", daemon=False).start()
             return
         acquired = self._render_lock.acquire(timeout=1.5)
         try:
@@ -159,7 +195,8 @@ class Studio:
     @staticmethod
     def page_payload(page):
         return dict(id=page.id, kind=page.kind, source_page=page.source_page,
-                    rotation=page.rotation, label=page.label, thumb_data_url=page.thumb_data_url)
+                    rotation=page.rotation, label=page.label, thumb_data_url=page.thumb_data_url,
+                    fingerprint=page.fingerprint, blank_hint=page.blank_hint or page.kind == "blank")
 
     def restore_payload(self):
         if self.layout or self._layout_synced:
@@ -176,6 +213,9 @@ class Studio:
 
     def drop(self, _target, files, _x, _y):
         paths = [f.get_path() for f in files.get_files()]
+        if self.window.active_view == "workflow":
+            self.window.workflow.add(paths)
+            return True
         if self.window.active_view == "drop":
             self.window.drop.share_dropped_paths(paths, switch_tab=False)
         elif self.window.active_view == "media":
@@ -332,6 +372,8 @@ class Studio:
                         synced.append(dict(id=pid, rotation=rotation, selected=bool(entry.get("selected"))))
                 self._layout_synced = True
                 self.layout = synced
+                if hasattr(self.window, "jobs"):
+                    self.window.jobs.changed()
             elif action == "pdf_release":
                 released = set(data["ids"])
                 for key in released:
@@ -344,7 +386,6 @@ class Studio:
                 self._prune_thumbs()
                 if not self.sources:
                     self.layout.clear()
-                    gc.collect()
             elif action == "pdf_open_path" and self.result:
                 path = Path(self.result.get("path") or self.result["dir"])
                 open_saved(path.parent if data.get("parent") and self.result.get("path") else path)
@@ -375,7 +416,8 @@ class Studio:
                     self.start("pdf", pages, str(directory / name), data["fit"], data["compress"],
                                split_every=data.get("split_every", 0), page_numbers=bool(data.get("page_numbers", False)),
                                watermark=str(data.get("watermark", "")), scan_filter=scan_filter,
-                               user_password=str(data.get("password", "")), nup=nup)
+                               user_password=str(data.get("password", "")), nup=nup,
+                               ocr_lang=data.get("ocr_lang", ""))
                 else:
                     self.start("images", pages, str(directory), data["format"], data["dpi"],
                                scan_filter=scan_filter)
@@ -386,12 +428,19 @@ class Studio:
         if self.window.closing:
             return False
         operation = self.operation
+        if event == "cancelled":
+            self.operation = None
+            self._prune_thumbs()
+            self.send("error", self._tr("Đã hủy.", "Cancelled."))
+            return False
         if event in ("complete", "error"):
             self.operation = None
         if event == "complete" and operation == "load":
             self.sources.update((item.id, item) for item in value)
             self.layout.extend(dict(id=item.id, rotation=item.rotation, selected=False) for item in value)
             self._prune_thumbs()
+            if hasattr(self.window, "jobs"):
+                self.window.jobs.changed()
             self.send("append", [self.page_payload(item) for item in value])
             return False
         if event == "complete":

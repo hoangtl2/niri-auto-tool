@@ -185,13 +185,20 @@ function createLocalDrop(send, navigate, isVisible = () => true) {
     if (!active) return;
     const direction = transfer.direction === "upload" ? "dropReceiving" : "dropSending";
     setText(byId("dropTransferName"), I18N.t(direction, {name: transfer.name}));
+    const speed = transfer.speed_bps;
+    const seconds = speed > 0 ? Math.ceil((transfer.total - transfer.transferred) / speed) : 0;
+    // Average speed becomes more representative after the first second.
+    const eta = seconds > 0 && transfer.transferred >= speed
+      ? " · " + I18N.t("dropRemaining", {time: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`})
+      : "";
     setText(
       byId("dropTransferStats"),
-      `${fmtSize(transfer.speed_bps)}/s · ${fmtSize(transfer.transferred)} / ${fmtSize(transfer.total)}`
+      `${fmtSize(speed)}/s · ${fmtSize(transfer.transferred)} / ${fmtSize(transfer.total)}${eta}`
     );
     const bar = byId("dropTransferBar");
-    const pct = (transfer.total ? 100 * transfer.transferred / transfer.total : 0) + "%";
-    if (bar.style.width !== pct) bar.style.width = pct;
+    const fraction = transfer.total > 0 ? Math.min(1, Math.max(0, transfer.transferred / transfer.total)) : 0;
+    const transform = `scaleX(${fraction})`;
+    if (bar.style.transform !== transform) bar.style.transform = transform;
   }
 
   function updateHeaderPill(s) {

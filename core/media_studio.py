@@ -7,13 +7,15 @@ import re
 import selectors
 import subprocess
 import threading
+import time
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
-from contextlib import closing
-from dataclasses import dataclass
+from contextlib import ExitStack, closing
+from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
 from .pdf_studio import _candidates
+from .resources import budget, decoded_mib
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif", ".avif"}
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".ts", ".flv"}
@@ -48,12 +50,41 @@ def _check_cancelled(cancel_event: threading.Event | None) -> None:
         raise CancelledError("Media Studio job cancelled.")
 
 
-def _ffmpeg(*args) -> None:
+def _run_auxiliary(command, timeout, cancel_event=None):
+    """Bound diagnostic and metadata reads, and always reap codec helpers."""
+    _check_cancelled(cancel_event)
+    with TemporaryFile() as output, TemporaryFile() as errors:
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output, stderr=errors)
+        deadline = time.monotonic() + timeout
+        try:
+            while process.poll() is None:
+                _check_cancelled(cancel_event)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                try:
+                    process.wait(timeout=min(.15, remaining) if cancel_event is not None else remaining)
+                except subprocess.TimeoutExpired:
+                    continue
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+        _check_cancelled(cancel_event)
+        if process.returncode:
+            errors.seek(0)
+            detail = errors.read(8192).decode(errors="replace")
+            raise subprocess.CalledProcessError(process.returncode, command, stderr=detail)
+        output.seek(0)
+        data = output.read(1048577)
+        if len(data) > 1048576:
+            raise ValueError("Media metadata exceeds 1 MiB.")
+        return data.decode(errors="replace")
+
+
+def _ffmpeg(*args, cancel_event=None) -> None:
     try:
-        subprocess.run(
-            ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *args],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300, check=True,
-        )
+        _run_auxiliary(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *args], 300, cancel_event)
     except FileNotFoundError as exc:
         raise RuntimeError("ffmpeg is required for AVIF processing.") from exc
     except subprocess.CalledProcessError as exc:
@@ -61,7 +92,7 @@ def _ffmpeg(*args) -> None:
         raise ValueError(f"ffmpeg: {detail or 'Could not process AVIF image.'}") from exc
 
 
-def _open_image(source: Path, folder: Path):
+def _open_image(source: Path, folder: Path, cancel_event=None):
     from PIL import Image, UnidentifiedImageError
 
     try:
@@ -70,7 +101,9 @@ def _open_image(source: Path, folder: Path):
         if source.suffix.lower() != ".avif":
             raise
         decoded = folder / "decoded.png"
-        _ffmpeg("-i", source, "-frames:v", "1", decoded)
+        # The fallback has no Pillow header dimensions until conversion.
+        with budget.reserve(256, cancel_event):
+            _ffmpeg("-i", source, "-frames:v", "1", decoded, cancel_event=cancel_event)
         return Image.open(decoded)
 
 
@@ -110,7 +143,12 @@ def _prepare_image(image, options: ImageOptions):
         if options.fmt == "jpg":
             if image.mode == "RGBA":
                 background = Image.new("RGB", image.size, "white")
-                background.paste(image, mask=image.getchannel("A"))
+                with closing(image.getchannel("A")) as alpha:
+                    try:
+                        background.paste(image, mask=alpha)
+                    except BaseException:
+                        background.close()
+                        raise
                 swap(background)
             elif image.mode != "RGB":
                 swap(image.convert("RGB"))
@@ -124,14 +162,14 @@ def _prepare_image(image, options: ImageOptions):
     return image
 
 
-def _encode_image(image, target: Path, options: ImageOptions, exif) -> None:
+def _encode_image(image, target: Path, options: ImageOptions, exif, cancel_event=None) -> None:
     if options.fmt == "avif":
         staging_png = target.with_suffix(".png")
         image.save(staging_png, optimize=True)
         crf = round((100 - options.quality) * 63 / 99)
         metadata = ["-map_metadata", "-1"] if options.strip_exif else []
         _ffmpeg("-i", staging_png, "-frames:v", "1", "-c:v", "libaom-av1",
-                "-still-picture", "1", "-crf", str(crf), *metadata, target)
+                "-still-picture", "1", "-crf", str(crf), *metadata, target, cancel_event=cancel_event)
         return
 
     settings = {"optimize": True} if options.fmt == "png" else {"quality": options.quality}
@@ -147,7 +185,7 @@ def _savings(before: int, after: int) -> dict:
 
 
 def process_image(src_path: str | Path, output_dir: str | Path, options: ImageOptions, *,
-                  cancel_event: threading.Event | None = None) -> dict:
+                  cancel_event: threading.Event | None = None, worker_limit=None) -> dict:
     """Convert a still image and raise CancelledError if cancelled before publication."""
     _check_cancelled(cancel_event)
     options.validate()
@@ -161,29 +199,35 @@ def process_image(src_path: str | Path, output_dir: str | Path, options: ImageOp
     target = (root / source.name).with_name(f"{source.stem}{options.suffix}.{options.fmt}")
     root.mkdir(parents=True, exist_ok=True)
 
-    with TemporaryDirectory(dir=root) as tmp:
+    with TemporaryDirectory(dir=root) as tmp, ExitStack() as resources:
         folder = Path(tmp)
         encoded = folder / f"encoded.{options.fmt}"
-        with closing(_open_image(source, folder)) as original:
+        original = resources.enter_context(closing(_open_image(source, folder, cancel_event)))
+        resources.enter_context(budget.reserve(decoded_mib(original.size), cancel_event, requested=worker_limit))
+        original.load()  # PNG orientation metadata may appear only after decoding.
+        exif = original.getexif()
+        image = original
+        if exif.get(_ORIENTATION, 1) in range(2, 9):
             image = ImageOps.exif_transpose(original)
-            if image is original:
-                image = original.copy()
+            if image is not original:
+                resources.enter_context(closing(image))
+        if not options.strip_exif and options.fmt != "avif" and exif:
+            if _ORIENTATION in exif:
+                exif[_ORIENTATION] = 1
+            exif = exif.tobytes()
+        else:
             exif = None
-            if not options.strip_exif and options.fmt != "avif":
-                exif = original.getexif()
-                if _ORIENTATION in exif:
-                    exif[_ORIENTATION] = 1
-                exif = exif.tobytes() if exif else None
-        try:
-            prepared = _prepare_image(image, options)
-        except Exception:
-            image.close()
-            raise
+        if image is not original:
+            original.close()
+        _check_cancelled(cancel_event)
+        prepared = _prepare_image(image, options)
         if prepared is not image:
+            resources.enter_context(closing(prepared))
             image.close()
-        with closing(prepared):
-            width, height = prepared.size
-            _encode_image(prepared, encoded, options, exif)
+        width, height = prepared.size
+        _check_cancelled(cancel_event)
+        _encode_image(prepared, encoded, options, exif, cancel_event)
+        prepared.close()
         after = encoded.stat().st_size
 
         for candidate in _candidates(target):
@@ -206,7 +250,7 @@ def batch_process_images(paths: list[str | Path], output_dir: str | Path, option
     event = cancel_event if cancel_event is not None else threading.Event()
     total = len(paths)
     root = Path(output_dir).expanduser().resolve()
-    workers = min(total, max_workers or min(4, os.cpu_count() or 2))
+    workers = budget.workers(total, max_workers)
     items = {}
     errors = {}
     done = 0
@@ -221,7 +265,8 @@ def batch_process_images(paths: list[str | Path], output_dir: str | Path, option
                     if entry is None:
                         break
                     index, path = entry
-                    future = executor.submit(process_image, path, root, options, cancel_event=event)
+                    future = executor.submit(process_image, path, root, options, cancel_event=event,
+                                             worker_limit=max_workers)
                     pending[future] = index, path
 
             fill_workers()
@@ -291,16 +336,16 @@ def _probe_duration(value) -> float | None:
     return duration if math.isfinite(duration) and duration > 0 else None
 
 
-def probe_media_info(src_path: str | Path) -> dict:
+def probe_media_info(src_path: str | Path, *, cancel_event=None) -> dict:
     """Identify the first playable video and audio streams in a local file."""
     source = Path(src_path).expanduser().resolve()
     if not source.is_file():
         raise ValueError(f"Not a readable media file: {source}")
     try:
-        result = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", source],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
-            timeout=30, check=True,
+        result = _run_auxiliary(
+            ["ffprobe", "-v", "error", "-show_entries",
+             "format=duration:stream=codec_type,codec_name,width,height,duration,nb_frames:"
+             "stream_disposition=attached_pic", "-of", "json", source], 30, cancel_event,
         )
     except FileNotFoundError as exc:
         raise RuntimeError("ffprobe is required for media processing.") from exc
@@ -309,7 +354,7 @@ def probe_media_info(src_path: str | Path) -> dict:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError(f"Could not probe media file: {source}") from exc
     try:
-        metadata = json.loads(result.stdout)
+        metadata = json.loads(result)
         size = source.stat().st_size
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"Could not probe media file: {source}") from exc
@@ -356,6 +401,10 @@ class MediaTranscodeOptions:
     mute: bool = False
     suffix: str = ""
 
+    encoder: str = "cpu"
+    target_mib: int = 0
+    strip_metadata: bool = False
+
     def validate(self) -> None:
         if not isinstance(self.preset, str) or self.preset not in MEDIA_PRESETS:
             raise ValueError(f"Unsupported media preset: {self.preset}")
@@ -368,14 +417,58 @@ class MediaTranscodeOptions:
             raise ValueError("Audio bitrate must be a number followed by k or M.")
         if not isinstance(self.mute, bool) or not isinstance(self.suffix, str):
             raise ValueError("Mute must be a boolean and suffix must be a string.")
+        if self.encoder not in ("cpu", "auto", "nvenc", "qsv", "vaapi"):
+            raise ValueError("Invalid H.264 encoder")
+        if type(self.target_mib) is not int or not 0 <= self.target_mib <= 100000:
+            raise ValueError("Invalid target size")
+        if self.preset != "mp4" and (self.target_mib or self.encoder != "cpu"):
+            raise ValueError("Hardware encoding and target size require MP4")
         start, end = parse_timecode(self.start_time), parse_timecode(self.end_time)
         if end is not None and end <= (start if start is not None else 0):
             raise ValueError("End time must be after the start time.")
 
 
+def _vaapi_device():
+    return str(next(iter(sorted(Path("/dev/dri").glob("renderD*"))), "/dev/dri/renderD128"))
+
+
+def choose_encoder(request, cancel_event=None):
+    if request == "cpu":
+        return request
+    for name in (("nvenc", "qsv", "vaapi") if request == "auto" else (request,)):
+        command = ["ffmpeg", "-v", "error", "-nostdin"]
+        if name == "vaapi":
+            command += ["-vaapi_device", _vaapi_device()]
+        command += ["-f", "lavfi", "-i", "color=size=320x240:rate=1", "-frames:v", "1"]
+        if name == "vaapi":
+            command += ["-vf", "format=nv12,hwupload"]
+        try:
+            _run_auxiliary(command + ["-c:v", "h264_" + name, "-f", "null", "-"], 5, cancel_event)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        return name
+    if request != "auto":
+        raise ValueError(f"{request.upper()} unavailable. Try CPU or Auto.")
+    return "cpu"
+
+
+def _video_rate(options, info, duration):
+    if not duration or duration <= 0:
+        raise ValueError("Unknown duration")
+    audio = 0
+    if info["has_audio"] and not options.mute:
+        audio = int(options.audio_bitrate[:-1]) * (1000 if options.audio_bitrate[-1].lower() == "m" else 1)
+    rate = int(options.target_mib * 8388.608 * .96 / duration) - audio
+    if rate < 64:
+        raise ValueError("Target size too small")
+    return f"{min(rate, 100000)}k"
+
+
 def _transcode_command(source, target, options, info, start, end):
     command = ["ffmpeg", "-progress", "pipe:1", "-nostats", "-hide_banner",
                "-loglevel", "error", "-nostdin"]
+    if options.encoder == "vaapi":
+        command += ["-vaapi_device", _vaapi_device()]
     if start is not None:
         # Input seeking decodes and discards the frames before the requested time.
         command += ["-ss", f"{start:.6f}"]
@@ -385,9 +478,19 @@ def _transcode_command(source, target, options, info, start, end):
 
     preset = options.preset
     if preset in {"mp4", "webm"}:
-        command += ["-map", "0:V:0", "-crf", str(options.crf)]
+        command += ["-map", "0:V:0"]
+        if options.target_mib:
+            duration = info["duration_s"]
+            last = min(end, duration) if end and duration else end or duration
+            command += ["-b:v", _video_rate(options, info, last - (start or 0) if last else None)]
+        else:
+            flag = {"nvenc": "-cq", "qsv": "-global_quality", "vaapi": "-qp"}.get(options.encoder, "-crf")
+            command += [flag, str(options.crf)]
         if preset == "mp4":
-            command += ["-c:v", "libx264", "-pix_fmt", "yuv420p"]
+            codec = "libx264" if options.encoder == "cpu" else "h264_" + options.encoder
+            command += ["-c:v", codec]
+            if options.encoder != "vaapi":
+                command += ["-pix_fmt", "nv12" if options.encoder == "qsv" else "yuv420p"]
         else:
             command += ["-c:v", "libvpx-vp9", "-b:v", "0", "-row-mt", "1"]
         if options.max_height or preset == "mp4":
@@ -397,7 +500,8 @@ def _transcode_command(source, target, options, info, start, end):
                 height = f"trunc({height}/2)*2"
             else:
                 width = "max(1,trunc(iw*oh/ih))"
-            command += ["-vf", f"scale=w='{width}':h='{height}'"]
+            upload = ",format=nv12,hwupload" if options.encoder == "vaapi" else ""
+            command += ["-vf", f"scale=w='{width}':h='{height}'{upload}"]
     else:
         command += ["-vn"]
 
@@ -409,6 +513,8 @@ def _transcode_command(source, target, options, info, start, end):
         bitrate = options.audio_bitrate
         bitrate = bitrate[:-1] + ("k" if bitrate[-1].lower() == "k" else "M")
         command += ["-map", "0:a:0", "-c:a", codec, "-b:a", bitrate]
+    if options.strip_metadata:
+        command += ["-map_metadata", "-1", "-map_chapters", "-1"]
     if preset in {"mp4", "m4a"}:
         command += ["-movflags", "+faststart"]
     return [*command, target]
@@ -499,7 +605,7 @@ def transcode_media(src_path: str | Path, output_dir: str | Path, options: Media
     """Transcode media, reporting permille progress and the active process (or None)."""
     _check_cancelled(cancel_event)
     options.validate()
-    info = probe_media_info(src_path)
+    info = probe_media_info(src_path, cancel_event=cancel_event)
     _check_cancelled(cancel_event)
     video_preset = options.preset in {"mp4", "webm"}
     if video_preset:
@@ -526,10 +632,20 @@ def transcode_media(src_path: str | Path, output_dir: str | Path, options: Media
     root.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=root) as tmp:
         encoded = Path(tmp) / f"encoded.{options.preset}"
-        command = _transcode_command(source, encoded, options, info, start, end)
-        _run_transcode(command, expected_duration, emit, cancel_event, on_process)
+        encoder = choose_encoder(options.encoder, cancel_event)
+        while True:
+            chosen = replace(options, encoder=encoder)
+            command = _transcode_command(source, encoded, chosen, info, start, end)
+            try:
+                _run_transcode(command, expected_duration, emit, cancel_event, on_process)
+                break
+            except ValueError:
+                if options.encoder != "auto" or encoder == "cpu":
+                    raise
+                encoded.unlink(missing_ok=True)
+                encoder = "cpu"
         _check_cancelled(cancel_event)
-        output_info = probe_media_info(encoded)
+        output_info = probe_media_info(encoded, cancel_event=cancel_event)
         if video_preset and not output_info["has_video"]:
             raise ValueError("The selected range produced no video frames.")
 
@@ -544,7 +660,7 @@ def transcode_media(src_path: str | Path, output_dir: str | Path, options: Media
     if emit is not None:
         emit(1000, 1000)
     return dict(source=str(source), output=str(candidate), name=candidate.name,
-                preset=options.preset, duration_s=output_info["duration_s"],
+                preset=options.preset, encoder=encoder, duration_s=output_info["duration_s"],
                 width=output_info["width"], height=output_info["height"],
                 has_audio=output_info["has_audio"],
                 **_savings(info["size_bytes"], output_info["size_bytes"]))

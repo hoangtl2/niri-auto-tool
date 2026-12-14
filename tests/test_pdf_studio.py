@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from concurrent.futures import CancelledError
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -306,6 +307,40 @@ class StudioTests(unittest.TestCase):
             self.assertFalse(path.exists())
             self.assertIsNone(studio.resolve_thumb_path("preview.jpg"))
 
+    def test_preview_burst_retains_only_the_latest_waiter(self):
+        studio = Studio(Mock(web=None, closing=False))
+        self.addCleanup(studio.cleanup)
+        page = self.pages[0]
+        studio.sources[page.id] = page
+        started, release = threading.Event(), threading.Event()
+        queued = queue.Queue()
+
+        def render(page, target):
+            started.set()
+            if not release.wait(3):
+                raise TimeoutError("test preview blocked")
+            target.write_bytes(b"preview")
+            return target
+
+        with (patch("ui.studio.GLib.idle_add", side_effect=lambda *args: queued.put(args)),
+              patch("ui.studio.render_page_preview", side_effect=render) as render_page):
+            studio.preview(page.id, 0)
+            try:
+                self.assertTrue(started.wait(2))
+                thread = studio._preview_thread
+                for token in range(1, 501):
+                    studio.preview(page.id, token)
+                    self.assertIs(studio._preview_thread, thread)
+            finally:
+                release.set()
+            thread.join(3)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(render_page.call_count, 2)
+            callback, *args = queued.get(timeout=1)
+            callback(*args)
+            self.assertEqual(studio.window.emit.call_args.args[1][1]["token"], 500)
+            self.assertTrue(queued.empty())
+
     def test_order_duplicates_and_text(self):
         first, second, image, _ = self.pages
         order = [dict(id=p.id, rotation=r) for p, r in
@@ -520,6 +555,42 @@ class StudioTests(unittest.TestCase):
         with self.assertRaises(UnidentifiedImageError):
             export_pages_to_images(pages, str(self.root), max_workers=3, emit=emit)
         self.assertEqual(set(self.root.iterdir()), before)
+
+    def test_cancel_vector_split_does_not_publish_partial_results(self):
+        cancel = threading.Event()
+        before = set(self.root.iterdir())
+
+        def stop(event, value):
+            if event == "progress" and value["current"] == 3:
+                cancel.set()
+
+        with self.assertRaises(CancelledError):
+            export_pages_to_pdf(self.pages[:2], self.root / "split.pdf", split_every=1,
+                                emit=stop, cancel_event=cancel)
+        self.assertTrue(cancel.is_set())
+        self.assertEqual(set(self.root.iterdir()), before)
+
+    def test_cancel_large_image_export_only_submits_a_bounded_window(self):
+        cancel = threading.Event()
+        output = self.root / "cancel"
+        submitted = []
+        submit = pdf_studio.ThreadPoolExecutor.submit
+
+        def count(executor, fn, *args):
+            submitted.append(args[0])
+            return submit(executor, fn, *args)
+
+        def progress(event, value):
+            if event == "progress":
+                cancel.set()
+
+        with (patch.object(pdf_studio.ThreadPoolExecutor, "submit", count),
+              self.assertRaises(CancelledError)):
+            export_pages_to_images([self.pages[2]] * 500, output, emit=progress,
+                                   cancel_event=cancel, max_workers=2)
+        self.assertLessEqual(len(submitted), 2)
+        self.assertTrue(submitted)
+        self.assertEqual(list(output.iterdir()), [])
 
     def test_selectable_stamps_and_compression(self):
         mark = r"Bản nháp (test)\1"

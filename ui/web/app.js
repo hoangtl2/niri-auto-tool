@@ -137,6 +137,31 @@ function renderIcons(root = document) {
   }
 }
 renderIcons(document);
+let jobsTimer, jobsSignature;
+function renderJobs(data) {
+  $("#recovery").hidden = !data.recovery;
+  const signature = I18N.getLang() + data.active.join();
+  if (jobsSignature === signature) return;
+  jobsSignature = signature;
+  const list = $("#jobList");
+  list.replaceChildren();
+  if (!data.active.length) list.textContent = I18N.t("jobsEmpty");
+  for (const key of data.active) {
+    const row = document.createElement("div");
+    row.className = "actions";
+    const open = document.createElement("button");
+    open.textContent = I18N.t("nav" + key[0].toUpperCase() + key.slice(1));
+    open.onclick = () => navigate(key);
+    const stop = document.createElement("button");
+    stop.textContent = I18N.t("stop");
+    stop.onclick = () => send("jobs_stop", {key});
+    row.append(open, stop);
+    list.append(row);
+  }
+}
+$("#recoverYes").onclick = () => send("jobs_recover", {restore:true});
+$("#recoverNo").onclick = () => send("jobs_recover", {restore:false});
+
 const dock = $(".glass-dock");
 const dockIndicator = $(".dock-indicator");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -215,6 +240,11 @@ dock.addEventListener("wheel", e => {
 }, {passive: false});
 
 function navigate(view) {
+  clearInterval(jobsTimer);
+  if (view === "log") {
+    send("jobs_list");
+    jobsTimer = setInterval(() => { if (!document.hidden) send("jobs_list"); }, 1200);
+  }
   if (current !== "log") previous = current;
   current = view;
   send("view", {view});
@@ -383,6 +413,7 @@ function backendText(backend) {
   return I18N.t("backendMissing");
 }
 function applyLanguage() {
+  if (current === "workflow") send("flow_list");
   if (!model) return;
   const lang = model.lang || "vi";
   if (I18N.getLang() !== lang) {
@@ -395,6 +426,7 @@ function applyLanguage() {
     clipboardVault.refreshI18n();
     niriHub.refreshI18n();
   }
+  syncPolicy();
   syncDefaultRuleCopy();
   highlights();
   scheduleDockIndicatorUpdate();
@@ -417,6 +449,24 @@ $("#theme").onchange = e => edit("app", "theme", e.target.selectedIndex);
 for (const b of all("[data-theme-pick]")) b.onclick = () => edit("app", "theme", Number(b.dataset.themePick));
 $("#glass").onclick = () => edit("app", "glass", !model.glass);
 $("#lang").onclick = () => edit("app", "lang", model.lang === "en" ? "vi" : "en");
+function syncPolicy() {
+  const profile = model.performance_profile;
+  $("#policy").value = profile;
+  $("#heavyWorkers").value = String(model.heavy_workers);
+  document.body.classList.toggle("eco", profile === "eco");
+  const hints = {eco: "policyEco", balanced: "policyBalanced", performance: "policyPerformance"};
+  setText($("#policyHelp"), I18N.t(hints[profile]));
+}
+$("#policy").onchange = e => {
+  edit("app", "performance_profile", e.target.value);
+  syncPolicy();
+};
+$("#heavyWorkers").onchange = e => edit("app", "heavy_workers", Number(e.target.value));
+$("#resetPolicy").onclick = () => {
+  edit("app", "performance_profile", "balanced");
+  edit("app", "heavy_workers", 0);
+  syncPolicy();
+};
 $("#background").onchange = e => edit("app", "background", e.target.checked);
 for (const b of all("[data-mouse]")) b.onclick = () => edit("click", "button", b.dataset.mouse);
 for (const b of all("[data-click-mode]")) b.onclick = () => edit("click", "mode", b.dataset.clickMode);
@@ -466,7 +516,8 @@ function planTimes() {
   return {start: stamp("#planStart"), end: stamp("#planEnd")};
 }
 const planAction = (op, extra = {}) => send("chat_plan", {op, ...extra});
-function hideTimeline() { $("#planResults").hidden = true; }
+let timelineRows;
+function hideTimeline() { timelineRows = null; $("#planResults").hidden = true; }
 $("#chat").addEventListener("input", hideTimeline);
 $("#planClear").onclick = () => {
   $("#planStart").value = $("#planEnd").value = "";
@@ -496,6 +547,7 @@ function setupPlan(data) {
   }
 }
 function showTimeline(rows) {
+  timelineRows = rows;
   $("#planTimeline").replaceChildren(...rows.map(row => {
     const li = document.createElement("li");
     const at = document.createElement("time"), name = document.createElement("strong");
@@ -540,15 +592,20 @@ function wireRuleOrder(card, id, index) {
 const cards = new Map();
 $("#addRule").onclick = () => send("rule", {op: "add"});
 function buildRules(rules) {
+  const old = new Map(cards);
   cards.clear();
-  $("#rules").replaceChildren();
+  const parent = $("#rules");
+  const ids = new Set(rules.map(r => r.id));
+  for (const [id, el] of old) if (!ids.has(id)) el.remove();
   for (const rule of rules) {
     const id = rule.id;
-    const card = $("#ruleTemplate").content.firstElementChild.cloneNode(true);
+    const card = old.get(id) || $("#ruleTemplate").content.firstElementChild.cloneNode(true);
     const find = q => card.querySelector(q);
     cards.set(id, card);
     wireRuleOrder(card, id, cards.size - 1);
-    $("#rules").append(card);
+    const pos = cards.size - 1;
+    if (parent.children[pos] !== card) parent.insertBefore(card, parent.children[pos] || null);
+    setText(find(".preview span"), rule.preview || "");
     const speeds = [...card.querySelectorAll(".speeds button")];
     const highlight = () => {
       for (const b of speeds) b.classList.toggle("active", parseInt(b.textContent) === rule.interval_sec);
@@ -556,7 +613,10 @@ function buildRules(rules) {
     for (const input of card.querySelectorAll("[data-key]")) {
       const key = input.dataset.key;
       if (input.type === "checkbox") input.checked = rule[key];
-      else input.value = key === "messages" ? rule[key].join("\n") : rule[key];
+      else {
+        const value = key === "messages" ? rule[key].join("\n") : String(rule[key]);
+        if (input.value !== value) input.value = value;
+      }
       input.oninput = () => {
         if (!input.validity.valid) return;
         const value = input.type === "checkbox" ? input.checked :
@@ -806,6 +866,68 @@ function flushDriveDetails() {
     recent(model.gdrive.recent_downloads);
   }
 }
+// Only transient controls belong here. Native settings, queues, counters and
+// results arrive through the normal ready handshake. Never copy passwords.
+const sessionFields = [
+  "planStart", "planEnd", "planSource", "planTemplates", "planName", "planRaw",
+  "url", "filename", "drivePageRange", "pageRange", "pdfName", "splitSize",
+  "pdfPageNumbers", "pdfWatermark", "pdfFolder", "dropTextInput",
+  "mediaStart", "mediaEnd", "mediaMute", "vaultSearch", "vaultSnippetTitle",
+  "vaultSnippetTag", "vaultSnippetBody", "niriWsName", "niriSearch",
+  "niriMacroName", "niriMacroWs", "niriMacroApp", "niriMacroCmd", "filter",
+];
+const editedFields = new WeakSet();
+document.addEventListener("input", event => editedFields.add(event.target));
+function suspendSession() {
+  // Inactive tools may not have populated their required inputs yet.
+  if (!model || movingRule || $("dialog[open], [aria-invalid=true]") ||
+      all("input:invalid").some(input => editedFields.has(input))) return null;
+  const studio = pdfStudio.suspend();
+  if (!studio) return null;
+  const fields = {};
+  for (const id of sessionFields) {
+    const input = document.getElementById(id);
+    fields[id] = input.type === "checkbox" ? input.checked : input.value;
+  }
+  const scroll = {};
+  for (const node of all("[id], main, .glass-dock")) {
+    if (node.scrollTop || node.scrollLeft)
+      scroll[node.id || (node === dock ? "dock" : "main")] = [node.scrollLeft, node.scrollTop];
+  }
+  return {
+    current, previous, fields, scroll, studio, library: $("#chatPlan details").open,
+    timeline: $("#planResults").hidden ? null : timelineRows,
+    vault: clipboardVault.suspend(), niri: niriHub.suspend(),
+    media: mediaStudio.suspend(), ocr: screenOcr.suspend(),
+  };
+}
+
+function restoreSession({session, pages, showDrop}) {
+  pdfStudio.restore(session.studio, pages);
+  for (const id of sessionFields) {
+    const input = document.getElementById(id);
+    if (input.type === "checkbox") input.checked = session.fields[id];
+    else input.value = session.fields[id];
+  }
+  $("#chatPlan details").open = session.library;
+  if (session.timeline) showTimeline(session.timeline);
+  if ($("#url").value) $("#url").oninput();
+  clipboardVault.restore(session.vault);
+  niriHub.restore(session.niri);
+  mediaStudio.restore(session.media);
+  screenOcr.restore(session.ocr);
+  navigate(showDrop ? "drop" : session.current);
+  previous = session.previous;
+  send("restored");
+  if (!showDrop) requestAnimationFrame(() => {
+    if (current !== session.current) return;
+    for (const [id, [x, y]] of Object.entries(session.scroll)) {
+      const node = id === "dock" ? dock : id === "main" ? $("main") : document.getElementById(id);
+      node?.scrollTo(x, y);
+    }
+  });
+}
+
 function form(data) {
   if (model && model.active !== data.active) {
     $("#planClear").click();
@@ -1110,7 +1232,17 @@ function render(s) {
     renderDrive(s.gdrive);
   }
 }
+function fitPresetMenu() {
+  const menu = $("#presetMenu");
+  if (!menu.open) return;
+  const panel = menu.querySelector(".popover-panel");
+  const anchor = menu.getBoundingClientRect();
+  panel.style.left = Math.min(0, innerWidth - anchor.left - panel.offsetWidth - 12) + "px";
+  panel.style.maxHeight = Math.max(100, innerHeight - anchor.bottom - 20) + "px";
+}
+window.addEventListener("resize", fitPresetMenu);
 $("#presetMenu").addEventListener("toggle", () => {
+  fitPresetMenu();
   if ($("#presetMenu").open && lastState) renderStats(lastState);
 });
 let lastStatsSignature = "";
@@ -1196,6 +1328,10 @@ window.addEventListener("pagehide", () => {
   pdfStudio.stopMotion();
 });
 window.receive = (event, data) => {
+  if (event === "workflow") return renderWorkflow(data);
+  if (event === "jobs") return renderJobs(data);
+  if (event === "suspend") return send("suspended", {ticket: data, session: suspendSession()});
+  if (event === "restore") return restoreSession(data);
   if (event === "active") setWindowActive(data);
   if (event === "studio") pdfStudio.receive(...data);
   if (event === "drop_transfer") localDrop.receiveTransfer(data);
@@ -1207,9 +1343,35 @@ window.receive = (event, data) => {
   if (event === "ocr_notice") return window.receive("notice", I18N.t(data));
   if (event === "ocr_show") navigate(data);
   if (event === "vault") clipboardVault.receive(data);
+  if (event === "vault_matches") clipboardVault.matches(data);
+  if (event === "vault_editor") clipboardVault.edit(data);
   if (event === "vault_notice") return window.receive("notice", I18N.t(data));
   if (event === "niri") niriHub.receive(data);
   if (event === "niri_notice") return window.receive("notice", I18N.t(data));
+  if (event === "rule_order") {
+    const rules = model.chat.rules;
+    const byId = new Map(rules.map(r => [r.id, r]));
+    if (data.length !== rules.length || data.some(id => !byId.has(id))) return;
+    const focus = document.activeElement;
+    const selection = focus?.selectionStart != null && [focus.selectionStart, focus.selectionEnd];
+    rules.splice(0, rules.length, ...data.map(id => byId.get(id)));
+    const parent = $("#rules");
+    const source = $("#planSource"), selected = source.value;
+    data.forEach((id, i) => {
+      const card = cards.get(id);
+      if (parent.children[i] !== card) parent.insertBefore(card, parent.children[i]);
+      wireRuleOrder(card, id, i);
+      source.options[i].value = id;
+      source.options[i].text = rules[i].name;
+    });
+    source.value = selected;
+    if (parent.contains(focus)) {
+      focus.focus({preventScroll: true});
+      if (selection) focus.setSelectionRange(...selection);
+    }
+    hideTimeline();
+    return;
+  }
   if (event === "form") form(data);
   if (event === "state" && model) render(data);
   if (event === "niri_windows" && model) renderNiriWindows(data);
@@ -1315,6 +1477,7 @@ document.addEventListener("keydown", e => {
   else if (key === "7") navigate("ocr");
   else if (key === "8") navigate("vault");
   else if (key === "9") navigate("niri");
+  else if (key === "0") navigate("workflow");
   else if (key === "enter" && current === "studio") $("#makePdf").click();
   else if (key === "l") navigate(current === "log" ? previous : "log");
   else if (key === "enter" && current === "drive") $("#download").click();
@@ -1329,6 +1492,7 @@ document.addEventListener("keydown", e => {
   else return;
   e.preventDefault();
 });
+const renderWorkflow = createWorkflow(send);
 const pdfStudio = createStudio(send, navigate);
 const localDrop = createLocalDrop(send, navigate, () => current === "drop");
 const mediaStudio = createMediaStudio(send, navigate, () => current === "media");

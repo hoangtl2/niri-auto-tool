@@ -83,7 +83,7 @@ function createStudio(send, navigate) {
     setText(byId("selection"), selected ? I18N.t("exportSelected", {n: selected}) : I18N.t("exportAll"));
     setText(byId("selectAll"), I18N.t(selected ? "deselectAll" : "selectAll"));
     setHidden(byId("dropPages"), !!pages.length);
-    for (const id of ["selectAll", "clearPages", "makePdf", "makeImages"])
+    for (const id of ["selectDuplicates", "selectBlanks", "selectAll", "clearPages", "makePdf", "makeImages"])
       setDisabled(byId(id), busy || !pages.length);
     for (const id of ["pickPages", "dropPages", "addBlankPage"]) setDisabled(byId(id), busy);
     for (const el of [grid, byId("exportSettings")]) {
@@ -180,6 +180,9 @@ function createStudio(send, navigate) {
     pages.forEach((page, index) => {
       const card = cards.get(page.key);
       if (!card) return;
+      const badgeKey = [index, index === last, I18N.getLang(), page.label].join("|");
+      if (card._badgeKey === badgeKey) return;
+      card._badgeKey = badgeKey;
       const src = card.querySelector(".source");
       const label = displayLabel(page);
       if (src) src.textContent = src.title = label;
@@ -893,6 +896,16 @@ function createStudio(send, navigate) {
     const select = !pages.some(p => p.selected);
     selectPages(() => select);
   };
+  byId("selectBlanks").onclick = () => selectPages(p => !!p.blank_hint);
+  byId("selectDuplicates").onclick = () => {
+    const seen = new Set();
+    selectPages(p => {
+      const key = (p.fingerprint || p.id) + ":" + p.rotation;
+      const dupe = seen.has(key);
+      seen.add(key);
+      return dupe;
+    });
+  };
   byId("selectOdd").onclick = () => selectPages((_, i) => i % 2 === 0);
   byId("selectEven").onclick = () => selectPages((_, i) => i % 2 === 1);
   byId("invertPages").onclick = () => selectPages(p => !p.selected);
@@ -947,6 +960,7 @@ function createStudio(send, navigate) {
       payload.split_every = options.split === "every"
         ? Math.min(10000, Math.max(1, parseInt(byId("splitSize").value, 10) || 1)) : 0;
       payload.page_numbers = byId("pdfPageNumbers").checked;
+      if (byId("pdfOcr").value) payload.ocr_lang = byId("pdfOcr").value;
       payload.watermark = byId("pdfWatermark").value;
       payload.password = pdfPassword.value;
     }
@@ -1039,7 +1053,7 @@ function createStudio(send, navigate) {
         render();
         syncLayout();
         if (!byId("studio").hidden && !motionDisabled()) {
-          added.forEach((entry, i) => {
+          added.slice(0, 24).forEach((entry, i) => {
             const el = cards.get(entry.key);
             if (!el) return;
             el.animate(
@@ -1081,7 +1095,43 @@ function createStudio(send, navigate) {
     }
   }
 
+  // History stores logical cards. Keep one immutable descriptor per key,
+  // never repeated thumbnail data or DOM nodes in the suspension payload.
+  function suspend() {
+    if (drag || settling || pdfPassword.value || unlockPassword.value) return null;
+    const descriptors = new Map();
+    const pack = layout => layout.map(({rotation, selected, ...card}) => {
+      descriptors.set(card.key, card);
+      return [card.key, rotation, selected];
+    });
+    return {
+      keys: pages.map(p => p.key), seq, anchorIndex, options, unlockSource,
+      undo: undoStack.map(pack), redo: redoStack.map(pack),
+      cards: Object.fromEntries(descriptors),
+    };
+  }
+
+  function restore(state, current) {
+    const unpack = layout => layout.map(([key, rotation, selected]) =>
+      ({...state.cards[key], rotation, selected}));
+    seq = state.seq;
+    anchorIndex = state.anchorIndex;
+    undoStack.push(...state.undo.map(unpack));
+    redoStack.push(...state.redo.map(unpack));
+    current.forEach((page, i) => pages.push({...page, key: state.keys[i] || "k" + (++seq)}));
+    for (const group of document.querySelectorAll("#studio [data-option]")) {
+      const key = group.dataset.option;
+      const match = [...group.children].find(button =>
+        (key === "dpi" ? button.textContent : button.value) === String(state.options[key]));
+      match?.click();
+    }
+    unlockSource = state.unlockSource;
+    renderPasswordControls();
+    render();
+  }
+
   return {
+    suspend, restore,
     receive,
     refreshI18n,
     undo,

@@ -7,7 +7,7 @@ function createMediaStudio(send, navigate, isVisible) {
   const source = byId("mediaSource");
   let snapshot;
   let dirty = false;
-  let mode = "images";
+  let mode = "images", restoredSource;
   let renderedQueue, renderedResult, renderedSettings;
   const actions = {
     mediaAdd: "media_pick_files", mediaClear: "media_clear",
@@ -55,7 +55,8 @@ function createMediaStudio(send, navigate, isVisible) {
   }
 
   function renderQueue(items) {
-    const selected = source.value;
+    const selected = restoredSource || source.value;
+    restoredSource = null;
     source.replaceChildren(...items.filter(item => item.kind !== "image").map(item => {
       const option = document.createElement("option");
       option.value = item.id;
@@ -90,7 +91,7 @@ function createMediaStudio(send, navigate, isVisible) {
     byId("mediaSavings").hidden = !items.length;
     if (items.length) byId("mediaSavings").textContent = savings(result.saved_pct);
     byId("mediaOutputs").replaceChildren(...items.map(item => row(item, [
-      `${size(item.before_bytes)} → ${size(item.after_bytes)}`, savings(item.saved_pct),
+      `${size(item.before_bytes)} → ${size(item.after_bytes)}`, savings(item.saved_pct), item.encoder?.toUpperCase(),
     ])));
     const errors = result?.errors || [];
     const list = byId("mediaFailures");
@@ -121,6 +122,7 @@ function createMediaStudio(send, navigate, isVisible) {
       if (["media_crf", "media_max_height"].includes(input.dataset.mediaSetting)) input.disabled = !video;
     }
     byId("mediaMute").disabled = !video;
+    byId("mediaEncoder").disabled = byId("mediaTarget").disabled = preset !== "mp4" || busy;
   }
 
   function queueSignature(items) {
@@ -195,11 +197,21 @@ function createMediaStudio(send, navigate, isVisible) {
     if ([...panel.querySelectorAll("[data-media-setting]")].some(input => !input.reportValidity())) return;
     send("media_run", mode === "images" ? {mode} : {
       mode, id: source.value, start: byId("mediaStart").value, end: byId("mediaEnd").value,
+      ...(!byId("mediaEncoder").disabled && byId("mediaEncoder").value ? {
+        encoder: byId("mediaEncoder").value, target_mib: Number(byId("mediaTarget").value || 0)
+      } : {}),
       mute: !byId("mediaMute").disabled && byId("mediaMute").checked,
     });
   };
 
   return {
+    suspend: () => ({mode, source: restoredSource || source.value}),
+    restore(state) {
+      mode = state.mode;
+      restoredSource = state.source;
+      renderedQueue = undefined;
+      dirty = true;
+    },
     receive(data) {
       snapshot = data;
       dirty = true;

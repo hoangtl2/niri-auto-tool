@@ -17,7 +17,7 @@ from gi.repository import Gio, GLib, Gtk
 
 from core.config import save_config
 from core.screen_ocr import (
-    OCR_IMAGE_EXTENSIONS, OcrOptions, ScreenOcrWorker, list_ocr_languages, make_ocr_preview,
+    OCR_IMAGE_EXTENSIONS, OcrOptions, ScreenOcrWorker, list_ocr_languages,
 )
 
 CAPTURE_STATUS = {"snip": "ocrSelecting", "fullscreen": "ocrCapturing", "clipboard": "ocrReading"}
@@ -35,6 +35,7 @@ class ScreenOcrController:
         self._dialogs = Gio.Cancellable()
         self._checking_languages = False
         self.languages = []
+        self._language_cache = {}
         self.history = []
         self.current = None
         self.last_image_path = None
@@ -63,24 +64,26 @@ class ScreenOcrController:
         path = Path(self._temp.name) / name
         return path if not path.is_symlink() and path.is_file() else None
 
-    def _load_languages(self):
+    def refresh_languages(self):
+        if self._closed or self._checking_languages:
+            return
+
         def deliver(languages):
-            if not self._closed:
+            self._checking_languages = False
+            if not self._closed and languages != self.languages:
                 self.languages = languages
                 self.push_state()
             return False
 
         self._checking_languages = True
         threading.Thread(
-            target=lambda: GLib.idle_add(deliver, list_ocr_languages()),
-            name="ocr-languages", daemon=True,
+            target=lambda: GLib.idle_add(deliver, list_ocr_languages(self._language_cache)),
+            name="ocr-languages", daemon=False,
         ).start()
 
     def push_state(self):
-        if self._closed:
+        if self._closed or getattr(self.window, "hibernated", False) is True:
             return
-        if not self._checking_languages:
-            self._load_languages()
         self.window.emit("ocr", dict(
             settings=asdict(self.config), languages=self.languages,
             operation=self.operation, status=self.status, error=self.error,
@@ -100,7 +103,8 @@ class ScreenOcrController:
         options = OcrOptions(cfg.lang, cfg.psm, cfg.preprocess, cfg.join_lines)
         capture_path = self._directory() / f"{uuid4().hex}.png" if mode in CAPTURE_STATUS else None
         source_path = str(Path(path).resolve()) if path is not None else None
-        self.worker.start(mode, options, capture_dst=capture_path, src_path=path)
+        self.worker.start(mode, options, capture_dst=capture_path, src_path=path,
+                          preview_path=self._directory() / f"{uuid4().hex}.jpg")
         self._capture_path = capture_path
         self._source_path = source_path
         self.operation = mode
@@ -202,16 +206,14 @@ class ScreenOcrController:
 
     def _complete(self, value, mode):
         image = Path(value["image_path"])
-        entry_id = uuid4().hex
+        preview = value.pop("preview_path")
+        entry_id = preview.stem
         now = datetime.now()
-        preview = self._directory() / f"{entry_id}.jpg"
-        try:
-            make_ocr_preview(image, preview)
-            url = f"niri-thumb://ocr/{preview.name}"
-        except (OSError, ValueError) as exc:
-            preview.unlink(missing_ok=True)
-            self.window.log(str(exc), True)
+        if error := value.pop("preview_error", ""):
+            self.window.log(error, True)
             url = ""
+        else:
+            url = f"niri-thumb://ocr/{preview.name}"
         captured = mode in CAPTURE_STATUS
         label = mode if captured else None
         if not captured and self.current and str(image) == self.last_image_path:
@@ -349,7 +351,7 @@ class ScreenOcrController:
             # Captures can still be writing after cancellation. Keep the directory
             # alive until the worker exits without blocking the GTK thread.
             def clean_after_capture():
-                job.join(timeout=3.0)
+                job.join()
                 try:
                     temp.cleanup()
                 except OSError:

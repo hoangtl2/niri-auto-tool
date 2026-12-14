@@ -610,6 +610,34 @@ class Schedule:
                     delay=self.delay, done=self.done)
 
 
+class _ScheduleSignal:
+    """One waiter. Stop is persistent, pause/resume just interrupt a wait."""
+
+    def __init__(self):
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+
+    def is_set(self):
+        return self._stop.is_set()
+
+    def clear(self):
+        self._stop.clear()
+        self._wake.clear()
+
+    def set(self):
+        self._stop.set()
+        self.interrupt()
+
+    def interrupt(self):
+        self._wake.set()
+
+    def wait(self, seconds):
+        if not self.is_set():
+            self._wake.wait(seconds)
+            self._wake.clear()
+        return self.is_set()
+
+
 class AutoChatWorker:
     """Background thread worker that sends messages on schedule via Vesktop CDP."""
 
@@ -624,7 +652,7 @@ class AutoChatWorker:
         self._on_status = on_status or (lambda _state, _count: None)
         self._event = on_event or (lambda name, value: None)
         self._on_stopped = on_stopped or (lambda: None)
-        self._stop_event = threading.Event()
+        self._stop_event = _ScheduleSignal()
         self._pause_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._sent_count = 0
@@ -659,9 +687,11 @@ class AutoChatWorker:
     def pause(self) -> None:
         if self.is_running and not self._stop_event.is_set():
             self._pause_event.set()
+            self._stop_event.interrupt()
 
     def resume(self) -> None:
         self._pause_event.clear()
+        self._stop_event.interrupt()
 
     def toggle_pause(self) -> bool:
         if self.is_paused:
@@ -676,7 +706,7 @@ class AutoChatWorker:
 
     def _run_schedule(self, cfg, messages):
         while cfg.start_at and (remaining := cfg.start_at - time.time()) > 0:
-            if self._stop_event.wait(min(.25, remaining)):
+            if self._stop_event.wait(min(10, remaining)):
                 self._on_status("Đã dừng", self.count)
                 self._on_stopped()
                 return
@@ -739,11 +769,15 @@ class AutoChatWorker:
             check_guard()
             last_guard_check = monotonic()
 
-        last_publish = start
+        def wall_deadline(delay=None):
+            # Recheck civil time after clock adjustments or system suspend.
+            if not cfg.stop_at:
+                return delay
+            remaining = min(10, max(0, cfg.stop_at - time.time()))
+            return remaining if delay is None else min(delay, remaining)
 
         def publish():
-            nonlocal last_publish
-            now = last_publish = monotonic()
+            now = monotonic()
             current = next_item(schedules, cfg.sequential)
             self._event("rules", {"total": self.count, "rules": [
                 dict(item.snapshot(now, earliest), queued=cfg.sequential and item is not current and not item.done)
@@ -759,7 +793,7 @@ class AutoChatWorker:
                     self._on_status("Tạm dừng", self.count)
                     self._on_log("[AutoChat] Đã tạm dừng.")
                     while self._pause_event.is_set() and not self._stop_event.is_set() and not ended():
-                        self._stop_event.wait(.15)
+                        self._stop_event.wait(wall_deadline())
                     if self._stop_event.is_set():
                         break
                     paused_delta = monotonic() - pause_started
@@ -778,7 +812,9 @@ class AutoChatWorker:
                     break
                 wait = max(item.next_run_at, earliest) - monotonic()
                 if wait > 0:
-                    finished = duration.wait(self._stop_event, min(wait, .25))
+                    if stop_keywords:
+                        wait = min(wait, max(0, last_guard_check + 1.5 - monotonic()))
+                    finished = duration.wait(self._stop_event, wall_deadline(wait))
                     if self._pause_event.is_set():
                         continue
                     if finished:
@@ -788,8 +824,6 @@ class AutoChatWorker:
                         if (hit := check_guard()) is not None:
                             trigger_guard(hit)
                             break
-                    if monotonic() - last_publish >= .5:
-                        publish()
                     continue
                 rule = item.rule
                 text = (random.choice(item.lines) if rule.random_order
