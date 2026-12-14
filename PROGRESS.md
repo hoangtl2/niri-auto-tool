@@ -206,10 +206,10 @@ MODE: AUTONOMOUS_PERFORMANCE_ENGINEERING
 TARGET_BRANCH: perf/v2.1-performance-efficiency
 TOTAL_PHASES: 14
 CURRENT_PHASE: 13
-CURRENT_TASK: 13.2
-LAST_COMPLETED_TASK: 13.1
-LAST_VERIFIED_PUSH: ec07f373b968454eca582cf8e6d7e6c73bdbdf82
-PENDING_TASKS: 13.2 and remaining unchecked items below
+CURRENT_TASK: A7
+LAST_COMPLETED_TASK: 13.2
+LAST_VERIFIED_PUSH: a01fc14cf4eda1a111e6154acbdfa1958da8d707
+PENDING_TASKS: A7 and remaining unchecked items below
 KNOWN_BLOCKERS: native GPU qualification pending, see PERFORMANCE.md
 ```
 
@@ -254,5 +254,5 @@ Git history and the remote ref take precedence over the last recorded push.
 - [x] 12.1 Inspect nine tools, themes, glass modes, widths, scale and profiles. Checked nine tools at 480/620/800/1024/1220/1440/1920 logical px, Weston scale 1 and 2. 126 native snapshots with DOM checks, rotating live policies and languages. Inspected representative layouts and 10 theme/glass captures. Seatless snapshot harness finishes viewIn explicitly. 48 focused tests passed.
 - [x] 12.2 Exercise keyboard, pointer, dialogs, motion, localization and accessibility. scripts/check_ui.py --actions exercised Ctrl+1..9/L/K, filter, palette ARIA and focus, modal cancel, VI/EN, rule drag/drop handlers, Drive loading lock, toast expiry and Eco motion. Four snapshots inspected, three Node scripts passed. Synthetic DOM only. Physical hover, OS drops and screen reader remain manual.
 - [x] 13.1 Repeat controlled comparisons against original and investigate gaps. scripts/compare_profiles.py completed 20 UI and 48 job trials against archived 637169e. Image and OCR digests matched and all Vault histories reloaded. Eco met five PSS targets. Documented timing, CPU, serialization and renderer tradeoffs. Six focused tests passed.
-- [~] 13.2 Publish measurements, installation, profiles, limitations and rollback.
-- [ ] A7 Final UI, evidence, regression and synchronization audit.
+- [x] 13.2 Publish measurements, installation, profiles, limitations and rollback. README.md covers upgrade, rollback, profile choices, render troubleshooting and optional measurement tools. PERFORMANCE.md includes paired results and native UI commands. Verified bash syntax and installation including wrapper --help in a disposable HOME.
+- [~] A7 Final UI, evidence, regression and synchronization audit.

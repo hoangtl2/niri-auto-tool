@@ -35,12 +35,40 @@
 ## Điểm nhấn thiết kế & hiệu năng
 
 - **Liquid Glass UI** với Dock v2 trượt mượt & hiệu ứng mờ mép cuộn, **Command Palette** (`Ctrl+K`), 5 bảng màu tối ưu tương phản (kể cả **Matcha Light** & dialog backdrop), chế độ **Glass / Matte**, CSS layout containment, hồ sơ và song ngữ **VI / EN**.
-- **Nhẹ RAM & khởi động nhanh** nhờ trì hoãn nạp các thư viện nặng (`PIL`, `playwright`, `websockets`, `zipfile`) tới khi dùng, giải phóng tức thì bộ đệm ảnh Pillow qua `contextlib.closing`, thumbnail PDF Studio / OCR lưu trên đĩa qua `niri-thumb://`, cập nhật & diff DOM theo từng vùng trên tab đang mở, tạm ngưng poll nền rảnh rỗi và tạm ngưng hiệu ứng khi mất focus. Khi bật **Chạy ngầm**, WebKit ngủ đông sau 3 phút mất focus hoặc khi đóng về nền, còn tác vụ nền vẫn chạy.
+- **Nhẹ RAM & khởi động nhanh** nhờ trì hoãn nạp các thư viện nặng (`PIL`, `playwright`, `websockets`, `zipfile`) tới khi dùng, giải phóng tức thì bộ đệm ảnh Pillow qua `contextlib.closing`, thumbnail PDF Studio / OCR lưu trên đĩa qua `niri-thumb://`, cập nhật & diff DOM theo từng vùng trên tab đang mở, tạm ngưng poll nền rảnh rỗi và tạm ngưng hiệu ứng khi mất focus. Khi bật **Chạy ngầm**, WebKit ngủ đông sau 1, 3 hoặc 7 phút mất focus tùy chế độ hoặc khi đóng về nền, còn tác vụ nền vẫn chạy.
 - **Chuẩn hệ sinh thái Wayland & An toàn cục bộ:** Lưu cấu hình nguyên tử chuẩn quyền `0600`, thông báo trực tiếp qua `org.freedesktop.Notifications` (tương thích `inir-shell`, `mako`, `dunst`, `swaync`) và điều khiển không cần mở cửa sổ qua Unix socket IPC.
 
 ---
 
+## Chọn hiệu năng v2.1
+
+Mở menu hồ sơ cạnh tên preset, chọn chế độ và số worker xử lý nặng. Giữ **Tự động** nếu chưa biết chọn mức nào.
+
+| Chế độ | Worker tự động | Ngủ khi mất focus và bật chạy ngầm | Khi nên dùng |
+|---|---:|---:|---|
+| Eco | 1 | 1 phút | Ưu tiên RAM, giảm hoạt ảnh, chấp nhận chờ xử lý ảnh lâu hơn |
+| Balanced | 2 | 3 phút | Mặc định cho cả cấu hình cũ, dùng hằng ngày |
+| Performance | 4 | 7 phút | Xử lý nhiều ảnh khi còn đủ RAM |
+
+Bạn có thể chọn 1, 2 hoặc 4 worker. Ứng dụng vẫn giới hạn theo CPU và bộ nhớ khả dụng. Tác vụ đang chạy được tiếp tục. Thay đổi giới hạn có thể áp dụng từ lô kế tiếp. **Thoát hẳn bằng Ctrl+Q và mở lại** để đổi bộ dựng hình khi chuyển vào hoặc ra khỏi Eco. Đóng về nền vẫn giữ tiến trình.
+
+Trên Weston, Eco dùng 209 MiB PSS lúc rảnh so với 465 MiB ở bản gốc. PDF và Media theo lô mất khoảng 3,4 lần thời gian gốc. Performance xử lý gần tốc độ gốc và dùng nhiều RAM hơn. Xem [bảng đo và cách tái lập](PERFORMANCE.md#final-paired-comparison-14-december-2026) để chọn theo nhu cầu.
+
+### Khắc phục và quay lại bản trước
+
+- Nếu màn hình trống hoặc vẽ chậm, thoát hẳn rồi thử `NIRI_AUTO_RENDERER=system niri-auto-tool` hoặc `NIRI_AUTO_RENDERER=low-memory niri-auto-tool`. Kiểm tra biến `GSK_RENDERER` nếu lựa chọn không có tác dụng. Dùng nút đặt lại trong menu để về Balanced và worker tự động.
+- Nếu xuất ảnh chậm, kiểm tra giới hạn worker và bộ nhớ trống. Khi cửa sổ chưa ngủ, kiểm tra dữ liệu chưa thể phục hồi như mật khẩu PDF.
+- Trước khi đổi phiên bản, thoát hẳn và sao lưu riêng thư mục `~/.config/niri-auto-tool`. Giữ kín bản sao vì có thể chứa dữ liệu cá nhân. Để quay về bản gốc từ kho có lịch sử Git, chạy các lệnh dưới đây. Bản cũ có thể bỏ qua thiết lập mới khi lưu lại.
+
+```bash
+backup_build=$(mktemp -d)
+git archive 637169ee47dff11a13d6de8377a40f1ee6c595da | tar -x -C "$backup_build"
+bash "$backup_build/install.sh"
+```
+
 ## Cài đặt nhanh
+
+Bản 2.1 không thêm gói chạy ứng dụng. Khi nâng cấp, thoát hẳn rồi chạy lại trình cài đặt từ nhánh đã chọn. Chỉ cần psutil, Weston và D-Bus cho bộ đo đầy đủ, cùng Node.js cho kiểm thử JavaScript.
 
 ```bash
 ./install.sh          # Cài vào ~/.local/bin/niri-auto-tool (offline, không cần pip)

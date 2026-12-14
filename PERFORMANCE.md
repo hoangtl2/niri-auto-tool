@@ -432,3 +432,17 @@ Fresh private homes, alternating forward and reverse order. Five full UI trials 
 Eco met the memory targets including 86% lower PDF and 75% lower Media peaks. Serial processing increased batch duration by about 3.4×. Four workers brought throughput close to original at a cost of 331 MiB Media PSS. Balanced fits both heavy targets here. System rendering retained most GUI memory in both non-Eco profiles. The earlier renderer sweep and 30-second samples identify graphics initialization as a large contributor. Keep software rendering optional pending hardware testing.
 
 Eco tab p95 increased 2.3 ms over original, within one 60 Hz frame. Hibernate took about 6 ms more to capture recoverable state. Short navigation emitted 986 additional JS bytes, while the large Vault update fell by over 99.99%. Voluntary switches are a proxy, not hardware wakeups. OCR CPU utilization increased in Eco while elapsed time fell slightly. Utilization does not establish energy savings. No guarantee for other workloads or hardware.
+
+### UI reproduction and limitations
+
+Use fresh output directories with the same private display dependencies. Each command owns its own Weston and D-Bus. All 126 matrix cases checked visible article, opacity, scale and document width. The harness finishes viewIn for screenshots because seatless WebKit sometimes captured frame zero. This does not measure animation smoothness. Inspected representative screenshots, modal focus, selected palette row, loading controls and toast, and all five themes in both glass modes. Synthetic DOM events and rule handlers cannot qualify a physical pointer, OS file drop, screen reader or native GPU.
+
+```sh
+tmp=$(mktemp -d)
+for scale in 1 2; do
+  python3 scripts/check_ui.py --renderer low-memory --matrix "$scale" --out "$tmp/layout-$scale"
+done
+python3 scripts/check_ui.py --renderer low-memory --actions --out "$tmp/actions"
+python3 scripts/check_ui.py --renderer low-memory --out "$tmp/themes"
+python3 scripts/check_ui.py --profile-check --out "$tmp/profiles"
+```
