@@ -158,3 +158,7 @@ binds {
 Local Drop chia tệp lớn hơn 4 MiB thành các phần 4 MiB, kiểm SHA-256 từng phần. Giữ trang mở và cùng phiên máy chủ để tạm dừng hoặc tiếp tục sau lỗi. Tệp tạm hết hạn sau một giờ không hoạt động khi có lượt gửi tiếp theo, hoặc khi tắt máy chủ. Cần hệ thống tệp hỗ trợ hard link. Dùng Wi-Fi tin cậy vì HTTP không mã hóa.
 
 Vault chuyển lịch sử và snippet sang vault.sqlite3 quyền 0600, giữ vault.json cũ làm bản sao chưa mã hóa. Bản cũ không nhận các thay đổi mới. Có tạm ngừng theo dõi 5/15/30 phút, ghép mục theo thứ tự chọn, lọc liên kết và màu, tự dọn mục không ghim theo ngày. Mặc định không tự dọn.
+
+### v2.3
+
+Ctrl+L hiển thị các tác vụ đang chạy, chuyển đến công cụ hoặc dừng từng tác vụ. Dừng Local Drop ngắt mọi kết nối của phiên. Sau sự cố, chọn mở lại tệp nguồn PDF và Media hoặc bỏ qua. Danh sách đường dẫn được ghi vào ~/.local/state/niri-auto-tool/unfinished.json với quyền 0600 và xóa khi thoát bình thường. Khôi phục không giữ bố cục trang, mật khẩu hay tiến độ xuất và không chạy lại tự động hóa.

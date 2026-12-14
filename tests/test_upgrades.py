@@ -41,3 +41,27 @@ class UpgradeTests(unittest.TestCase):
         send("c", 0, b"abc")
         session.cancel("c")
         self.assertFalse(list(self.root.glob("*.part")))
+
+    def test_recovery_only_restores_source_paths(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from ui.jobs import Jobs
+        source = self.root / "test.png"
+        source.write_bytes(b"fake")
+        win = SimpleNamespace(
+            closing=False, studio=SimpleNamespace(sources={"id": SimpleNamespace(source_path=str(source))},
+                layout=[{"id":"id"}], operation=None, load=Mock()),
+            media=SimpleNamespace(queue={"a":{"path":str(source), "secret":"excluded"}},
+                                  operation=None, add_paths=Mock()))
+        session = Jobs(win, self.root)
+        session.save()
+        self.assertEqual(session.path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("excluded", session.path.read_text())
+        reopened = Jobs(win, self.root)
+        self.assertTrue(reopened.pending)
+        win.studio.load.assert_not_called()
+        reopened.resolve(True)
+        win.studio.load.assert_called_once_with([str(source)])
+        win.media.add_paths.assert_called_once_with([str(source)])
+        reopened.close()
+        self.assertFalse(session.path.exists())

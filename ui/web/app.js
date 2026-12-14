@@ -137,6 +137,31 @@ function renderIcons(root = document) {
   }
 }
 renderIcons(document);
+let jobsTimer, jobsSignature;
+function renderJobs(data) {
+  $("#recovery").hidden = !data.recovery;
+  const signature = I18N.getLang() + data.active.join();
+  if (jobsSignature === signature) return;
+  jobsSignature = signature;
+  const list = $("#jobList");
+  list.replaceChildren();
+  if (!data.active.length) list.textContent = I18N.t("jobsEmpty");
+  for (const key of data.active) {
+    const row = document.createElement("div");
+    row.className = "actions";
+    const open = document.createElement("button");
+    open.textContent = I18N.t("nav" + key[0].toUpperCase() + key.slice(1));
+    open.onclick = () => navigate(key);
+    const stop = document.createElement("button");
+    stop.textContent = I18N.t("stop");
+    stop.onclick = () => send("jobs_stop", {key});
+    row.append(open, stop);
+    list.append(row);
+  }
+}
+$("#recoverYes").onclick = () => send("jobs_recover", {restore:true});
+$("#recoverNo").onclick = () => send("jobs_recover", {restore:false});
+
 const dock = $(".glass-dock");
 const dockIndicator = $(".dock-indicator");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -215,6 +240,11 @@ dock.addEventListener("wheel", e => {
 }, {passive: false});
 
 function navigate(view) {
+  clearInterval(jobsTimer);
+  if (view === "log") {
+    send("jobs_list");
+    jobsTimer = setInterval(() => { if (!document.hidden) send("jobs_list"); }, 1200);
+  }
   if (current !== "log") previous = current;
   current = view;
   send("view", {view});
@@ -1297,6 +1327,7 @@ window.addEventListener("pagehide", () => {
   pdfStudio.stopMotion();
 });
 window.receive = (event, data) => {
+  if (event === "jobs") return renderJobs(data);
   if (event === "suspend") return send("suspended", {ticket: data, session: suspendSession()});
   if (event === "restore") return restoreSession(data);
   if (event === "active") setWindowActive(data);

@@ -368,6 +368,8 @@ class Studio:
                         synced.append(dict(id=pid, rotation=rotation, selected=bool(entry.get("selected"))))
                 self._layout_synced = True
                 self.layout = synced
+                if hasattr(self.window, "jobs"):
+                    self.window.jobs.changed()
             elif action == "pdf_release":
                 released = set(data["ids"])
                 for key in released:
@@ -421,12 +423,19 @@ class Studio:
         if self.window.closing:
             return False
         operation = self.operation
+        if event == "cancelled":
+            self.operation = None
+            self._prune_thumbs()
+            self.send("error", self._tr("Đã hủy.", "Cancelled."))
+            return False
         if event in ("complete", "error"):
             self.operation = None
         if event == "complete" and operation == "load":
             self.sources.update((item.id, item) for item in value)
             self.layout.extend(dict(id=item.id, rotation=item.rotation, selected=False) for item in value)
             self._prune_thumbs()
+            if hasattr(self.window, "jobs"):
+                self.window.jobs.changed()
             self.send("append", [self.page_payload(item) for item in value])
             return False
         if event == "complete":

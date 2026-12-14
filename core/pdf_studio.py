@@ -655,7 +655,8 @@ class PdfStudioWorker:
         self.thread = None
         self._cancel = threading.Event()
 
-    def cancel(self):
+    def cancel(self, *, notify=False):
+        self._notify_cancel = notify
         self._cancel.set()
 
     @property
@@ -666,6 +667,7 @@ class PdfStudioWorker:
         if self.is_running:
             raise ValueError("PDF Studio đang xử lý.")
         work = self.operations[operation]
+        self._notify_cancel = False
         self._cancel.clear()
         kwargs["cancel_event"] = self._cancel
 
@@ -675,7 +677,9 @@ class PdfStudioWorker:
                     self.emit("stage", "Đang xuất trang…")
                 result = work(*args, emit=self.emit, **kwargs)
             except CancelledError:
-                return  # Cancellation is requested only during shutdown.
+                if self._notify_cancel:
+                    self.emit("cancelled", None)
+                return
             except Exception as exc:
                 self.emit("error", str(exc))
             else:

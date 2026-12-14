@@ -110,6 +110,11 @@
   </header>
 
   <main>
+    <section id="recovery" class="glass-panel actions" hidden>
+      <span data-i18n="jobsRecover"></span>
+      <button id="recoverYes" class="primary" data-i18n="jobsRestore"></button>
+      <button id="recoverNo" data-i18n="jobsDiscard"></button>
+    </section>
     <article id="chat">
       <section class="hero glass-panel">
         <div class="hero-main">
@@ -839,7 +844,12 @@
       </div>
     </article>
 
-    <article id="log" hidden><section class="glass-panel"><h3><i data-icon="log"></i><span data-i18n="logTitle">Nhật ký hoạt động</span><button id="clear" data-i18n="clear">Xóa</button></h3>
+    <article id="log" hidden>
+      <section class="glass-panel">
+        <h3 data-i18n="jobsTitle"></h3>
+        <div id="jobList"></div>
+      </section>
+      <section class="glass-panel"><h3><i data-icon="log"></i><span data-i18n="logTitle">Nhật ký hoạt động</span><button id="clear" data-i18n="clear">Xóa</button></h3>
       <input type="search" id="filter" data-i18n-ph="filterPh" data-i18n-aria="filterPh" placeholder="Lọc nhật ký…"><pre id="lines"></pre></section></article>
 
     <article id="help" hidden>

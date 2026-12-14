@@ -74,6 +74,8 @@ class MediaStudioController:
             item_id = uuid4().hex
             self.queue[item_id] = dict(id=item_id, path=str(path), name=path.name, kind=kind, probing=True)
         if len(existing) > initial_count:
+            if hasattr(self.window, "jobs"):
+                self.window.jobs.changed()
             self.push_state()
             self._probe_next()
         elif not existing:
@@ -234,9 +236,13 @@ class MediaStudioController:
             self.pick(action == "media_pick_dir")
         elif action == "media_remove":
             self.queue.pop(data["id"], None)
+            if hasattr(self.window, "jobs"):
+                self.window.jobs.changed()
             self.push_state()
         elif action == "media_clear":
             self.queue.clear()
+            if hasattr(self.window, "jobs"):
+                self.window.jobs.changed()
             self.push_state()
         elif action == "media_run":
             self.run(data)

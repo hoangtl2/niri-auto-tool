@@ -29,6 +29,7 @@ from core.vesktop_cdp import (
     restart_vesktop_with_cdp,
 )
 from .studio import Studio
+from .jobs import Jobs
 from .drop import LocalDropController
 from .media import MediaStudioController
 from .ocr import ScreenOcrController
@@ -165,6 +166,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.ocr = ScreenOcrController(self)
         self.vault = ClipboardVaultController(self)
         self.niri_hub = NiriHubController(self)
+        self.jobs = Jobs(self)
         self._apply_policy()
         self._mount_webview()
         self.connect("notify::is-active", self._on_active_changed)
@@ -384,6 +386,9 @@ class MainWindow(Adw.ApplicationWindow):
         try:
             data = raw if isinstance(raw, dict) else json.loads(raw)
             action = data["action"]
+            if action.startswith("jobs_"):
+                self.jobs.handle(data)
+                return False
             if action == "restored":
                 self._session = None
                 return False
@@ -408,6 +413,8 @@ class MainWindow(Adw.ApplicationWindow):
                         self.studio.send("append", payload)
                 self.form()
                 self.emit("history", list(self.logs))
+                if getattr(getattr(self, "jobs", None), "pending", False):
+                    self.jobs.handle({"action": "jobs_list"})
                 self.drop.push_state(show=self._show_drop_on_ready)
                 self.media.push_state()
                 self.ocr.push_state()
@@ -1062,6 +1069,8 @@ class MainWindow(Adw.ApplicationWindow):
         if self.ipc:
             self.ipc.stop()
             self.ipc = None
+        if hasattr(self, "jobs"):
+            self.jobs.close()
         self.studio.cleanup()
         self.media.cleanup()
         self.ocr.cleanup()
