@@ -387,3 +387,48 @@ the three-trial reference. Vault peak was 61.0 MiB.
 Run `python3 scripts/bench_ui.py --mode stress --renderers eco --out "$tmp/stress.json"` with a fresh path. All 500 switches were verified (median 34.1 ms, p95 61.8 ms). PSS 184.4 at switch 100, 192.3 at 500, 181.3 settled and 178.8 MiB after 30 real idle minutes. Idle CPU 0.035%, zero JS payload, writes or new observed processes. All 20 wakes restored Media (median 535 ms, p95 553 ms), median teardown 8.8 ms. Web process absent at all 60 sleep samples, median PSS at 3/12/30 seconds 105.2/104.5/104.5 MiB.
 
 PSS and USS stepped up together late in the run. From cycles 5 to 20 sleep PSS rose 104.0 → 129.6 and wake 168.8 → 213.4 MiB. RSS stayed 277.6 → 277.8 and 443.0 → 442.8 respectively, consistent with a change in page sharing, cause unconfirmed. Cycles 15 → 20 PSS stabilized at 130.3 → 129.6 and 213.6 → 213.4. FDs stable 90 asleep / 176 awake, processes 5 / 11, sleeping threads 21. No sustained rise in this sample. This cannot rule out all leaks.
+
+## Final paired comparison (14 December 2026)
+
+Use the same host and observer dependencies as above, plus Weston and D-Bus. From the repository root, run one comparison at a time.
+
+```sh
+tmp=$(mktemp -d)
+mkdir "$tmp/original"
+git archive 637169ee47dff11a13d6de8377a40f1ee6c595da | tar -x -C "$tmp/original"
+python3 scripts/compare_profiles.py --original "$tmp/original" --out "$tmp/comparison.json"
+```
+
+Fresh private homes, alternating forward and reverse order. Five full UI trials per case, three full trials per job and case, 68 trials total. Each row is the median of run statistics. Times and CPU pertain to the workloads defined above. PSS in MiB, CPU as percent of one logical CPU, sleep at 3 seconds. Positive improvement means a lower Eco result. All PDF, Media and OCR digests matched the original, and Vault round trips matched. Profiles apply actual rendering and admission policies. Vault uses the same storage path across policies. Use this paired baseline for comparisons since shared pages and host load vary between sessions.
+
+| Metric | Original | Eco | Balanced | Performance | Improvement |
+|---|---:|---:|---:|---:|---:|
+| ui startup_pss | 463.405 | 204.532 | 462.599 | 462.034 | +55.863% |
+| ui idle_pss | 465.212 | 209.026 | 463.309 | 465.359 | +55.069% |
+| ui sleep_pss | 274.918 | 124.180 | 274.811 | 274.895 | +54.830% |
+| ui interactive_ms | 1536.981 | 944.316 | 1451.575 | 1441.082 | +38.560% |
+| ui active_cpu_pct | 35.419 | 25.282 | 35.253 | 35.454 | +28.619% |
+| ui idle_cpu_pct | 10.575 | 0.998 | 10.575 | 10.374 | +90.560% |
+| ui tab_p95_ms | 67.700 | 70.018 | 67.891 | 64.930 | -3.424% |
+| ui hibernate_median_ms | 5.121 | 11.273 | 11.326 | 12.151 | -120.128% |
+| ui wake_median_ms | 614.371 | 532.649 | 613.133 | 632.290 | +13.302% |
+| ui active_js_bytes | 891.000 | 1877.000 | 1877.000 | 1877.000 | -110.662% |
+| ui idle_voluntary | 420.000 | 143.000 | 420.000 | 425.000 | +65.952% |
+| pdf peak_pss | 444.547 | 60.888 | 99.237 | 173.751 | +86.303% |
+| pdf seconds | 1.143 | 3.854 | 2.052 | 1.152 | -237.135% |
+| pdf cpu_pct | 310.307 | 94.231 | 174.884 | 311.322 | +69.633% |
+| media peak_pss | 384.268 | 94.223 | 173.217 | 331.008 | +75.480% |
+| media seconds | 0.523 | 1.795 | 0.931 | 0.492 | -243.014% |
+| media cpu_pct | 367.343 | 99.236 | 192.149 | 371.629 | +72.985% |
+| ocr peak_pss | 90.281 | 60.893 | 60.407 | 60.417 | +32.552% |
+| ocr seconds | 0.230 | 0.221 | 0.224 | 0.227 | +3.904% |
+| ocr cpu_pct | 86.321 | 93.417 | 91.536 | 86.126 | -8.220% |
+| vault peak_pss | 69.924 | 60.479 | 65.745 | 68.215 | +13.507% |
+| vault seconds | 7.971 | 0.414 | 0.404 | 0.412 | +94.806% |
+| vault cpu_pct | 99.235 | 100.067 | 99.648 | 99.594 | -0.839% |
+| vault v500_32760_p95_ms | 69.252 | 2.168 | 2.163 | 2.149 | +96.869% |
+| vault v500_32760_bytes_per_update | 16440820.500 | 586.440 | 586.440 | 586.440 | +99.996% |
+
+Eco met the memory targets including 86% lower PDF and 75% lower Media peaks. Serial processing increased batch duration by about 3.4×. Four workers brought throughput close to original at a cost of 331 MiB Media PSS. Balanced fits both heavy targets here. System rendering retained most GUI memory in both non-Eco profiles. The earlier renderer sweep and 30-second samples identify graphics initialization as a large contributor. Keep software rendering optional pending hardware testing.
+
+Eco tab p95 increased 2.3 ms over original, within one 60 Hz frame. Hibernate took about 6 ms more to capture recoverable state. Short navigation emitted 986 additional JS bytes, while the large Vault update fell by over 99.99%. Voluntary switches are a proxy, not hardware wakeups. OCR CPU utilization increased in Eco while elapsed time fell slightly. Utilization does not establish energy savings. No guarantee for other workloads or hardware.

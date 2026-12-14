@@ -1,6 +1,7 @@
 """Fixture creation runs in the observer. Only the measured process imports the app."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -121,6 +122,9 @@ def lifecycle(mode):
 def run(job, mode, workers):
     from core import media_studio, pdf_studio, screen_ocr
     from tempfile import TemporaryDirectory
+    if profile := os.getenv("NIRI_BENCH_PROFILE"):
+        from core.resources import budget
+        budget.configure(profile)
     print("ready", flush=True)
     if input() != "go":
         raise RuntimeError("observer disconnected")

@@ -113,10 +113,12 @@ def disk_size(folder):
     return total
 
 
-def run_job(root, home, job, mode, workers):
+def run_job(root, home, job, mode, workers, profile=None):
     import psutil
     import bench_jobs
     env = environment(home)
+    if profile:
+        env['NIRI_BENCH_PROFILE'] = profile
     bench_jobs.fixtures(home, job, env)
     initial = disk_size(home)
     cmd = [sys.executable, str(HERE / "bench_jobs.py"), str(root), job, mode, str(workers)]
