@@ -121,7 +121,7 @@ class MainWindow(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Niri Auto Tool")
         self.set_default_size(1220, 800)
-        self.cfg = load_config()
+        self.cfg = app.config or load_config()
         self._software_webkit = app.software_webkit
         self.ready = self.closing = self.testing = self.connecting = self.hibernated = False
         self._window_active = True
@@ -165,10 +165,11 @@ class MainWindow(Adw.ApplicationWindow):
         self.ocr = ScreenOcrController(self)
         self.vault = ClipboardVaultController(self)
         self.niri_hub = NiriHubController(self)
+        self._apply_policy()
         self._mount_webview()
         self.connect("notify::is-active", self._on_active_changed)
         self.connect("close-request", self.close_request)
-        self.poll = GLib.timeout_add_seconds(6, self.refresh)
+        self.poll = GLib.timeout_add_seconds(self._poll_seconds(), self.refresh)
 
     def _resolve_thumb(self, uri: str) -> bytes | Path | None:
         name = uri.split("?", 1)[0].removeprefix("niri-thumb://")
@@ -198,6 +199,24 @@ class MainWindow(Adw.ApplicationWindow):
             GLib.source_remove(self._idle_hibernate)
             self._idle_hibernate = 0
 
+    def _poll_seconds(self):
+        return 15 if self.cfg.performance_profile == "eco" else 6
+
+    def _sleep_seconds(self):
+        return {"eco": 60, "performance": 420}.get(self.cfg.performance_profile, IDLE_HIBERNATE_SECONDS)
+
+    def _apply_policy(self):
+        from core.resources import budget
+        profile = self.cfg.performance_profile
+        budget.configure(profile, self.cfg.heavy_workers)
+        self.drop.server.set_thumbnail_limit({"eco": 16, "balanced": 48, "performance": 96}[profile])
+        if self.poll:
+            GLib.source_remove(self.poll)
+            self.poll = GLib.timeout_add_seconds(self._poll_seconds(), self.refresh)
+        if self._idle_hibernate:
+            self._cancel_idle_hibernate()
+            self._idle_hibernate = GLib.timeout_add_seconds(self._sleep_seconds(), self._hibernate_if_idle)
+
     def _on_active_changed(self, *_args):
         if self.closing:
             return
@@ -210,9 +229,9 @@ class MainWindow(Adw.ApplicationWindow):
             if self.hibernated:
                 self.wake_ui()
             if not self.poll:
-                self.poll = GLib.timeout_add_seconds(6, self.refresh)
+                self.poll = GLib.timeout_add_seconds(self._poll_seconds(), self.refresh)
         elif self.cfg.background and not self.hibernated and not getattr(self, "_idle_hibernate", 0):
-            self._idle_hibernate = GLib.timeout_add_seconds(IDLE_HIBERNATE_SECONDS, self._hibernate_if_idle)
+            self._idle_hibernate = GLib.timeout_add_seconds(self._sleep_seconds(), self._hibernate_if_idle)
 
     def _hibernate_if_idle(self):
         self._idle_hibernate = 0
@@ -231,7 +250,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._sleep_ticket = None
         if not self.closing and self.cfg.background and not self.is_active():
             self._cancel_idle_hibernate()
-            self._idle_hibernate = GLib.timeout_add_seconds(IDLE_HIBERNATE_SECONDS, self._hibernate_if_idle)
+            self._idle_hibernate = GLib.timeout_add_seconds(self._sleep_seconds(), self._hibernate_if_idle)
         return False
 
     def hibernate_ui(self):
@@ -296,7 +315,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.hibernated = False
         self._mount_webview()
         if not self.poll:
-            self.poll = GLib.timeout_add_seconds(6, self.refresh)
+            self.poll = GLib.timeout_add_seconds(self._poll_seconds(), self.refresh)
         if self.busy():
             self._ensure_tick()
 
@@ -459,6 +478,8 @@ class MainWindow(Adw.ApplicationWindow):
                 return False
             elif action == "edit":
                 edit(self.cfg, data["section"], data["key"], data["value"], data.get("id"))
+                if data["section"] == "app" and data["key"] in ("performance_profile", "heavy_workers"):
+                    self._apply_policy()
                 if data["section"] == "media":
                     self.media.push_state()
                 elif data["section"] == "ocr":
@@ -1082,7 +1103,8 @@ class MainWindow(Adw.ApplicationWindow):
 
 
 class NiriAutoToolApp(Adw.Application):
-    def __init__(self, *, software_webkit=False) -> None:
+    def __init__(self, *, software_webkit=False, config=None) -> None:
+        self.config = config
         self.software_webkit = software_webkit
         super().__init__(application_id="dev.local.NiriAutoTool")
         self.win: MainWindow | None = None

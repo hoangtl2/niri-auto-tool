@@ -24,6 +24,7 @@ def form_state(cfg: AppConfig) -> dict:
                 click_key_names={**{name: name for name in YDOTOOL_KEY_CODES}, **KEY_NAME_ALIASES},
                 studio=asdict(cfg.studio), drop=asdict(cfg.drop),
                 media=asdict(cfg.media), ocr=asdict(cfg.ocr), vault=asdict(cfg.vault),
+                performance_profile=cfg.performance_profile, heavy_workers=cfg.heavy_workers,
                 background=cfg.background, glass=cfg.glass, theme=cfg.theme, lang=cfg.lang)
 
 
@@ -32,6 +33,15 @@ def script(event: str, payload) -> str:
 
 
 def edit(cfg, section, key, value, rid=None):
+    if section == "app" and key in ("performance_profile", "heavy_workers"):
+        from core.resources import PROFILES
+        if key == "performance_profile" and isinstance(value, str) and value in PROFILES:
+            cfg.performance_profile = value
+        elif key == "heavy_workers" and type(value) is int and value in (0, 1, 2, 4):
+            cfg.heavy_workers = value
+        else:
+            raise ValueError("Invalid performance setting")
+        return
     if section in ("media", "ocr", "vault"):
         getattr(cfg, section).update(key, value)
         return

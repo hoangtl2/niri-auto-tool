@@ -4,9 +4,9 @@ import os
 
 
 @contextmanager
-def renderer():
+def renderer(profile="balanced"):
     """Yield whether to request software WebKit compositing for this session."""
-    requested = os.environ.get("NIRI_AUTO_RENDERER", "system")
+    requested = os.environ.get("NIRI_AUTO_RENDERER", "low-memory" if profile == "eco" else "system")
     if requested != "low-memory":
         yield False
         return

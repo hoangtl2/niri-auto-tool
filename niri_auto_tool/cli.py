@@ -26,11 +26,14 @@ def main(argv=None) -> int:
         from contextlib import ExitStack
         from .rendering import renderer
 
+        from core.config import load_config
+
+        config = load_config()
         with ExitStack() as startup:
-            software_webkit = startup.enter_context(renderer())
+            software_webkit = startup.enter_context(renderer(config.performance_profile))
             from ui.window import NiriAutoToolApp
 
-            app = NiriAutoToolApp(software_webkit=software_webkit)
+            app = NiriAutoToolApp(software_webkit=software_webkit, config=config)
             # Once the first surface exists, external applications launched
             # by the user should inherit the original process environment.
             app.connect_after("activate", lambda *_: startup.close())

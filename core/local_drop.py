@@ -803,6 +803,7 @@ class LocalDropServer:
         self._transfers = {}
         self._thumb_cache: OrderedDict[tuple[str, str], bytes] = OrderedDict()
         self._thumb_generation = 0
+        self._thumb_limit = _THUMB_CACHE_SIZE
         self.save_dir = Path(save_dir).expanduser()
         self._emit = on_event or (lambda _event, _payload: None)
         self.lang = "en" if lang == "en" else "vi"
@@ -1006,6 +1007,12 @@ class LocalDropServer:
         with self._lock:
             return next((item for item in self.received_files if item.id == file_id), None)
 
+    def set_thumbnail_limit(self, limit):
+        with self._lock:
+            self._thumb_limit = max(1, limit)
+            while len(self._thumb_cache) > self._thumb_limit:
+                self._thumb_cache.popitem(last=False)
+
     def get_thumbnail(self, kind: str, file_id: str) -> bytes | None:
         if kind not in ("shared", "received"):
             return None
@@ -1040,7 +1047,7 @@ class LocalDropServer:
                 return None
             thumbnail = self._thumb_cache.setdefault(key, rendered)
             self._thumb_cache.move_to_end(key)
-            if len(self._thumb_cache) > _THUMB_CACHE_SIZE:
+            if len(self._thumb_cache) > self._thumb_limit:
                 self._thumb_cache.popitem(last=False)
             return thumbnail
 

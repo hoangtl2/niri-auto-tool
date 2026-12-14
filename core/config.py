@@ -17,6 +17,7 @@ from .autoclick import normalize_key_name
 from .clipboard_vault import DEFAULT_MAX_ITEMS, MAX_ITEMS_LIMIT, MIN_MAX_ITEMS
 from .media_studio import IMAGE_FORMATS, MEDIA_PRESETS
 from .screen_ocr import OcrOptions
+from .resources import PROFILES
 
 CONFIG_DIR = Path.home() / ".config" / "niri-auto-tool"
 CONFIG_FILE = CONFIG_DIR / "config.json"
@@ -262,6 +263,8 @@ class Preset:
 class AppConfig:
     presets: dict[str, Preset]
     active_preset: str
+    performance_profile: str = "balanced"
+    heavy_workers: int = 0
     background: bool = False
     glass: bool = True
     theme: int = 0
@@ -391,6 +394,12 @@ def load_config(path: Path = CONFIG_FILE) -> AppConfig:
                     continue
         if "presets" not in raw:
             return cfg
+        profile = raw.get("performance_profile")
+        if isinstance(profile, str) and profile in PROFILES:
+            cfg.performance_profile = profile
+        workers = raw.get("heavy_workers")
+        if type(workers) is int and workers in (0, 1, 2, 4):
+            cfg.heavy_workers = workers
         cfg.background = raw.get("background") is True
         cfg.glass = raw.get("glass") is not False
         theme = raw.get("theme")

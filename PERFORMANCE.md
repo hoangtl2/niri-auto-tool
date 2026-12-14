@@ -346,3 +346,17 @@ Authorization is still checked per stream. LAN lists may lag by five seconds.
 Mock Drive queue tests verified one browser launch and close, three page
 closes and ordered output despite failure of the second document. Real
 Drive and personal documents were excluded.
+
+### Profile policy
+
+| Profile | Automatic heavy workers | Drop thumbnail entries | Background sleep s | Connection timer s |
+|---|---:|---:|---:|---:|
+| Eco | 1 | 16 | 60 | 15 |
+| Balanced (default) | 2 | 48 | 180 | 6 |
+| Performance | 4 | 96 | 420 | 6 |
+
+Eco opts into software rendering on next full launch. Explicit renderer
+variables take priority. The worker selector overrides automatic limits,
+subject to CPU and memory headroom. Existing jobs are allowed to finish,
+and a larger pool can take effect at the next batch. Polling suppresses
+inactive checks and backs off repeated failures. No output quality changes.
