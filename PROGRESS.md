@@ -206,10 +206,10 @@ MODE: AUTONOMOUS_PERFORMANCE_ENGINEERING
 TARGET_BRANCH: perf/v2.1-performance-efficiency
 TOTAL_PHASES: 14
 CURRENT_PHASE: 11
-CURRENT_TASK: 11.1
-LAST_COMPLETED_TASK: 10.2
-LAST_VERIFIED_PUSH: 4cdbe830c5abaa2ccb5e7bce34cc786a4b418159
-PENDING_TASKS: 11.1 and remaining unchecked items below
+CURRENT_TASK: 11.2
+LAST_COMPLETED_TASK: 11.1
+LAST_VERIFIED_PUSH: a80c4c95cf3ff38ba2cc6fdfc34692b2d75abfc1
+PENDING_TASKS: 11.2 and remaining unchecked items below
 KNOWN_BLOCKERS: native GPU qualification pending, see PERFORMANCE.md
 ```
 
@@ -248,8 +248,8 @@ Git history and the remote ref take precedence over the last recorded push.
 - [x] A5 Storage, IPC and frontend audit. Reviewed 951b5f6..d5a3384, 15 files. Weston 337/337, JS and Python syntax, Node rendering, permissions, failed writes, restart, hidden state, VI/EN, SSE revocation, cancellation and mocked browser teardown passed. Worst Vault p95 2.405 ms. No new runtime dependencies. Live Drive excluded.
 - [x] 10.1 Apply Eco, Balanced and Performance policies with compatible defaults. core/config.py, ui/bridge.py and launcher load validated policies before GTK. ui/window.py applies workers, cache and scheduling live. tests/test_profiles.py covers twelve combinations, restart, invalid settings and environment priority. Weston 127/127.
 - [x] 10.2 Bilingual accessible controls, restart guidance, reset and persistence. ui/web settings, i18n, CSS and scripts/check_ui.py --profile-check cover real VI/EN controls, reset, motion and two launcher sessions. Fixed clipped popover and contrast after native inspection. Weston 53/53. Eco restored Cairo + NEVER and two workers.
-- [~] 11.1 Mixed workflows, pressure, cancellation, retry and shutdown stress.
-- [ ] 11.2 Run 500 switches, 20 cycles and 30 minutes idle, analyze retained resources.
+- [x] 11.1 Mixed workflows, pressure, cancellation, retry and shutdown stress. tests/test_rules_drive.py mixed fixture ran all nine tool paths with fake endpoints, 50 policy changes, 500 Vault entries and byte-checked upload. 11 focused tests passed. Full heavy stress ran 10 loops per imaging tool, 20 server lifetimes and reaped 40 children. No active reservations remained.
+- [~] 11.2 Run 500 switches, 20 cycles and 30 minutes idle, analyze retained resources.
 - [ ] A6 Profiles and stress audit.
 - [ ] 12.1 Inspect nine tools, themes, glass modes, widths, scale and profiles.
 - [ ] 12.2 Exercise keyboard, pointer, dialogs, motion, localization and accessibility.

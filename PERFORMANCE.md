@@ -366,3 +366,18 @@ restart guidance and reset. Run python3 scripts/check_ui.py --profile-check
 --out /tmp/profile-check with a fresh output path. Two separate processes
 shared one isolated profile. The second restored Eco with two workers and
 Cairo/NEVER. Existing installations default to Balanced.
+
+### Mixed and repeated workloads
+
+Run the DriveTests.test_mixed_offline_workflow integration test with
+PYTHONPATH=tests. It combines PDF and Media export, real English OCR, 500
+near-limit clips and reload, loopback upload, 50 worker policy changes,
+mock Chat, three mock Click inputs with simulated Niri focus and two mock
+Drive documents. It checks counts, content and zero final reservations.
+The Hub stream and recovery have separate socket tests.
+
+The stress job runner with --jobs lifecycle pdf media ocr vault reaped
+40/40 stand-in processes during cancellation and shutdown, stopped 20
+loopback servers and ran ten loops each of PDF (106.4 MiB peak), Media
+(173.6 MiB) and OCR (62.9 MiB). This is a repeated workload peak, not
+the three-trial reference. Vault peak was 61.0 MiB.
