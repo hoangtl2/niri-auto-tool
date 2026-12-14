@@ -68,6 +68,67 @@ def check(home, output, natural):
             if (actual != "GskCairoRenderer" or policy != WebKit.HardwareAccelerationPolicy.NEVER
                     or "GSK_RENDERER" in os.environ or "GDK_DISABLE" in os.environ):
                 raise AssertionError("renderer policy or environment restoration")
+        if os.getenv("CHECK_ACTIONS"):
+            from core.config import ChatRule
+
+            def expect(expression):
+                if js(expression) != "true":
+                    raise AssertionError(expression)
+
+            def key(name, ctrl=False):
+                js(f"""document.activeElement.dispatchEvent(new KeyboardEvent('keydown',
+                    {{key:'{name}',ctrlKey:{json.dumps(ctrl)},bubbles:true,cancelable:true}}))""")
+
+            def snap(name):
+                wait(.3)
+                js("document.getAnimations().forEach(a=>{if(a.effect.getTiming().iterations===1)a.finish()})")
+                wait(.1)
+                capture(name)
+
+            for i, tab in enumerate("chat click drive studio drop media ocr vault niri log".split(), 1):
+                key(str(i) if i < 10 else "l", True)
+                expect(f"document.querySelector('article:not([hidden])').id === '{tab}'")
+            key("/")
+            expect("document.activeElement.id==='filter'")
+            key("Escape")
+            key("k", True)
+            key("ArrowDown")
+            expect("document.activeElement.id==='cmdInput' && cmdInput.getAttribute('aria-activedescendant')"
+                   "==='cmd-option-1' && !!cmdList.querySelector('[aria-selected=true]')")
+            snap("palette")
+            key("Escape")
+            expect("!cmdPalette.open")
+            js("$('#presetMenu').open=true; $('#add').click()")
+            expect("$('#presetDialog').open && document.activeElement.id==='name'")
+            snap("dialog")
+            js("$('#cancel').click(); $('#lang').click()")
+            key("3", True)
+            js("renderDrive({...lastState.gdrive,running:true,total_pages:4,current_page:1,stage:'Fixture'})")
+            expect("$('#url').disabled && $('#download').classList.contains('stop')")
+            js("window.receive('notice','Offline fixture')")
+            snap("loading")
+            key("1", True)
+            win.cfg.chat.rules = [ChatRule(name=n, messages=["offline"]) for n in ("A", "B")]
+            win.form()
+            wait(.3)
+            js("""(() => {
+                const [a,b] = $('#rules').children;
+                const grip = a.querySelector('.ruleGrip');
+                const e = {dataTransfer:new DataTransfer(), preventDefault(){}};
+                grip.ondragstart(e);
+                b.ondragover(e);
+                if(!b.classList.contains('ruleTarget')) throw Error('drag target');
+                b.ondrop(e);
+                grip.ondragend();
+            })()""")
+            wait(3, lambda: win.cfg.chat.rules[0].name == "B")
+            expect("!document.querySelector('.ruleTarget')")
+            js("$('#policy').value='eco'; $('#policy').dispatchEvent(new Event('change'))")
+            key("2", True)
+            expect("getComputedStyle($('#click')).animationName==='none'")
+            snap("motion")
+            wait(6, lambda: js("$('output').hidden") == "true")
+            return
         if scale := os.getenv("CHECK_MATRIX"):
             if win.get_scale_factor() != int(scale):
                 raise AssertionError("unexpected display scale")
@@ -281,6 +342,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--renderer", choices=("system", "low-memory"), default="system")
     parser.add_argument("--profile-check", action="store_true")
+    parser.add_argument("--actions", action="store_true")
     parser.add_argument("--matrix", type=int, choices=(1, 2), help="layout check at GTK scale")
     parser.add_argument("--scale-test", action="store_true")
     parser.add_argument("--natural", action="store_true", help="use the full background timer")
@@ -295,6 +357,8 @@ def main():
         if args.matrix:
             env["CHECK_MATRIX"] = str(args.matrix)
         env["NIRI_AUTO_RENDERER"] = args.renderer
+        if args.actions:
+            env["CHECK_ACTIONS"] = "1"
         if args.scale_test:
             env["CHECK_SCALE"] = "1"
         if args.profile_check:
