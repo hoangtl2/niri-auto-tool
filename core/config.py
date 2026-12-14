@@ -206,9 +206,14 @@ class VaultConfig:
     watch_clipboard: bool = False
     max_items: int = DEFAULT_MAX_ITEMS
     ignore_sensitive: bool = True
+    retention_days: int = 0
 
     def update(self, key, value):
-        if key == "max_items":
+        if key == "retention_days":
+            value = _config_integer(value)
+            if value not in (0, 1, 7, 30):
+                raise ValueError("Invalid retention")
+        elif key == "max_items":
             value = _config_integer(value)
             if not MIN_MAX_ITEMS <= value <= MAX_ITEMS_LIMIT:
                 raise ValueError(f"max_items: {MIN_MAX_ITEMS}–{MAX_ITEMS_LIMIT}")

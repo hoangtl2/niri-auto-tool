@@ -732,6 +732,16 @@
           <label class="switch-row"><input type="checkbox" role="switch" data-vault-setting="ignore_sensitive"><span data-i18n="vaultIgnoreSensitive"></span></label>
           <label class="vault-limit"><span data-i18n="vaultMaxItems"></span><input type="number" min="10" max="500" step="1" required data-vault-setting="max_items"></label>
         </div>
+        <div class="actions">
+          <label><span data-i18n="vaultKeep"></span> <select data-vault-setting="retention_days">
+            <option>0</option><option>1</option><option>7</option><option>30</option>
+          </select></label>
+          <label><span data-i18n="vaultPause"></span> <select id="vaultPause">
+            <option value="0" data-i18n="vaultNormal"></option>
+            <option value="5">5 min</option><option value="15">15 min</option><option value="30">30 min</option>
+          </select></label>
+          <button type="button" id="vaultMerge" disabled data-i18n="vaultMerge"></button>
+        </div>
         <p id="vaultError" class="error" role="alert" hidden></p>
       </section>
 
@@ -740,6 +750,8 @@
         <div class="choices" role="group">
           <button type="button" class="active" data-vault-filter="all" data-i18n="vaultFilterAll" aria-pressed="true"></button>
           <button type="button" data-vault-filter="pinned" data-i18n="vaultFilterPinned" aria-pressed="false"></button>
+          <button type="button" data-vault-filter="links" data-i18n="vaultLinks" aria-pressed="false"></button>
+          <button type="button" data-vault-filter="colors" data-i18n="vaultColor" aria-pressed="false"></button>
           <button type="button" data-vault-filter="snippets" data-i18n="vaultFilterSnippets" aria-pressed="false"></button>
         </div>
       </section>

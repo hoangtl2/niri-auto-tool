@@ -179,7 +179,7 @@ class VaultConfigAndControllerTests(unittest.TestCase):
         self.assertEqual(reloaded.vault, VaultConfig(watch_clipboard=True, max_items=120, ignore_sensitive=False))
 
         state = form_state(reloaded)
-        self.assertEqual(state["vault"], {"watch_clipboard": True, "max_items": 120, "ignore_sensitive": False})
+        self.assertEqual(state["vault"], {"watch_clipboard": True, "max_items": 120, "ignore_sensitive": False, "retention_days": 0})
 
         edit(reloaded, "vault", "max_items", 50)
         edit(reloaded, "vault", "watch_clipboard", False)

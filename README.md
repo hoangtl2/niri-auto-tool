@@ -152,3 +152,9 @@ binds {
 - **Kiểm tra & xem trước** mô phỏng tối đa 10 tin từ đầu phiên, không kết nối Discord. Thời gian thực tế phụ thuộc độ lệch, kết nối và khóa kênh. Xem số tin đã gửi, số kịch bản hoàn tất và lỗi gửi trên thanh Lịch gửi.
 - Trong **Thư viện mẫu & JSON**, chọn kịch bản nguồn và đặt tên để lưu nội dung vào hồ sơ hiện tại. Thêm từ mẫu tạo một kịch bản mới đang tắt.
 - **Xuất JSON** tạo văn bản để sao chép. Dán văn bản rồi bấm **Nhập thêm** để thêm các kịch bản ở trạng thái tắt. Định dạng auto-chat/1 chỉ chứa kịch bản, không chứa cổng CDP, khóa kênh, Stop Guard hay lịch hẹn. Giới hạn nhập 1 MiB và tối đa 200 kịch bản sau nhập. Kiểm tra nội dung trước khi bật.
+
+### v2.2
+
+Local Drop chia tệp lớn hơn 4 MiB thành các phần 4 MiB, kiểm SHA-256 từng phần. Giữ trang mở và cùng phiên máy chủ để tạm dừng hoặc tiếp tục sau lỗi. Tệp tạm hết hạn sau một giờ không hoạt động khi có lượt gửi tiếp theo, hoặc khi tắt máy chủ. Cần hệ thống tệp hỗ trợ hard link. Dùng Wi-Fi tin cậy vì HTTP không mã hóa.
+
+Vault chuyển lịch sử và snippet sang vault.sqlite3 quyền 0600, giữ vault.json cũ làm bản sao chưa mã hóa. Bản cũ không nhận các thay đổi mới. Có tạm ngừng theo dõi 5/15/30 phút, ghép mục theo thứ tự chọn, lọc liên kết và màu, tự dọn mục không ghim theo ngày. Mặc định không tự dọn.

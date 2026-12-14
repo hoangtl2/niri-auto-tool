@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from datetime import datetime, timedelta
 from dataclasses import asdict
 from pathlib import Path
 
@@ -27,6 +28,8 @@ class ClipboardVaultController:
     def __init__(self, window, vault_path: Path = VAULT_FILE) -> None:
         self.window = window
         self._closed = False
+        self._pause = 0
+        self._minutes = 0
         self._previous = None
         self._revision = 0
         self._searching = False
@@ -44,6 +47,8 @@ class ClipboardVaultController:
             lambda text: GLib.idle_add(self._on_watched_clip, text),
             on_error=lambda message: GLib.idle_add(self._on_watcher_error, message),
         )
+        self._expiry = 0
+        self._schedule_cleanup()
         if cfg.watch_clipboard:
             self.sync_watcher()
 
@@ -55,7 +60,7 @@ class ClipboardVaultController:
     def sync_watcher(self) -> None:
         if self._closed:
             return
-        if self.config.watch_clipboard:
+        if self.config.watch_clipboard and not self._pause:
             if not self.watcher.is_running:
                 self.error = ""
                 self.watcher.start()
@@ -63,10 +68,28 @@ class ClipboardVaultController:
             self.watcher.stop()
             self.error = ""
 
+    def _expire(self):
+        days = self.config.retention_days
+        if self._closed or not days:
+            return False
+        cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+        keep = [i for i in self.vault.history if i.pinned or not i.updated_at or i.updated_at >= cutoff]
+        if len(keep) != len(self.vault.history):
+            self.vault.history = keep
+            self.vault.save()
+            self.push_state()
+        return True
+
+    def _schedule_cleanup(self):
+        if self._expiry:
+            GLib.source_remove(self._expiry)
+        self._expiry = GLib.timeout_add_seconds(3600, self._expire) if self._expire() else 0
+
     def apply_settings(self) -> None:
         if self._closed:
             return
         cfg = self.config
+        self._schedule_cleanup()
         self.vault.configure(max_items=cfg.max_items, ignore_sensitive=cfg.ignore_sensitive)
         self.sync_watcher()
         self.push_state()
@@ -99,7 +122,7 @@ class ClipboardVaultController:
             total_history=len(history), total_snippets=len(snippets),
             pinned_count=sum(i.pinned for i in history),
             settings=asdict(self.config),
-            watching=self.watcher.is_running,
+            watching=self.watcher.is_running, paused=self._minutes,
             error=(self.window.tr("Không thể lưu Vault.", "Could not save Vault.")
                    if self._write_error else self.error),
         )
@@ -150,7 +173,7 @@ class ClipboardVaultController:
         self.window.emit("vault_notice", key)
 
     def _on_watched_clip(self, text: str) -> bool:
-        if self._closed or not self.config.watch_clipboard:
+        if self._closed or self._pause or not self.config.watch_clipboard:
             return False
         if self.vault.add_clip(text, source="clipboard") is not None:
             self.error = ""
@@ -202,11 +225,32 @@ class ClipboardVaultController:
         self.window.drop.server.add_text(text, sender="laptop")
         self.window.drop.push_state(show=True)
 
+    def _resume(self):
+        self._pause = self._minutes = 0
+        self.sync_watcher()
+        self.push_state()
+        return False
+
     def handle(self, data: dict) -> None:
         if self._closed:
             return
         action = data["action"]
-        if action == "vault_search":
+        if action == "vault_pause":
+            minutes = int(data["minutes"])
+            if minutes not in (0, 5, 15, 30):
+                raise ValueError("Invalid pause duration")
+            if self._pause:
+                GLib.source_remove(self._pause)
+            self._minutes = minutes
+            self._pause = GLib.timeout_add_seconds(minutes * 60, self._resume) if minutes else 0
+            self.apply_settings()
+        elif action == "vault_merge":
+            ids = data.get("ids", [])
+            if isinstance(ids, list) and 1 <= len(ids) <= len(self.vault.history):
+                items = {i.id: i.text for i in self.vault.history}
+                if all(isinstance(i, str) and i in items for i in ids) and len(set(ids)) == len(ids):
+                    self._copy_to_clipboard("\n".join(items[i] for i in ids))
+        elif action == "vault_search":
             self.search(str(data.get("query", "")))
         elif action == "vault_edit_snippet":
             snippet = self.vault.get_snippet(str(data.get("id", "")))
@@ -275,6 +319,10 @@ class ClipboardVaultController:
         if self._closed:
             return
         self._closed = True
+        if self._expiry:
+            GLib.source_remove(self._expiry)
+        if self._pause:
+            GLib.source_remove(self._pause)
         self.watcher.stop()
         try:
             self.vault.close()

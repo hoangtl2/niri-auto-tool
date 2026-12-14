@@ -81,12 +81,20 @@ function createClipboardVault(send, navigate, isVisible) {
     setHidden(byId("vaultSnippetCancel"), true);
   }
 
+  const selected = new Set();
+  const merge = byId("vaultMerge");
+  const pause = byId("vaultPause");
+  if (pause) pause.onchange = () => send("vault_pause", {minutes: Number(pause.value)});
+  if (merge) merge.onclick = () => send("vault_merge", {ids: [...selected]});
+
   function renderHistory(items, queryTerms) {
     const show = filterMode !== "snippets";
     setHidden(byId("vaultHistoryPanel"), !show);
     if (!show) return;
 
     const filtered = items.filter(item =>
+      (filterMode !== "links" || /^https?:\/\//i.test(item.text.trim())) &&
+      (filterMode !== "colors" || /^#(?:[a-f0-9]{3,4}|[a-f0-9]{6}|[a-f0-9]{8})$/i.test(item.text.trim())) &&
       (filterMode !== "pinned" || item.pinned) && (matching ? matching.has(item.id) : matchesTerms(queryTerms, item.text, item.source)));
     const list = byId("vaultHistoryList");
     const nodes = filtered.map(item => {
@@ -115,7 +123,16 @@ function createClipboardVault(send, navigate, isVisible) {
         chars: formatNumber(item.chars ?? item.text.length),
         time: (item.updated_at || "").slice(11, 16) || item.updated_at || "",
       });
-      meta.append(sourceBadge, info);
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = selected.has(item.id);
+      check.setAttribute("aria-label", I18N.t("vaultMerge") + " · " + info.textContent);
+      check.onchange = () => {
+        if (check.checked) selected.add(item.id);
+        else selected.delete(item.id);
+        merge.disabled = !selected.size;
+      };
+      meta.append(check, sourceBadge, info);
 
       const rowActions = document.createElement("div");
       rowActions.className = "actions";
@@ -215,6 +232,9 @@ function createClipboardVault(send, navigate, isVisible) {
       history = [], snippets = [], settings: config = {}, watching = false, error = "",
       total_history = 0, pinned_count = 0, total_snippets = 0,
     } = snapshot;
+    if (pause) pause.value = String(snapshot.paused || 0);
+    for (const id of selected) if (!history.some(item => item.id === id)) selected.delete(id);
+    if (merge) merge.disabled = !selected.size;
     const rawQuery = searchInput.value;
     const lang = I18N.getLang();
     if (

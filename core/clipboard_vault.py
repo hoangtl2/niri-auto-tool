@@ -176,6 +176,10 @@ class ClipboardVault:
         on_write=None,
     ) -> None:
         self.path = Path(path)
+        self.database = None
+        if self.path == VAULT_FILE or self.path.suffix == ".sqlite3":
+            from .vault_db import VaultDB
+            self.database = VaultDB(self.path.with_suffix(".sqlite3"))
         self._lock = threading.RLock()
         self.max_items = self._clamp_max_items(max_items)
         self.ignore_sensitive = bool(ignore_sensitive)
@@ -207,12 +211,14 @@ class ClipboardVault:
         with self._lock:
             self.history.clear()
             self.snippets.clear()
-            if not self.path.is_file():
-                return
-            try:
-                raw = json.loads(self.path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                return
+            raw = self.database.load() if self.database else None
+            migrate = self.database is not None and raw is None
+            if raw is None:
+                try:
+                    raw = json.loads(self.path.with_suffix(".json").read_text(encoding="utf-8")
+                                     if migrate else self.path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    return
             if not isinstance(raw, dict):
                 return
             seen_texts: set[str] = set()
@@ -230,6 +236,8 @@ class ClipboardVault:
                     snippet = self._parse_snippet(entry)
                     if snippet and len(self.snippets) < MAX_SNIPPETS:
                         self.snippets.append(snippet)
+            if migrate:
+                self.save()
 
     @staticmethod
     def _parse_vault_item(entry) -> VaultItem | None:
@@ -290,6 +298,8 @@ class ClipboardVault:
             self.writer.close()
 
     def _write(self, payload):
+        if self.database:
+            return self.database.write(payload)
         parent = self.path.parent
         parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         with TemporaryDirectory(dir=parent) as tmp:
