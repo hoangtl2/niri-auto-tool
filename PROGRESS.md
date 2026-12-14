@@ -205,11 +205,11 @@ NEW_TOOLS_CREATED: 4/4
 MODE: AUTONOMOUS_PERFORMANCE_ENGINEERING
 TARGET_BRANCH: perf/v2.1-performance-efficiency
 TOTAL_PHASES: 14
-CURRENT_PHASE: 9
-CURRENT_TASK: A5
-LAST_COMPLETED_TASK: 9.2
-LAST_VERIFIED_PUSH: 5486ffec96aec0dcc2fcc5aebdf1691cf3fd63f0
-PENDING_TASKS: A5 and remaining unchecked items below
+CURRENT_PHASE: 10
+CURRENT_TASK: 10.1
+LAST_COMPLETED_TASK: A5
+LAST_VERIFIED_PUSH: d5a338421893f53404e197029ce9edca7affb8e3
+PENDING_TASKS: 10.1 and remaining unchecked items below
 KNOWN_BLOCKERS: native GPU qualification pending, see PERFORMANCE.md
 ```
 
@@ -245,8 +245,8 @@ Git history and the remote ref take precedence over the last recorded push.
 - [x] 8.3 Coalesce configuration writes and flush safely. core/config.py skips unchanged saves across controller calls under a single lock. Existing 400 ms debounce and final live-state flush retained. tests/test_core.py verifies 100 duplicates, nested edits and permission repair. 115 passed, one display test skipped.
 - [x] 9.1 Reduce bridge, Chat rule, Studio and hidden DOM work. ui/window.py batches previews. ui/web/app.js reuses rule nodes and preserves selection on reorder. Studio skips unchanged badges. scripts/check_ui.py --scale-test verified 200 rules and 500 cards on WebKit. Weston 125/125 and Node Studio history passed.
 - [x] 9.2 Check Drop streaming, caches, SSE and Drive queue teardown. core/local_drop.py shares frames after authorization and caches LAN discovery for five seconds. ui/drop.py no longer logs synced content. 66 tests and Node Drop rendering passed. Existing Drive queue verified with one mock browser, three page closures and retry/cancel coverage.
-- [~] A5 Storage, IPC and frontend audit.
-- [ ] 10.1 Apply Eco, Balanced and Performance policies with compatible defaults.
+- [x] A5 Storage, IPC and frontend audit. Reviewed 951b5f6..d5a3384, 15 files. Weston 337/337, JS and Python syntax, Node rendering, permissions, failed writes, restart, hidden state, VI/EN, SSE revocation, cancellation and mocked browser teardown passed. Worst Vault p95 2.405 ms. No new runtime dependencies. Live Drive excluded.
+- [~] 10.1 Apply Eco, Balanced and Performance policies with compatible defaults.
 - [ ] 10.2 Bilingual accessible controls, restart guidance, reset and persistence.
 - [ ] 11.1 Mixed workflows, pressure, cancellation, retry and shutdown stress.
 - [ ] 11.2 Run 500 switches, 20 cycles and 30 minutes idle, analyze retained resources.
