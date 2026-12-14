@@ -34,6 +34,19 @@ class PageItem:
     label: str
     thumb_data_url: str = ""
     thumb_path: str = ""
+    fingerprint: str = ""
+    blank_hint: bool = False
+
+    def classify_thumb(self):
+        import hashlib
+        from PIL import Image
+        try:
+            with Image.open(self.thumb_path) as img, closing(img.convert("RGB")) as rgb:
+                self.fingerprint = hashlib.sha256(rgb.tobytes()).hexdigest()
+                self.blank_hint = all(low >= 245 for low, high in rgb.getextrema())
+        except OSError:
+            # Suggestions are optional for unreadable thumbnails.
+            return
 
 
 def _run(*args, cwd=None):
@@ -189,6 +202,7 @@ def inspect_and_load_files(paths: list[str], *, emit=None, cancel_event=None, th
                             item.thumb_data_url = _thumb(thumb.read_bytes())
                         else:
                             thumb.replace(disk_target(item))
+                            item.classify_thumb()
                         items.append(item)
             else:
                 with budget.reserve(_image_cost(path), cancel_event), closing(_image(path)) as img:
@@ -200,6 +214,7 @@ def inspect_and_load_files(paths: list[str], *, emit=None, cancel_event=None, th
                         item.thumb_data_url = _thumb(data.getvalue())
                     else:
                         img.save(disk_target(item), "JPEG", quality=76)
+                        item.classify_thumb()
                     items.append(item)
             _notify(emit, index, len(paths))
             _check_cancelled(cancel_event)
@@ -445,10 +460,33 @@ def _publish_directory(folder, base):
         return target
 
 
+def _ocr_sheet(sheet, folder, index, lang, cancel_event):
+    # Render the composed sheet so rotations, scan filters and n-up survive OCR.
+    from .media_studio import _run_auxiliary
+
+    stem = folder / f"ocr-{index}"
+    png = stem.with_suffix(".png")
+    try:
+        with budget.reserve(page_mib(240) + 80, cancel_event):
+            _run_auxiliary(["pdftoppm", "-singlefile", "-scale-to", "3000", "-png", sheet, stem],
+                           120, cancel_event)
+            _run_auxiliary(["tesseract", png, stem, "-l", lang, "pdf"], 300, cancel_event)
+    except FileNotFoundError as exc:
+        raise RuntimeError("Install poppler-utils and tesseract for OCR") from exc
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f"OCR failed: {exc.stderr[:240]}") from exc
+    finally:
+        png.unlink(missing_ok=True)
+    return stem.with_suffix(".pdf")
+
+
 def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="original",
                         compress="none", *, split_every: int = 0, page_numbers: bool = False,
                         watermark: str = "", scan_filter: str = "none", user_password: str = "",
-                        owner_password: str = "", nup: int = 1, emit=None, cancel_event=None) -> dict:
+                        owner_password: str = "", nup: int = 1, ocr_lang: str = "",
+                        emit=None, cancel_event=None) -> dict:
+    if ocr_lang not in ("", "eng", "vie", "vie+eng"):
+        raise ValueError("Invalid OCR language")
     user_password = _validate_pdf_password(user_password)
     owner_password = _validate_pdf_password(owner_password)
     _validate(pages)
@@ -471,7 +509,7 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
         chunks = (sheet_count + step - 1) // step
         finalize = bool(compress != "none" or page_numbers or watermark or scan_filter == "grayscale"
                         or user_password)
-        total = sheet_count + chunks * (1 + int(finalize))
+        total = sheet_count * (2 if ocr_lang else 1) + chunks * (1 + int(finalize))
         _check_cancelled(cancel_event)
         if nup == 1:
             clean_scan = scan_filter == "clean_scan"
@@ -503,6 +541,13 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
                 with budget.reserve(cost + decoded_mib(A4_150, 4), cancel_event):
                     parts.append(_nup_pdf(sheet, folder, i, nup, scan_filter))
                 _notify(emit, i, total)
+        if ocr_lang:
+            if emit:
+                emit("stage", f"OCR · {ocr_lang}")
+            for i, part in enumerate(parts):
+                _check_cancelled(cancel_event)
+                parts[i] = _ocr_sheet(part, folder, i, ocr_lang, cancel_event)
+                _notify(emit, sheet_count + i + 1, total)
         if emit:
             emit("stage", "Đang ghép PDF…")
         split_dir = folder / "split"
@@ -510,7 +555,7 @@ def export_pages_to_pdf(pages: list[PageItem], output_path: str, page_fit="origi
             split_dir.mkdir()
         names = []
         total_bytes = 0
-        done = len(parts)
+        done = len(parts) * (2 if ocr_lang else 1)
         for idx, start in enumerate(range(0, len(parts), step), 1):
             _check_cancelled(cancel_event)
             chunk = parts[start:start + step]

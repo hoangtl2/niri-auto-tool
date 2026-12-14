@@ -162,3 +162,9 @@ Vault chuyển lịch sử và snippet sang vault.sqlite3 quyền 0600, giữ va
 ### v2.3
 
 Ctrl+L hiển thị các tác vụ đang chạy, chuyển đến công cụ hoặc dừng từng tác vụ. Dừng Local Drop ngắt mọi kết nối của phiên. Sau sự cố, chọn mở lại tệp nguồn PDF và Media hoặc bỏ qua. Danh sách đường dẫn được ghi vào ~/.local/state/niri-auto-tool/unfinished.json với quyền 0600 và xóa khi thoát bình thường. Khôi phục không giữ bố cục trang, mật khẩu hay tiến độ xuất và không chạy lại tự động hóa.
+
+### v2.4
+
+PDF Studio có thể chọn trang nghi trắng hoặc trùng theo ảnh thu nhỏ. Kiểm tra lại trước khi xóa. Bật OCR tiếng Việt, Anh hoặc cả hai để xuất PDF tìm kiếm được. Tùy chọn này raster hóa trang, cần Poppler, Tesseract và gói ngôn ngữ tương ứng. Tắt OCR nếu cần giữ đồ họa vector.
+
+Media Studio hỗ trợ MP4 bằng CPU, Auto, NVENC, QSV và VA-API. Auto mã hóa thử một khung hình rồi dự phòng CPU khi GPU lỗi. Mục tiêu MiB là ước tính bitrate một lượt và có thể tạo tệp lớn hơn bản gốc. Chọn 0 để dùng mức chất lượng. GPU thật chưa được xác minh trên môi trường headless.

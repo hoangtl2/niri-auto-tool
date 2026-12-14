@@ -65,3 +65,23 @@ class UpgradeTests(unittest.TestCase):
         win.media.add_paths.assert_called_once_with([str(source)])
         reopened.close()
         self.assertFalse(session.path.exists())
+
+    def test_encoder_choice_and_target(self):
+        from unittest.mock import patch
+        from core.media_studio import choose_encoder, _transcode_command, MediaTranscodeOptions
+        with patch("core.media_studio._run_auxiliary", side_effect=OSError):
+            self.assertEqual(choose_encoder("auto"), "cpu")
+            with self.assertRaises(ValueError):
+                choose_encoder("nvenc")
+        for encoder in ("vaapi", "qsv", "nvenc"):
+            options = MediaTranscodeOptions(encoder=encoder, target_mib=10)
+            cmd = _transcode_command("input", "output", options,
+                                     dict(has_audio=False, duration_s=90), 10, 40)
+            self.assertIn("h264_" + encoder, cmd)
+            self.assertIn("-b:v", cmd)
+            self.assertNotIn("-crf", cmd)
+
+    def test_pdf_ocr_language_validation(self):
+        from core.pdf_studio import export_pages_to_pdf
+        with self.assertRaisesRegex(ValueError, "OCR language"):
+            export_pages_to_pdf([], "x.pdf", ocr_lang="bad")

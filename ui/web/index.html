@@ -327,6 +327,8 @@
       <div class="head sheetTitle">
         <h3 data-i18n="docPagesHeading">Trang tài liệu</h3>
         <span id="selection"></span>
+        <button id="selectDuplicates" data-i18n="selectDuplicates"></button>
+        <button id="selectBlanks" data-i18n="selectBlanks"></button>
         <button id="selectAll">Chọn tất cả</button>
       </div>
 
@@ -382,6 +384,10 @@
               <label id="splitSizeLabel" hidden><span data-i18n="splitSize">Số trang mỗi tệp</span><input id="splitSize" type="number" value="1" min="1" max="10000"></label>
             </fieldset>
             <label><input id="pdfPageNumbers" type="checkbox"><span data-i18n="pageNumbers">Đánh số trang (1 / N)</span></label>
+            <label><span data-i18n="pdfTextLayer"></span><select id="pdfOcr">
+              <option value="" data-i18n="ocrDisabled"></option><option value="vie+eng">VI + EN</option>
+              <option value="vie">VI</option><option value="eng">EN</option>
+            </select></label>
             <label><span data-i18n="watermarkLabel">Chữ chìm</span><input id="pdfWatermark" maxlength="64" data-i18n-ph="watermarkPh"></label>
             <label for="pdfPassword" data-i18n="pdfPasswordLabel">Mật khẩu PDF</label>
             <div class="actions pdf-password-row">
@@ -632,6 +638,13 @@
               <label><span data-i18n="mediaTrimEnd"></span><input id="mediaEnd" type="text" placeholder="0:00"></label>
             </div>
             <small class="muted" data-i18n="mediaTrimHint"></small>
+            <div class="actions">
+              <label><span data-i18n="mediaEncoder"></span><select id="mediaEncoder">
+                <option value="cpu">CPU · x264</option><option value="auto">Auto</option>
+                <option value="nvenc">NVIDIA NVENC</option><option value="qsv">Intel QSV</option>
+                <option value="vaapi">VA-API</option></select></label>
+              <label><span data-i18n="mediaTarget"></span><input id="mediaTarget" type="number" min="0" max="100000" value="0"></label>
+            </div>
             <label class="switch-row"><input id="mediaMute" type="checkbox" role="switch">
               <span data-i18n="mediaMute"></span></label>
           </div>

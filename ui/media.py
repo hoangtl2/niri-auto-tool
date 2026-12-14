@@ -173,6 +173,7 @@ class MediaStudioController:
                 return
             source = item["path"]
             options = MediaTranscodeOptions(
+                encoder=data.get("encoder", "cpu"), target_mib=data.get("target_mib", 0),
                 preset=cfg.media_preset, crf=cfg.media_crf, max_height=cfg.media_max_height,
                 audio_bitrate=cfg.audio_bitrate, start_time=data.get("start", ""),
                 end_time=data.get("end", ""), mute=data.get("mute", False),

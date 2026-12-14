@@ -10,7 +10,7 @@ import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextlib import ExitStack, closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
@@ -401,6 +401,9 @@ class MediaTranscodeOptions:
     mute: bool = False
     suffix: str = ""
 
+    encoder: str = "cpu"
+    target_mib: int = 0
+
     def validate(self) -> None:
         if not isinstance(self.preset, str) or self.preset not in MEDIA_PRESETS:
             raise ValueError(f"Unsupported media preset: {self.preset}")
@@ -413,14 +416,58 @@ class MediaTranscodeOptions:
             raise ValueError("Audio bitrate must be a number followed by k or M.")
         if not isinstance(self.mute, bool) or not isinstance(self.suffix, str):
             raise ValueError("Mute must be a boolean and suffix must be a string.")
+        if self.encoder not in ("cpu", "auto", "nvenc", "qsv", "vaapi"):
+            raise ValueError("Invalid H.264 encoder")
+        if type(self.target_mib) is not int or not 0 <= self.target_mib <= 100000:
+            raise ValueError("Invalid target size")
+        if self.preset != "mp4" and (self.target_mib or self.encoder != "cpu"):
+            raise ValueError("Hardware encoding and target size require MP4")
         start, end = parse_timecode(self.start_time), parse_timecode(self.end_time)
         if end is not None and end <= (start if start is not None else 0):
             raise ValueError("End time must be after the start time.")
 
 
+def _vaapi_device():
+    return str(next(iter(sorted(Path("/dev/dri").glob("renderD*"))), "/dev/dri/renderD128"))
+
+
+def choose_encoder(request, cancel_event=None):
+    if request == "cpu":
+        return request
+    for name in (("nvenc", "qsv", "vaapi") if request == "auto" else (request,)):
+        command = ["ffmpeg", "-v", "error", "-nostdin"]
+        if name == "vaapi":
+            command += ["-vaapi_device", _vaapi_device()]
+        command += ["-f", "lavfi", "-i", "color=size=320x240:rate=1", "-frames:v", "1"]
+        if name == "vaapi":
+            command += ["-vf", "format=nv12,hwupload"]
+        try:
+            _run_auxiliary(command + ["-c:v", "h264_" + name, "-f", "null", "-"], 5, cancel_event)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        return name
+    if request != "auto":
+        raise ValueError(f"{request.upper()} unavailable. Try CPU or Auto.")
+    return "cpu"
+
+
+def _video_rate(options, info, duration):
+    if not duration or duration <= 0:
+        raise ValueError("Unknown duration")
+    audio = 0
+    if info["has_audio"] and not options.mute:
+        audio = int(options.audio_bitrate[:-1]) * (1000 if options.audio_bitrate[-1].lower() == "m" else 1)
+    rate = int(options.target_mib * 8388.608 * .96 / duration) - audio
+    if rate < 64:
+        raise ValueError("Target size too small")
+    return f"{min(rate, 100000)}k"
+
+
 def _transcode_command(source, target, options, info, start, end):
     command = ["ffmpeg", "-progress", "pipe:1", "-nostats", "-hide_banner",
                "-loglevel", "error", "-nostdin"]
+    if options.encoder == "vaapi":
+        command += ["-vaapi_device", _vaapi_device()]
     if start is not None:
         # Input seeking decodes and discards the frames before the requested time.
         command += ["-ss", f"{start:.6f}"]
@@ -430,9 +477,19 @@ def _transcode_command(source, target, options, info, start, end):
 
     preset = options.preset
     if preset in {"mp4", "webm"}:
-        command += ["-map", "0:V:0", "-crf", str(options.crf)]
+        command += ["-map", "0:V:0"]
+        if options.target_mib:
+            duration = info["duration_s"]
+            last = min(end, duration) if end and duration else end or duration
+            command += ["-b:v", _video_rate(options, info, last - (start or 0) if last else None)]
+        else:
+            flag = {"nvenc": "-cq", "qsv": "-global_quality", "vaapi": "-qp"}.get(options.encoder, "-crf")
+            command += [flag, str(options.crf)]
         if preset == "mp4":
-            command += ["-c:v", "libx264", "-pix_fmt", "yuv420p"]
+            codec = "libx264" if options.encoder == "cpu" else "h264_" + options.encoder
+            command += ["-c:v", codec]
+            if options.encoder != "vaapi":
+                command += ["-pix_fmt", "nv12" if options.encoder == "qsv" else "yuv420p"]
         else:
             command += ["-c:v", "libvpx-vp9", "-b:v", "0", "-row-mt", "1"]
         if options.max_height or preset == "mp4":
@@ -442,7 +499,8 @@ def _transcode_command(source, target, options, info, start, end):
                 height = f"trunc({height}/2)*2"
             else:
                 width = "max(1,trunc(iw*oh/ih))"
-            command += ["-vf", f"scale=w='{width}':h='{height}'"]
+            upload = ",format=nv12,hwupload" if options.encoder == "vaapi" else ""
+            command += ["-vf", f"scale=w='{width}':h='{height}'{upload}"]
     else:
         command += ["-vn"]
 
@@ -571,8 +629,18 @@ def transcode_media(src_path: str | Path, output_dir: str | Path, options: Media
     root.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=root) as tmp:
         encoded = Path(tmp) / f"encoded.{options.preset}"
-        command = _transcode_command(source, encoded, options, info, start, end)
-        _run_transcode(command, expected_duration, emit, cancel_event, on_process)
+        encoder = choose_encoder(options.encoder, cancel_event)
+        while True:
+            chosen = replace(options, encoder=encoder)
+            command = _transcode_command(source, encoded, chosen, info, start, end)
+            try:
+                _run_transcode(command, expected_duration, emit, cancel_event, on_process)
+                break
+            except ValueError:
+                if options.encoder != "auto" or encoder == "cpu":
+                    raise
+                encoded.unlink(missing_ok=True)
+                encoder = "cpu"
         _check_cancelled(cancel_event)
         output_info = probe_media_info(encoded, cancel_event=cancel_event)
         if video_preset and not output_info["has_video"]:
@@ -589,7 +657,7 @@ def transcode_media(src_path: str | Path, output_dir: str | Path, options: Media
     if emit is not None:
         emit(1000, 1000)
     return dict(source=str(source), output=str(candidate), name=candidate.name,
-                preset=options.preset, duration_s=output_info["duration_s"],
+                preset=options.preset, encoder=encoder, duration_s=output_info["duration_s"],
                 width=output_info["width"], height=output_info["height"],
                 has_audio=output_info["has_audio"],
                 **_savings(info["size_bytes"], output_info["size_bytes"]))

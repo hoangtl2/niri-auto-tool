@@ -83,7 +83,7 @@ function createStudio(send, navigate) {
     setText(byId("selection"), selected ? I18N.t("exportSelected", {n: selected}) : I18N.t("exportAll"));
     setText(byId("selectAll"), I18N.t(selected ? "deselectAll" : "selectAll"));
     setHidden(byId("dropPages"), !!pages.length);
-    for (const id of ["selectAll", "clearPages", "makePdf", "makeImages"])
+    for (const id of ["selectDuplicates", "selectBlanks", "selectAll", "clearPages", "makePdf", "makeImages"])
       setDisabled(byId(id), busy || !pages.length);
     for (const id of ["pickPages", "dropPages", "addBlankPage"]) setDisabled(byId(id), busy);
     for (const el of [grid, byId("exportSettings")]) {
@@ -896,6 +896,16 @@ function createStudio(send, navigate) {
     const select = !pages.some(p => p.selected);
     selectPages(() => select);
   };
+  byId("selectBlanks").onclick = () => selectPages(p => !!p.blank_hint);
+  byId("selectDuplicates").onclick = () => {
+    const seen = new Set();
+    selectPages(p => {
+      const key = (p.fingerprint || p.id) + ":" + p.rotation;
+      const dupe = seen.has(key);
+      seen.add(key);
+      return dupe;
+    });
+  };
   byId("selectOdd").onclick = () => selectPages((_, i) => i % 2 === 0);
   byId("selectEven").onclick = () => selectPages((_, i) => i % 2 === 1);
   byId("invertPages").onclick = () => selectPages(p => !p.selected);
@@ -950,6 +960,7 @@ function createStudio(send, navigate) {
       payload.split_every = options.split === "every"
         ? Math.min(10000, Math.max(1, parseInt(byId("splitSize").value, 10) || 1)) : 0;
       payload.page_numbers = byId("pdfPageNumbers").checked;
+      if (byId("pdfOcr").value) payload.ocr_lang = byId("pdfOcr").value;
       payload.watermark = byId("pdfWatermark").value;
       payload.password = pdfPassword.value;
     }

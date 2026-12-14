@@ -91,7 +91,7 @@ function createMediaStudio(send, navigate, isVisible) {
     byId("mediaSavings").hidden = !items.length;
     if (items.length) byId("mediaSavings").textContent = savings(result.saved_pct);
     byId("mediaOutputs").replaceChildren(...items.map(item => row(item, [
-      `${size(item.before_bytes)} → ${size(item.after_bytes)}`, savings(item.saved_pct),
+      `${size(item.before_bytes)} → ${size(item.after_bytes)}`, savings(item.saved_pct), item.encoder?.toUpperCase(),
     ])));
     const errors = result?.errors || [];
     const list = byId("mediaFailures");
@@ -122,6 +122,7 @@ function createMediaStudio(send, navigate, isVisible) {
       if (["media_crf", "media_max_height"].includes(input.dataset.mediaSetting)) input.disabled = !video;
     }
     byId("mediaMute").disabled = !video;
+    byId("mediaEncoder").disabled = byId("mediaTarget").disabled = preset !== "mp4" || busy;
   }
 
   function queueSignature(items) {
@@ -196,6 +197,9 @@ function createMediaStudio(send, navigate, isVisible) {
     if ([...panel.querySelectorAll("[data-media-setting]")].some(input => !input.reportValidity())) return;
     send("media_run", mode === "images" ? {mode} : {
       mode, id: source.value, start: byId("mediaStart").value, end: byId("mediaEnd").value,
+      ...(!byId("mediaEncoder").disabled && byId("mediaEncoder").value ? {
+        encoder: byId("mediaEncoder").value, target_mib: Number(byId("mediaTarget").value || 0)
+      } : {}),
       mute: !byId("mediaMute").disabled && byId("mediaMute").checked,
     });
   };

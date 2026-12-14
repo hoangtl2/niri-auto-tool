@@ -195,7 +195,8 @@ class Studio:
     @staticmethod
     def page_payload(page):
         return dict(id=page.id, kind=page.kind, source_page=page.source_page,
-                    rotation=page.rotation, label=page.label, thumb_data_url=page.thumb_data_url)
+                    rotation=page.rotation, label=page.label, thumb_data_url=page.thumb_data_url,
+                    fingerprint=page.fingerprint, blank_hint=page.blank_hint or page.kind == "blank")
 
     def restore_payload(self):
         if self.layout or self._layout_synced:
@@ -412,7 +413,8 @@ class Studio:
                     self.start("pdf", pages, str(directory / name), data["fit"], data["compress"],
                                split_every=data.get("split_every", 0), page_numbers=bool(data.get("page_numbers", False)),
                                watermark=str(data.get("watermark", "")), scan_filter=scan_filter,
-                               user_password=str(data.get("password", "")), nup=nup)
+                               user_password=str(data.get("password", "")), nup=nup,
+                               ocr_lang=data.get("ocr_lang", ""))
                 else:
                     self.start("images", pages, str(directory), data["format"], data["dpi"],
                                scan_filter=scan_filter)
