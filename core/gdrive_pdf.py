@@ -34,6 +34,14 @@ GDRIVE_QUEUE_SEPARATOR = re.compile(r"[,\s]+")
 INVALID_DRIVE_LINK = "Liên kết hoặc ID Google Drive không hợp lệ."
 
 PAGE = ".ndfHFb-c4YZDc-cYSp0e-DARUcf"
+PROBE_END = """nodes => {
+    const last = nodes[nodes.length - 1];
+    if (!last) return 0;
+    last.scrollIntoView({block: 'end', behavior: 'instant'});
+    const container = last.closest('[data-page-count]');
+    return Math.max(0, Number(last.getAttribute('aria-setsize')) || 0,
+                    Number(container?.getAttribute('data-page-count')) || 0);
+}"""
 EXTRACT = """([selector, index]) => {
     const image = document.querySelectorAll(selector)[index]?.querySelector('img');
     if (!image?.complete || !image.naturalWidth || !image.naturalHeight) return null;
@@ -259,6 +267,25 @@ class GDriveDownloadWorker:
         self.emit("stage", "Đang ghép file PDF…")
         return self._save(parts, workdir, target)
 
+    async def _discover_pages(self, pages):
+        """Drive can append batches only after the current last page is visible."""
+        asyncio = _asyncio()
+        total = await pages.count()
+        stable = expected = 0
+        for _ in range(240):
+            self._check()
+            expected = max(expected, await pages.evaluate_all(PROBE_END))
+            await asyncio.sleep(.25)
+            self._check()
+            count = await pages.count()
+            if count < total:
+                raise ValueError("Danh sách trang đã thay đổi. Hãy tải lại tài liệu.")
+            stable = stable + 1 if count == total else 0
+            total = count
+            if total and total >= expected and stable >= (16 if total == 1 else 8):
+                return total
+        raise ValueError(f"Chưa tải đủ danh sách trang ({total}/{expected or '?'}). Hãy thử lại.")
+
     async def _read_pages(self, browser, file_id, cfg, image, workdir, filename,
                           page_range: str = "", max_page_retries: int = 3, *, queue=None):
         page = await browser.new_page(viewport={"width": 1920, "height": 1080},
@@ -274,17 +301,9 @@ class GDriveDownloadWorker:
                 await pages.first.wait_for(state="attached", timeout=15000)
             except Exception as exc:
                 raise ValueError("Không tìm thấy trang. Tài liệu có thể yêu cầu đăng nhập Google.") from exc
-            # Drive inserts its page containers in batches after the viewer appears.
-            total = await pages.count()
+            self.emit("stage", "Đang kiểm tra số trang…")
             asyncio = _asyncio()
-            for _ in range(10):
-                await asyncio.sleep(.25)
-                count = await pages.count()
-                if count == total:
-                    break
-                total = count
-            if not total:
-                raise ValueError("Tài liệu trống hoặc yêu cầu đăng nhập Google.")
+            total = await self._discover_pages(pages)
             selected_indices = parse_page_range(page_range, total)
             title = (await page.title()).removesuffix(" - Google Drive").strip()
             name = sanitize_pdf_filename(filename.strip() or title)
@@ -324,6 +343,14 @@ class GDriveDownloadWorker:
                     rgb.save(part, format="PDF", resolution=150.0, quality=92)
                 del data
                 parts.append(part)
+                # More pages may arrive while waiting for the last image.
+                if pos == len(selected_indices) and await pages.count() != total:
+                    total = await self._discover_pages(pages)
+                    updated = parse_page_range(page_range, total)
+                    if updated[:pos] != selected_indices:
+                        raise ValueError("Danh sách trang đã thay đổi. Hãy tải lại tài liệu.")
+                    selected_indices.extend(updated[pos:])
+                    progress["total_pages"] = len(selected_indices)
                 self.emit("progress", dict(current_page=pos, **progress))
             return name, parts
         finally:
