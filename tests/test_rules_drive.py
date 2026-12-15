@@ -463,6 +463,7 @@ class DriveTests(unittest.TestCase):
         pages.first.wait_for = AsyncMock()
         pages.nth.return_value.scroll_into_view_if_needed = AsyncMock()
         pages.count = AsyncMock(return_value=2)
+        pages.evaluate_all = AsyncMock(return_value=0)
         self.page.locator = Mock(return_value=pages)
         self.factory = factory
         self.enterContext(patch.object(drive, "dependencies", return_value=(factory, Image)))
@@ -498,6 +499,27 @@ class DriveTests(unittest.TestCase):
         self.assertEqual(event, "complete", result)
         self.assertEqual(result["name"], "Bài học (1).pdf")
         self.assertEqual((self.folder / "Bài học.pdf").read_bytes(), b"keep")
+
+    def test_late_page_batches_and_final_image_growth(self):
+        pages = self.page.locator.return_value
+        counts = iter([1] * 6 + [2] * 9)
+        pages.count.side_effect = lambda: next(counts, 4)
+        with patch.object(drive.asyncio, "sleep", new_callable=AsyncMock):
+            self.worker._run("mock", self.cfg, "late")
+        event, result = self.events[-1]
+        self.assertEqual(event, "complete", result)
+        self.assertEqual(result["pages"], 4)
+        self.assertEqual(self.page.evaluate.await_args_list,
+                         [call(drive.EXTRACT, [drive.PAGE, i]) for i in range(4)])
+        self.assertRegex(subprocess.check_output(["pdfinfo", result["path"]], text=True), r"Pages:\s+4\b")
+
+    def test_missing_advertised_pages_never_publish(self):
+        pages = self.page.locator.return_value
+        pages.evaluate_all.return_value = 5
+        with patch.object(drive.asyncio, "sleep", new_callable=AsyncMock):
+            self.worker._run("mock", self.cfg, "missing")
+        self.assertEqual(self.events[-1][0], "error")
+        self.assertFalse(list(self.folder.iterdir()))
 
     def test_chunked_merge(self):
         self.page.locator.return_value.count.return_value = 5
@@ -568,7 +590,7 @@ class DriveTests(unittest.TestCase):
             self.worker._run("mock", self.cfg, "", page_range="1")
 
         self.assertEqual(scroll.await_count, 3)
-        self.assertEqual(sleep.await_args_list, [call(.25), call(.5), call(1)])
+        self.assertEqual(sleep.await_args_list, [call(.25)] * 8 + [call(.5), call(1)])
         self.assertEqual(sum("thử lại" in v for k, v in self.events if k == "stage"), 2)
         self.assertEqual(self.events[-1][0], "complete")
         self.assertEqual(self.events[-1][1]["pages"], 1)
@@ -578,7 +600,7 @@ class DriveTests(unittest.TestCase):
         with patch.object(drive.asyncio, "sleep", new_callable=AsyncMock) as sleep:
             self.worker._run("mock", self.cfg, "")
         self.page.evaluate.assert_awaited_once()
-        sleep.assert_awaited_once_with(.25)
+        self.assertEqual(sleep.await_args_list, [call(.25)] * 8)
         self.assertEqual(self.events[-1], ("cancelled", None))
         self.assertFalse(list(self.folder.iterdir()))
 
