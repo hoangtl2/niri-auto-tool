@@ -1107,3 +1107,98 @@ class ClipboardActionsTests(unittest.TestCase):
         self.assertFalse(controller._dialogs.is_cancelled())
         controller.stop()
         self.assertTrue(controller._dialogs.is_cancelled())
+
+
+class MobilePageRegressionTests(unittest.TestCase):
+    def test_mobile_html_avoids_display_none_file_input_blur_and_gate_flicker(self):
+        import re
+        import shutil
+        import subprocess
+
+        page = drop._render_mobile_html("en", "192.168.1.5")
+        self.assertNotIn("\x00", page)
+        self.assertNotIn("\x1f", page)
+        self.assertNotIn("backdrop-filter", page)
+        self.assertNotIn("input[type=file] { display: none; }", page)
+        self.assertIn('<label id="pickBtn" class="btn primary" for="fileInput">', page)
+        self.assertIn("function uploadChunk(", page)
+        self.assertIn("getShaWorker()", page)
+        self.assertIn("scheduleConnect(0, true)", page)
+        self.assertNotIn('showGate("checkingAccess")', page)
+
+        script = re.search(r"<script>(.*?)</script>", page, re.S).group(1)
+        if shutil.which("node"):
+            sha_part = script[script.index("const SHA_K ="):script.index("let batch = null;")]
+            check = sha_part + """
+const cryptoMod = require("crypto");
+const vm = require("vm");
+(async () => {
+  for (const len of [0, 1, 55, 56, 63, 64, 65, 119, 120, 128, 131073]) {
+    const buf = cryptoMod.randomBytes(len);
+    const got = await sha256Main(new Uint8Array(buf));
+    const exp = cryptoMod.createHash("sha256").update(buf).digest("hex");
+    if (got !== exp) throw new Error("sha256Main mismatch len=" + len);
+  }
+  const workerCode = "const K=new Int32Array(" + JSON.stringify(SHA_K) + ");" +
+    sha256Block.toString() + ";" + sha256Tail.toString() + ";" +
+    "self.onmessage=e=>{const b=new Uint8Array(e.data.buf),w=new Int32Array(64)," +
+    "st=new Int32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19])," +
+    "full=b.length&~63;for(let i=0;i<full;i+=64)sha256Block(b,i,w,st,K);" +
+    "self.postMessage({id:e.data.id,hex:sha256Tail(b,full,st,w,K)});};";
+  let posted = null;
+  const sandbox = { Int32Array, Uint8Array, self: { postMessage: m => { posted = m; } } };
+  vm.runInNewContext(workerCode, sandbox);
+  for (const len of [0, 55, 56, 64, 128, 65537]) {
+    const buf = cryptoMod.randomBytes(len);
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    sandbox.self.onmessage({ data: { id: 3, buf: ab } });
+    const exp = cryptoMod.createHash("sha256").update(buf).digest("hex");
+    if (!posted || posted.id !== 3 || posted.hex !== exp) throw new Error("worker mismatch len=" + len);
+  }
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+            with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as tmp:
+                tmp.write(script)
+                tmp.flush()
+                subprocess.run(["node", "--check", tmp.name], check=True)
+            subprocess.run(["node", "-e", check], check=True)
+
+    def test_chunked_upload_with_pin_enabled(self):
+        import hashlib
+        from http.cookiejar import CookieJar
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        server = drop.LocalDropServer(save_dir=root, require_pin=True)
+        self.addCleanup(server.stop)
+        snap = server.start(bind_host="127.0.0.1", port=0)
+        base = f"http://127.0.0.1:{snap['port']}"
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+        opener.open(snap["url"], timeout=2).close()
+        pin_req = urllib.request.Request(
+            base + "/api/pin",
+            data=json.dumps({"pin": snap["pin_code"]}).encode("utf-8"),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        opener.open(pin_req, timeout=2).close()
+
+        part1, part2 = b"A" * 4096, b"B" * 2048
+        total = len(part1) + len(part2)
+        uid = "0123456789abcdef0123456789abcdef"
+        for offset, chunk in ((0, part1), (len(part1), part2)):
+            req = urllib.request.Request(
+                base + "/api/chunk",
+                data=chunk,
+                method="POST",
+                headers={
+                    "X-Upload-Id": uid,
+                    "X-Offset": str(offset),
+                    "X-Size": str(total),
+                    "X-SHA256": hashlib.sha256(chunk).hexdigest(),
+                    "X-File-Name": urllib.parse.quote("camera.jpg"),
+                    "Content-Length": str(len(chunk)),
+                },
+            )
+            with opener.open(req, timeout=2) as resp:
+                self.assertEqual(json.load(resp), {"offset": offset + len(chunk)})
+        self.assertEqual((root / "camera.jpg").read_bytes(), part1 + part2)

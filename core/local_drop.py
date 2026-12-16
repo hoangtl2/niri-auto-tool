@@ -313,7 +313,7 @@ def _render_mobile_html(lang: str, host_label: str, reason: str | None = None) -
   :root {{
     color-scheme: dark;
     --bg: #0c1118;
-    --panel: rgba(255,255,255,0.065);
+    --panel: rgba(20,28,39,0.92);
     --border: rgba(255,255,255,0.14);
     --text: #eef3f9;
     --muted: #9cb0c7;
@@ -335,7 +335,6 @@ def _render_mobile_html(lang: str, host_label: str, reason: str | None = None) -
   .card {{
     background: var(--panel); border: 1px solid var(--border);
     border-radius: 18px; padding: 16px;
-    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
   }}
   h1 {{ margin: 0 0 4px; font-size: 20px; letter-spacing: -0.02em; }}
   h2 {{ margin: 0 0 10px; font-size: 15px; }}
@@ -349,7 +348,11 @@ def _render_mobile_html(lang: str, host_label: str, reason: str | None = None) -
   }}
   .btn.primary {{ width: 100%; margin-top: 12px; background: var(--accent); color: var(--accent-fg); border-color: transparent; }}
   .btn.sm {{ min-height: 36px; padding: 6px 13px; font-size: 13px; }}
-  input[type=file] {{ display: none; }}
+  .file-input {{
+    position: fixed; top: -9999px; left: -9999px;
+    width: 1px; height: 1px; opacity: 0; pointer-events: none;
+  }}
+  #fileInput:focus-visible + #pickBtn {{ outline: 2px solid var(--accent); outline-offset: 2px; }}
   textarea {{
     width: 100%; min-height: 74px; border-radius: 12px; padding: 11px;
     border: 1px solid var(--border); background: rgba(0,0,0,0.28);
@@ -420,8 +423,8 @@ def _render_mobile_html(lang: str, host_label: str, reason: str | None = None) -
   <section class="card">
     <h2>{html.escape(copy["sendTitle"])}</h2>
     <p class="muted">{html.escape(copy["sendHint"])}</p>
-    <input id="fileInput" type="file" multiple>
-    <button id="pickBtn" class="btn primary" type="button">{html.escape(copy["pickBtn"])}</button>
+    <input id="fileInput" class="file-input" type="file" multiple>
+    <label id="pickBtn" class="btn primary" for="fileInput">{html.escape(copy["pickBtn"])}</label>
     <div id="progWrap" class="progress-wrap" hidden>
       <div class="sub" id="progLabel"></div>
       <div class="track" id="uploadMeter" role="progressbar" aria-labelledby="progLabel" aria-valuenow="0"><div class="bar" id="progBar"></div></div>
@@ -502,41 +505,134 @@ function fallbackCopy(text) {{
 }}
 
 // SubtleCrypto is usually unavailable on HTTP LAN origins.
+const SHA_K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+const SHA_K_INT = new Int32Array(SHA_K);
+function sha256Block(src, off, w, st, k) {{
+  for (let j = 0; j < 16; j++) {{
+    const p = off + (j << 2);
+    w[j] = (src[p] << 24) | (src[p + 1] << 16) | (src[p + 2] << 8) | src[p + 3];
+  }}
+  for (let j = 16; j < 64; j++) {{
+    const x = w[j - 15], y = w[j - 2];
+    const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+    const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+    w[j] = (w[j - 16] + s0 + w[j - 7] + s1) | 0;
+  }}
+  let a = st[0], b = st[1], c = st[2], d = st[3], e = st[4], f = st[5], g = st[6], z = st[7];
+  for (let j = 0; j < 64; j++) {{
+    const s1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+    const t1 = (z + s1 + ((e & f) ^ (~e & g)) + k[j] + w[j]) | 0;
+    const s0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+    const t2 = (s0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+    z = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+  }}
+  st[0] = (st[0] + a) | 0; st[1] = (st[1] + b) | 0; st[2] = (st[2] + c) | 0; st[3] = (st[3] + d) | 0;
+  st[4] = (st[4] + e) | 0; st[5] = (st[5] + f) | 0; st[6] = (st[6] + g) | 0; st[7] = (st[7] + z) | 0;
+}}
+function sha256Tail(bytes, full, st, w, k) {{
+  const n = bytes.length, rem = n - full, tailLen = rem < 56 ? 64 : 128;
+  const tail = new Uint8Array(tailLen);
+  if (rem) tail.set(bytes.subarray(full));
+  tail[rem] = 0x80;
+  const lo = (n << 3) >>> 0, hi = (n >>> 29) >>> 0;
+  tail[tailLen - 8] = hi >>> 24; tail[tailLen - 7] = hi >>> 16; tail[tailLen - 6] = hi >>> 8; tail[tailLen - 5] = hi;
+  tail[tailLen - 4] = lo >>> 24; tail[tailLen - 3] = lo >>> 16; tail[tailLen - 2] = lo >>> 8; tail[tailLen - 1] = lo;
+  sha256Block(tail, 0, w, st, k);
+  if (tailLen === 128) sha256Block(tail, 64, w, st, k);
+  let out = "";
+  for (let j = 0; j < 8; j++) out += (st[j] >>> 0).toString(16).padStart(8, "0");
+  return out;
+}}
+async function sha256Main(bytes) {{
+  const st = new Int32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+  const w = new Int32Array(64), full = bytes.length & ~63;
+  for (let i = 0; i < full; i += 64) {{
+    if (i && (i & 131071) === 0) await new Promise(resolve => setTimeout(resolve, 0));
+    sha256Block(bytes, i, w, st, SHA_K_INT);
+  }}
+  return sha256Tail(bytes, full, st, w, SHA_K_INT);
+}}
+let shaWorker = null, shaWorkerFailed = false, shaSeq = 0;
+const shaPending = new Map();
+function getShaWorker() {{
+  if (shaWorkerFailed || typeof Worker === "undefined" || typeof URL === "undefined") return null;
+  if (shaWorker) return shaWorker;
+  try {{
+    const code = "const K=new Int32Array(" + JSON.stringify(SHA_K) + ");" +
+      sha256Block.toString() + ";" + sha256Tail.toString() + ";" +
+      "self.onmessage=e=>{{const b=new Uint8Array(e.data.buf),w=new Int32Array(64)," +
+      "st=new Int32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19])," +
+      "full=b.length&~63;for(let i=0;i<full;i+=64)sha256Block(b,i,w,st,K);" +
+      "self.postMessage({{id:e.data.id,hex:sha256Tail(b,full,st,w,K)}});}};";
+    const url = URL.createObjectURL(new Blob([code], {{type: "text/javascript"}}));
+    shaWorker = new Worker(url);
+    URL.revokeObjectURL(url);
+    shaWorker.onmessage = e => {{
+      const resolve = shaPending.get(e.data.id);
+      if (resolve) {{ shaPending.delete(e.data.id); resolve(e.data.hex); }}
+    }};
+    shaWorker.onerror = () => {{
+      shaWorkerFailed = true;
+      const old = shaWorker;
+      shaWorker = null;
+      try {{ old?.terminate(); }} catch {{}}
+      for (const [, resolve] of shaPending) resolve(null);
+      shaPending.clear();
+    }};
+    return shaWorker;
+  }} catch {{
+    shaWorkerFailed = true;
+    return null;
+  }}
+}}
 async function checksum(blob) {{
   const input = await blob.arrayBuffer();
-  const hex = bytes => [...bytes].map(x => x.toString(16).padStart(2, "0")).join("");
-  if (crypto.subtle) return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", input)));
-  const size = input.byteLength;
-  const padded = new Uint8Array(Math.ceil((size + 9) / 64) * 64);
-  padded.set(new Uint8Array(input));
-  padded[size] = 128;
-  const view = new DataView(padded.buffer);
-  view.setUint32(padded.length - 4, size * 8);
-  const k = new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0xfc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x6ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
-  const h = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
-                             0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
-  const w = new Uint32Array(64);
-  const rot = (x,n) => (x >>> n) | (x << (32-n));
-  for (let i=0; i<padded.length; i+=64) {{
-    if (i && i % 524288 === 0) await new Promise(resolve => setTimeout(resolve, 0));
-    for (let j=0; j<16; j++) w[j] = view.getUint32(i+4*j);
-    for (let j=16; j<64; j++) {{
-      const x = w[j-15], y = w[j-2];
-      w[j] = w[j-16] + (rot(x,7)^rot(x,18)^(x>>>3)) + w[j-7] + (rot(y,17)^rot(y,19)^(y>>>10));
-    }}
-    let [a,b,c,d,e,f,g,z] = h;
-    for (let j=0; j<64; j++) {{
-      const t = z + (rot(e,6)^rot(e,11)^rot(e,25)) + ((e&f)^(~e&g)) + k[j] + w[j];
-      const u = (rot(a,2)^rot(a,13)^rot(a,22)) + ((a&b)^(a&c)^(b&c));
-      z=g; g=f; f=e; e=(d+t)|0; d=c; c=b; b=a; a=(t+u)|0;
-    }}
-    h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=z;
+  if (crypto.subtle) {{
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", input));
+    return [...digest].map(x => x.toString(16).padStart(2, "0")).join("");
   }}
-  for (let j=0; j<8; j++) view.setUint32(j*4,h[j]);
-  return hex(padded.subarray(0,32));
+  const worker = getShaWorker();
+  if (worker) {{
+    const hex = await new Promise(resolve => {{
+      const id = ++shaSeq;
+      shaPending.set(id, resolve);
+      try {{
+        worker.postMessage({{id, buf: input}}, [input]);
+      }} catch {{
+        shaPending.delete(id);
+        resolve(null);
+      }}
+    }});
+    if (hex) return hex;
+    return sha256Main(new Uint8Array(await blob.arrayBuffer()));
+  }}
+  return sha256Main(new Uint8Array(input));
 }}
 
 let batch = null;
+function uploadChunk(data, headers, onProgress, onHandle) {{
+  return new Promise((resolve, reject) => {{
+    const xhr = new XMLHttpRequest();
+    onHandle(xhr);
+    xhr.open("POST", "/api/chunk");
+    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, String(v));
+    xhr.upload.onprogress = e => {{
+      if (e.lengthComputable) onProgress(e.loaded);
+    }};
+    xhr.onload = () => {{
+      if (xhr.status >= 200 && xhr.status < 300) {{
+        try {{ resolve(JSON.parse(xhr.responseText)); }} catch {{ reject(new Error(T.uploadErr)); }}
+      }} else {{
+        const err = new Error(T.uploadErr);
+        err.status = xhr.status;
+        reject(err);
+      }}
+    }};
+    xhr.onerror = () => reject(new Error(T.uploadErr));
+    xhr.onabort = () => reject(new DOMException("Canceled", "AbortError"));
+    xhr.send(data);
+  }});
+}}
 async function uploadParts(file, idx, count) {{
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,"0")).join("");
   const token = batch;
@@ -546,6 +642,16 @@ async function uploadParts(file, idx, count) {{
   pause.hidden = false;
   pause.textContent = T.pause;
   let resume = null;
+  function renderChunkProgress(sent) {{
+    const clamped = Math.min(file.size, sent);
+    const elapsed = performance.now() - start;
+    const speed = clamped * 1000 / Math.max(1, elapsed);
+    const left = speed > 0 ? Math.ceil((file.size - clamped) / speed) : 0;
+    uploadProgress(Math.floor(100 * clamped / file.size));
+    $("progLabel").textContent = T.uploading+" ("+(idx+1)+"/"+count+"): "+file.name+
+      " · "+fmtSize(clamped)+" / "+fmtSize(file.size)+" · "+fmtSize(speed)+"/s"+
+      (elapsed >= 1000 && speed > 0 && left > 0 ? " · "+T.remaining+" "+Math.floor(left/60)+":"+String(left%60).padStart(2,"0") : "");
+  }}
   function toggle() {{
     if (token.paused && !resume) {{ token.paused = false; pause.textContent = T.pause; return; }}
     if (resume) {{
@@ -556,12 +662,12 @@ async function uploadParts(file, idx, count) {{
     }} else {{
       token.paused = true;
       pause.textContent = T.resume;
-      token.controller?.abort();
+      token.xhr?.abort();
     }}
   }}
   pause.onclick = toggle;
   token.cancel = () => {{
-    token.controller?.abort();
+    token.xhr?.abort();
     if (resume) toggle();
   }};
   try {{
@@ -574,20 +680,23 @@ async function uploadParts(file, idx, count) {{
       const data = file.slice(offset, offset + 4194304);
       const hash = await checksum(data);
       if (token.canceled || token.paused) continue;
-      token.controller = new AbortController();
       try {{
-        const res = await fetch("/api/chunk", {{method:"POST", body:data, signal:token.controller.signal,
-          headers:{{"X-Upload-Id":id,"X-Offset":offset,"X-Size":file.size,"X-SHA256":hash,
-                   "X-File-Name":encodeURIComponent(file.name)}}}});
-        if (!res.ok) throw new Error(T.uploadErr);
-        offset = (await res.json()).offset;
-        const speed = offset * 1000 / Math.max(1, performance.now()-start);
-        const left = Math.ceil((file.size-offset)/speed);
-        uploadProgress(Math.floor(100*offset/file.size));
-        $("progLabel").textContent = T.uploading+" ("+(idx+1)+"/"+count+"): "+file.name+
-          " · "+fmtSize(offset)+" / "+fmtSize(file.size)+" · "+fmtSize(speed)+"/s"+
-          (speed && left ? " · "+T.remaining+" "+Math.floor(left/60)+":"+String(left%60).padStart(2,"0") : "");
+        const reply = await uploadChunk(
+          data,
+          {{"X-Upload-Id":id,"X-Offset":offset,"X-Size":file.size,"X-SHA256":hash,
+            "X-File-Name":encodeURIComponent(file.name)}},
+          loaded => {{ if (!token.canceled && !token.paused) renderChunkProgress(offset + loaded); }},
+          xhr => {{ token.xhr = xhr; }},
+        );
+        token.xhr = null;
+        offset = reply.offset;
+        renderChunkProgress(offset);
       }} catch (error) {{
+        token.xhr = null;
+        if (error?.status === 403) {{
+          scheduleConnect(0);
+          throw error;
+        }}
         if (!token.canceled) {{
           token.paused = true;
           pause.textContent = T.resume;
@@ -596,6 +705,7 @@ async function uploadParts(file, idx, count) {{
       }}
     }}
   }} finally {{
+    token.xhr = null;
     pause.hidden = true;
     token.cancel = null;
     if (token.canceled) fetch("/api/chunk",{{method:"POST",headers:{{"X-Upload-Id":id,"X-Cancel":"1"}}}}).catch(()=>{{}});
@@ -626,14 +736,19 @@ function uploadOne(file, idx, total) {{
       uploadProgress(pct);
       $("progLabel").textContent = `${{T.uploading}} (${{idx + 1}}/${{total}}): ${{file.name}} · ${{pct}}% · ${{fmtSize(speed)}}/s${{eta}}`;
     }};
-    xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject();
+    xhr.onload = () => {{
+      if (xhr.status >= 200 && xhr.status < 300) resolve();
+      else {{
+        if (xhr.status === 403) scheduleConnect(0);
+        reject();
+      }}
+    }};
     xhr.onerror = () => reject();
     xhr.onabort = () => reject(new DOMException("Canceled", "AbortError"));
     xhr.send(file);
   }});
 }}
 
-$("pickBtn").onclick = () => $("fileInput").click();
 $("cancelUpload").onclick = () => {{
   if (!batch) return;
   batch.canceled = true;
@@ -644,6 +759,7 @@ $("fileInput").onchange = async () => {{
   const files = [...$("fileInput").files];
   if (batch || !files.length) return;
   batch = {{canceled:false}};
+  $("fileInput").disabled = true;
   $("pickBtn").hidden = true;
   $("progWrap").hidden = false;
   $("uploadMsg").textContent = "";
@@ -667,6 +783,7 @@ $("fileInput").onchange = async () => {{
     batch = null;
     activeUpload = null;
     $("progWrap").hidden = true;
+    $("fileInput").disabled = false;
     $("pickBtn").hidden = false;
     $("fileInput").value = "";
   }}
@@ -736,6 +853,7 @@ $("clipSendBtn").onclick = async () => {{
   }}
 }};
 
+let lastSharedSig = null, lastNotesSig = null;
 function applyState(data) {{
     const clip = data.clipboard;
     syncedClipboard = clip?.text || "";
@@ -749,85 +867,95 @@ function applyState(data) {{
       ? syncedClipboard.slice(0, 360) + "…" : syncedClipboard || T.clipEmpty;
     $("clipCopyBtn").disabled = !syncedClipboard;
 
-    $("downloadAll").hidden = data.shared.length < 2;
-    const sharedBox = $("sharedList");
-    sharedBox.replaceChildren();
-    if (!data.shared.length) {{
-      const p = document.createElement("p");
-      p.className = "muted";
-      p.textContent = T.emptyShared;
-      sharedBox.appendChild(p);
-    }} else {{
-      for (const f of data.shared) {{
-        const row = document.createElement("div");
-        row.className = "row";
-        if (f.has_preview) {{
-          const thumb = document.createElement("img");
-          thumb.className = "thumb";
-          thumb.loading = "lazy";
-          thumb.decoding = "async";
-          thumb.alt = "";
-          thumb.src = "/api/thumb/shared/" + encodeURIComponent(f.id);
-          row.append(thumb);
+    const shared = data.shared || [];
+    $("downloadAll").hidden = shared.length < 2;
+    const sharedSig = shared.map(f => `${{f.id}}\\x1f${{f.name}}\\x1f${{f.size_bytes}}\\x1f${{f.has_preview ? 1 : 0}}`).join("\\x1e");
+    if (sharedSig !== lastSharedSig) {{
+      lastSharedSig = sharedSig;
+      const sharedBox = $("sharedList");
+      sharedBox.replaceChildren();
+      if (!shared.length) {{
+        const p = document.createElement("p");
+        p.className = "muted";
+        p.textContent = T.emptyShared;
+        sharedBox.appendChild(p);
+      }} else {{
+        for (const f of shared) {{
+          const row = document.createElement("div");
+          row.className = "row";
+          if (f.has_preview) {{
+            const thumb = document.createElement("img");
+            thumb.className = "thumb";
+            thumb.loading = "lazy";
+            thumb.decoding = "async";
+            thumb.alt = "";
+            thumb.src = "/api/thumb/shared/" + encodeURIComponent(f.id);
+            row.append(thumb);
+          }}
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          const name = document.createElement("div");
+          name.className = "name";
+          name.textContent = f.name;
+          const sub = document.createElement("div");
+          sub.className = "sub";
+          sub.textContent = fmtSize(f.size_bytes);
+          meta.append(name, sub);
+          const a = document.createElement("a");
+          a.className = "btn sm";
+          a.href = "/api/download/" + encodeURIComponent(f.id);
+          a.textContent = T.download;
+          row.append(meta, a);
+          sharedBox.appendChild(row);
         }}
-        const meta = document.createElement("div");
-        meta.className = "meta";
-        const name = document.createElement("div");
-        name.className = "name";
-        name.textContent = f.name;
-        const sub = document.createElement("div");
-        sub.className = "sub";
-        sub.textContent = fmtSize(f.size_bytes);
-        meta.append(name, sub);
-        const a = document.createElement("a");
-        a.className = "btn sm";
-        a.href = "/api/download/" + encodeURIComponent(f.id);
-        a.textContent = T.download;
-        row.append(meta, a);
-        sharedBox.appendChild(row);
       }}
     }}
 
-    const notesBox = $("notesList");
-    notesBox.replaceChildren();
-    if (!data.notes.length) {{
-      const p = document.createElement("p");
-      p.className = "muted";
-      p.textContent = T.emptyNotes;
-      notesBox.appendChild(p);
-    }} else {{
-      for (const n of data.notes) {{
-        const row = document.createElement("div");
-        row.className = "row";
-        const meta = document.createElement("div");
-        meta.className = "meta";
-        const who = document.createElement("span");
-        who.className = "pill";
-        who.textContent = n.sender === "phone" ? T.phone : T.laptop;
-        const body = document.createElement("span");
-        body.className = "name";
-        body.textContent = n.text;
-        meta.append(who, body);
-        const btn = document.createElement("button");
-        btn.className = "btn sm";
-        btn.type = "button";
-        btn.textContent = T.copyBtn;
-        btn.onclick = async () => {{
-          if (!await copyText(n.text)) return;
-          btn.textContent = T.copied;
-          setTimeout(() => {{ btn.textContent = T.copyBtn; }}, 1500);
-        }};
-        row.append(meta, btn);
-        if (n.url) {{
-          const link = document.createElement("a");
-          link.className = "btn sm";
-          link.href = n.url;
-          link.target = "_blank";
-          link.rel = "noopener noreferrer";
-          link.textContent = T.openLink;
-          row.appendChild(link);
+    const notes = data.notes || [];
+    const notesSig = notes.map(n => `${{n.id}}\\x1f${{n.sender}}\\x1f${{n.text}}\\x1f${{n.url || ""}}`).join("\\x1e");
+    if (notesSig !== lastNotesSig) {{
+      lastNotesSig = notesSig;
+      const notesBox = $("notesList");
+      notesBox.replaceChildren();
+      if (!notes.length) {{
+        const p = document.createElement("p");
+        p.className = "muted";
+        p.textContent = T.emptyNotes;
+        notesBox.appendChild(p);
+      }} else {{
+        for (const n of notes) {{
+          const row = document.createElement("div");
+          row.className = "row";
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          const who = document.createElement("span");
+          who.className = "pill";
+          who.textContent = n.sender === "phone" ? T.phone : T.laptop;
+          const body = document.createElement("span");
+          body.className = "name";
+          body.textContent = n.text;
+          meta.append(who, body);
+          const btn = document.createElement("button");
+          btn.className = "btn sm";
+          btn.type = "button";
+          btn.textContent = T.copyBtn;
+          btn.onclick = async () => {{
+            if (!await copyText(n.text)) return;
+            btn.textContent = T.copied;
+            setTimeout(() => {{ btn.textContent = T.copyBtn; }}, 1500);
+          }};
+          row.append(meta, btn);
+          if (n.url) {{
+            const link = document.createElement("a");
+            link.className = "btn sm";
+            link.href = n.url;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.textContent = T.openLink;
+            row.appendChild(link);
+          }}
+          notesBox.appendChild(row);
         }}
-        notesBox.appendChild(row);
       }}
     }}
 }}
@@ -841,6 +969,15 @@ function showGate(reason) {{
   $("accessGate").hidden = false;
   $("accessStatus").textContent = T[reason] || T.accessError;
   $("pinForm").hidden = reason !== "pin_required";
+}}
+
+let connectTimer = 0, activeStream = null, streamFailures = 0, connecting = false;
+function scheduleConnect(delay = 1500, allowStream = true) {{
+  if (connectTimer) {{ clearTimeout(connectTimer); connectTimer = 0; }}
+  connectTimer = setTimeout(() => {{
+    connectTimer = 0;
+    connect(allowStream);
+  }}, delay);
 }}
 
 $("pinForm").onsubmit = async event => {{
@@ -858,6 +995,7 @@ $("pinForm").onsubmit = async event => {{
     }});
     if (res.ok) {{
       input.value = "";
+      scheduleConnect(0, true);
     }} else if (res.status === 429) {{
       const data = await res.json();
       status.textContent = T.pinRetry.replace("{{seconds}}", data.retry_after);
@@ -872,6 +1010,8 @@ $("pinForm").onsubmit = async event => {{
 }};
 
 async function connect(allowStream = true) {{
+  if (connecting) return;
+  connecting = true;
   try {{
     const auth = await fetch("/api/auth/status", {{cache: "no-store"}});
     if (!auth.ok) throw new Error();
@@ -883,17 +1023,22 @@ async function connect(allowStream = true) {{
         applyState(state);
         $("accessGate").hidden = true;
         $("dropContent").hidden = false;
-        if (allowStream && window.EventSource) {{
+        if (allowStream && window.EventSource && streamFailures < 3) {{
+          if (activeStream) {{ activeStream.close(); activeStream = null; }}
           const stream = new EventSource("/api/events");
+          activeStream = stream;
           let receivedState = false;
           stream.addEventListener("state", ev => {{
             receivedState = true;
+            streamFailures = 0;
             applyState(JSON.parse(ev.data));
           }});
           stream.onerror = () => {{
+            if (activeStream === stream) activeStream = null;
             stream.close();
-            showGate("checkingAccess");
-            setTimeout(() => connect(receivedState), 1500);
+            if (!receivedState) streamFailures++;
+            // Reconnect quietly on mobile background/picker pauses without hiding active UI.
+            scheduleConnect(1200, streamFailures < 3);
           }};
           return;
         }}
@@ -901,9 +1046,17 @@ async function connect(allowStream = true) {{
     }} else showGate(access.reason);
   }} catch {{
     showGate();
+  }} finally {{
+    connecting = false;
   }}
-  setTimeout(() => connect(allowStream), 1500);
+  scheduleConnect(1500, allowStream);
 }}
+document.addEventListener("visibilitychange", () => {{
+  if (document.visibilityState === "visible" && !activeStream) {{
+    streamFailures = 0;
+    scheduleConnect(0, true);
+  }}
+}});
 connect();
 </script>
 </body>
@@ -1254,6 +1407,7 @@ class LocalDropServer:
 
             class Handler(BaseHTTPRequestHandler):
                 protocol_version = "HTTP/1.1"
+                timeout = 30
 
                 def log_message(self, format, *args) -> None:  # noqa: A002, ARG002
                     return
@@ -1408,6 +1562,7 @@ class LocalDropServer:
 
                 def _events(self):
                     self.close_connection = True
+                    self.connection.settimeout(None)
                     self.send_response(HTTPStatus.OK)
                     self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                     self.send_header("Cache-Control", "no-cache, no-store")
@@ -1686,6 +1841,7 @@ class LocalDropServer:
 
                         dest, stream = _open_unique_file(folder, safe_name)
                         try:
+                            self.connection.settimeout(60)
                             with stream:
                                 self._stream_file(self.rfile, stream, "upload", dest.name, total)
                         except Exception as exc:
@@ -1693,6 +1849,11 @@ class LocalDropServer:
                             self.close_connection = True
                             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                             return
+                        finally:
+                            try:
+                                self.connection.settimeout(self.timeout)
+                            except OSError:
+                                pass
 
                         self._received(dest, total)
                         return

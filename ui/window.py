@@ -44,6 +44,33 @@ UI = Path(__file__).resolve().parent
 INDEX = (UI / "web/index.html").as_uri()
 IDLE_HIBERNATE_SECONDS = 180
 THEME_BG = ("#0c1118", "#0a100e", "#151311", "#0a0a0c", "#eef2ea")
+_THUMB_RENDER_SLOTS = threading.Semaphore(2)
+
+
+def _finish_thumb_request(request, result, failed=False):
+    try:
+        if failed:
+            raise FileNotFoundError
+        if isinstance(result, bytes):
+            stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(result))
+            length = len(result)
+        elif isinstance(result, Path):
+            stream = Gio.File.new_for_path(str(result)).read(None)
+            length = -1
+        else:
+            raise FileNotFoundError
+    except (OSError, GLib.Error):
+        try:
+            request.finish_error(GLib.Error.new_literal(Gio.io_error_quark(), "Thumbnail unavailable",
+                                                        Gio.IOErrorEnum.NOT_FOUND))
+        except GLib.Error:
+            pass
+        return False
+    try:
+        request.finish(stream, length, "image/jpeg")
+    except GLib.Error:
+        pass
+    return False
 
 
 def build_low_memory_webview(message_handler, policy_handler, recover_handler, thumb_resolver=None,
@@ -58,21 +85,28 @@ def build_low_memory_webview(message_handler, policy_handler, recover_handler, t
 
     context = WebKit.WebContext(memory_pressure_settings=pressure)
     def serve_thumb(request):
-        try:
-            result = thumb_resolver(request.get_uri()) if thumb_resolver else None
-            if isinstance(result, bytes):
-                stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(result))
-                length = len(result)
-            elif isinstance(result, Path):
-                stream = Gio.File.new_for_path(str(result)).read(None)
-                length = -1
-            else:
-                raise FileNotFoundError
-        except (OSError, GLib.Error):
-            request.finish_error(GLib.Error.new_literal(Gio.io_error_quark(), "Thumbnail unavailable",
-                                                       Gio.IOErrorEnum.NOT_FOUND))
+        if not thumb_resolver:
+            _finish_thumb_request(request, None, failed=True)
             return
-        request.finish(stream, length, "image/jpeg")
+        uri = request.get_uri()
+        if uri.startswith("niri-thumb://drop/"):
+            def worker():
+                with _THUMB_RENDER_SLOTS:
+                    try:
+                        result = thumb_resolver(uri)
+                    except (OSError, GLib.Error):
+                        GLib.idle_add(_finish_thumb_request, request, None, True)
+                        return
+                GLib.idle_add(_finish_thumb_request, request, result, False)
+
+            threading.Thread(target=worker, name="niri-drop-thumb", daemon=True).start()
+            return
+        try:
+            result = thumb_resolver(uri)
+        except (OSError, GLib.Error):
+            _finish_thumb_request(request, None, failed=True)
+            return
+        _finish_thumb_request(request, result, False)
 
     context.register_uri_scheme("niri-thumb", serve_thumb)
     context.set_cache_model(WebKit.CacheModel.DOCUMENT_VIEWER)
