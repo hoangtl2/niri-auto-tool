@@ -243,7 +243,9 @@ function navigate(view) {
   clearInterval(jobsTimer);
   if (view === "log") {
     send("jobs_list");
-    jobsTimer = setInterval(() => { if (!document.hidden) send("jobs_list"); }, 1200);
+    jobsTimer = setInterval(() => {
+      if (!document.hidden && !document.body.classList.contains("window-blurred")) send("jobs_list");
+    }, 1200);
   }
   if (current !== "log") previous = current;
   current = view;
@@ -1315,6 +1317,8 @@ window.addEventListener("blur", () => setWindowActive(false));
 window.addEventListener("focus", () => setWindowActive(true));
 document.addEventListener("visibilitychange", () => setWindowActive(!document.hidden && document.hasFocus()));
 window.addEventListener("pagehide", () => {
+  clearInterval(jobsTimer);
+  jobsTimer = 0;
   clearTimeout(toast);
   toast = 0;
   clearTimeout(logFilterTimer);

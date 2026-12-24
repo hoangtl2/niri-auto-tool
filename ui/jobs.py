@@ -63,11 +63,24 @@ class Jobs:
         if restore:
             if w.studio.operation or w.media.operation:
                 raise ValueError(w.tr("Hãy đợi tác vụ hiện tại.", "Wait for current jobs."))
-            data = json.loads(self.path.read_text())
-            def existing(key):
-                return [p for p in data[key] if isinstance(p, str) and Path(p).is_absolute() and Path(p).is_file()]
-            pdf, media = existing("studio"), existing("media")
-            if len(pdf) + len(media) < len(data["studio"]) + len(data["media"]):
+            try:
+                data = json.loads(self.path.read_text())
+                if not isinstance(data, dict):
+                    raise ValueError("Invalid recovery payload")
+                raw_studio = data.get("studio", [])
+                raw_media = data.get("media", [])
+                if not isinstance(raw_studio, list) or not isinstance(raw_media, list):
+                    raise ValueError("Invalid recovery lists")
+            except (OSError, ValueError):
+                self.pending = False
+                self.saved = None
+                self.path.unlink(missing_ok=True)
+                w.emit("notice", w.tr("Tệp khôi phục bị lỗi và đã được dọn.", "Corrupted recovery file cleared."))
+                return
+            def existing(items):
+                return [p for p in items if isinstance(p, str) and Path(p).is_absolute() and Path(p).is_file()]
+            pdf, media = existing(raw_studio), existing(raw_media)
+            if len(pdf) + len(media) < len(raw_studio) + len(raw_media):
                 w.emit("notice", w.tr("Đã bỏ qua tệp bị thiếu.", "Missing files skipped."))
             if media:
                 w.media.add_paths(media)
@@ -94,4 +107,5 @@ class Jobs:
                     worker.cancel()
                 else:
                     worker.stop()
+                active = [name for name, worker in workers.items() if worker.is_running]
         w.emit("jobs", dict(active=active, recovery=self.pending))

@@ -107,7 +107,7 @@ def sanitize_pdf_filename(name: str) -> str:
 
 def open_saved(path):
     process = subprocess.Popen(["xdg-open", str(Path(path).resolve())], start_new_session=True,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     threading.Thread(target=process.wait, daemon=True).start()
 
 

@@ -561,7 +561,9 @@ const requestAnimationFrame = () => ++rafSeq;
 const cancelAnimationFrame = id => canceledFrames.push(id);
 const clearTimeout = id => clearedTimeouts.push(id);
 const pdfStudio = {stopMotion() { stopMotionCalls++; }};
-let toast = 71, logFilterTimer = 72;
+const clearedIntervals = [];
+const clearInterval = id => clearedIntervals.push(id);
+let toast = 71, logFilterTimer = 72, jobsTimer = 73;
 """ + dock_sched + "\n" + lifecycle + """
 scheduleDockIndicatorUpdate();
 assert.equal(dockUpdateRaf, 1);
@@ -578,6 +580,8 @@ assert.equal(dockUpdateRaf, 2);
 assert.equal(stopMotionCalls, 1);
 
 windowEvents.pagehide();
+assert.deepEqual(clearedIntervals, [73]);
+assert.equal(jobsTimer, 0);
 assert.deepEqual(clearedTimeouts, [71, 72]);
 assert.deepEqual(canceledFrames, [1, 2]);
 assert.equal(dockUpdateRaf, 0);

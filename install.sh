@@ -10,6 +10,7 @@ install -d "$prefix/bin" "$app" "$prefix/share/applications" \
 for dir in core ui niri_auto_tool scripts; do
     install -d "$app/$dir"
 done
+rm -f "$app"/core/*.py "$app"/ui/*.py "$app"/niri_auto_tool/*.py "$app"/ui/web/*
 for file in main.py core/*.py ui/*.py niri_auto_tool/*.py ui/*.css; do
     install -m644 "$file" "$app/$file"
 done

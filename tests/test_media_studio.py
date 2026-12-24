@@ -306,6 +306,34 @@ class MediaStudioTests(unittest.TestCase):
                     expected = 32768 if fmt == "png" else (127, 127, 127)
                     self.assertEqual(image.getpixel((0, 0)), expected)
 
+    def test_jpeg_draft_uses_stored_axes_before_orientation(self):
+        from PIL.JpegImagePlugin import JpegImageFile
+
+        source = self.root / "rotated.jpg"
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        with Image.new("RGB", (2400, 1600)) as image:
+            image.save(source, exif=exif)
+
+        with patch.object(JpegImageFile, "draft", autospec=True,
+                          side_effect=JpegImageFile.draft) as draft:
+            result = process_image(source, self.output, ImageOptions(
+                fmt="jpg", max_width=200, max_height=320, strip_exif=False,
+            ))
+        self.assertEqual(draft.call_args_list[0].args[1:], (None, (600, 400)))
+        with Image.open(result["output"]) as image:
+            self.assertEqual(image.size, (200, 300))
+            self.assertEqual(image.getexif()[0x0112], 1)
+
+        with patch.object(JpegImageFile, "draft", autospec=True,
+                          side_effect=JpegImageFile.draft) as draft:
+            width_only = process_image(source, self.output, ImageOptions(
+                fmt="jpg", max_width=200, max_height=0, strip_exif=True,
+            ))
+        self.assertEqual(draft.call_args_list[0].args[1:], (None, (600, 400)))
+        with Image.open(width_only["output"]) as image:
+            self.assertEqual(image.size, (200, 300))
+
     def test_exif_retention_and_removal_normalize_orientation_before_resize(self):
         orientation, description = 0x0112, 0x010E
         exif = Image.Exif()

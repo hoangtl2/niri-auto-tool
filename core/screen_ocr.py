@@ -315,11 +315,17 @@ def make_ocr_preview(src_path: str | Path, dst_path: str | Path, *, max_side: in
         raise ValueError("Preview max_side must be a positive integer.")
     preview = Image.open(Path(src_path).expanduser())
     try:
+        if preview.format == "JPEG":
+            preview.draft("RGB", (max_side * 2, max_side * 2))
+        if preview.mode in ("1", "I", "I;16", "I;16B", "I;16L", "F"):
+            converted = preview.convert("RGB")
+            preview.close()
+            preview = converted
+        preview.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
         oriented = _oriented(preview)
         if oriented is not preview:
             preview.close()
             preview = oriented
-        preview.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
         flattened = _flatten_on_white(preview)
         if flattened is not preview:
             preview.close()

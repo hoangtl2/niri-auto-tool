@@ -28,7 +28,11 @@ class VaultDB:
             if not self.order:
                 return None
             self.previous = {(k, i): json.loads(v) for k, i, v in db.execute("SELECT kind,id,data FROM items")}
-            return {k: [self.previous[k, i] for i in ids] for k, ids in self.order.items()}
+            return {
+                k: [self.previous[k, i] for i in ids if (k, i) in self.previous]
+                for k, ids in self.order.items()
+                if isinstance(ids, list)
+            }
 
     def write(self, payload):
         groups = ("history", "snippets")

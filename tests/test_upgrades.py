@@ -66,6 +66,37 @@ class UpgradeTests(unittest.TestCase):
         reopened.close()
         self.assertFalse(session.path.exists())
 
+    def test_corrupt_recovery_file_clears_pending(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from ui.jobs import Jobs
+
+        win = SimpleNamespace(
+            closing=False, tr=lambda vi, en: en, emit=Mock(),
+            studio=SimpleNamespace(operation=None), media=SimpleNamespace(operation=None),
+        )
+        (self.root / "unfinished.json").write_text("{broken json")
+        session = Jobs(win, self.root)
+        self.assertTrue(session.pending)
+        session.resolve(True)
+        self.assertFalse(session.pending)
+        self.assertFalse(session.path.exists())
+
+    def test_vault_db_skips_orphan_order_ids(self):
+        from contextlib import closing
+        import json
+        import sqlite3
+        from core.vault_db import VaultDB
+
+        db_path = self.root / "vault.sqlite3"
+        db = VaultDB(db_path)
+        db.load()
+        with closing(sqlite3.connect(db_path)) as conn, conn:
+            conn.execute("INSERT INTO items VALUES ('history', 'a', ?)", (json.dumps({"id": "a", "text": "ok"}),))
+            conn.execute("INSERT INTO ordering VALUES ('history', ?)", (json.dumps(["a", "missing"]),))
+        loaded = db.load()
+        self.assertEqual(loaded["history"], [{"id": "a", "text": "ok"}])
+
     def test_encoder_choice_and_target(self):
         from unittest.mock import patch
         from core.media_studio import choose_encoder, _transcode_command, MediaTranscodeOptions
@@ -124,3 +155,17 @@ class UpgradeTests(unittest.TestCase):
         path = self.root / "config.json"
         save_config(cfg, path)
         self.assertEqual(load_config(path).workflows, {"receipt": ["ocr", "compact", "vault"]})
+
+    def test_flow_list_pushes_while_running(self):
+        from unittest.mock import Mock
+        from ui.workflow import Workflow
+
+        win = Mock(closing=False, active_view="workflow")
+        win.cfg.workflows = {}
+        flow = Workflow(win)
+        flow.is_running = True
+        flow.handle({"action": "flow_list"})
+        win.emit.assert_called_once()
+        event, state = win.emit.call_args.args
+        self.assertEqual(event, "workflow")
+        self.assertTrue(state["running"])

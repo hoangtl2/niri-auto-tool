@@ -204,6 +204,20 @@ def process_image(src_path: str | Path, output_dir: str | Path, options: ImageOp
         encoded = folder / f"encoded.{options.fmt}"
         original = resources.enter_context(closing(_open_image(source, folder, cancel_event)))
         resources.enter_context(budget.reserve(decoded_mib(original.size), cancel_event, requested=worker_limit))
+        if original.format == "JPEG" and (options.max_width or options.max_height):
+            exif = original.getexif()
+            # Resize bounds use display axes, while draft uses stored JPEG axes.
+            bw, bh = options.max_width, options.max_height
+            if exif.get(_ORIENTATION) in {5, 6, 7, 8}:
+                bw, bh = bh, bw
+            scale = min(
+                bw / original.width if bw else 1.0,
+                bh / original.height if bh else 1.0,
+            )
+            if scale < 0.5:
+                draft_w = max(1, math.ceil(original.width * scale * 2))
+                draft_h = max(1, math.ceil(original.height * scale * 2))
+                original.draft(None, (draft_w, draft_h))
         original.load()  # PNG orientation metadata may appear only after decoding.
         exif = original.getexif()
         image = original

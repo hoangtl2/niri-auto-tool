@@ -148,7 +148,8 @@ class MediaStudioController:
             else:
                 self.add_paths([file.get_path() for file in dialog.open_multiple_finish(result)])
         except GLib.Error as exc:
-            if not exc.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
+            if (not exc.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED)
+                    and not exc.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED)):
                 self.window.log(exc.message, True)
         except OSError as exc:
             self.window.log(str(exc), True)

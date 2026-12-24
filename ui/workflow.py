@@ -44,7 +44,8 @@ class Workflow:
         try:
             self.add([f.get_path() for f in dialog.open_multiple_finish(result)])
         except GLib.Error as exc:
-            if not self.win.closing and not exc.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
+            if (not self.win.closing and not exc.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED)
+                    and not exc.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED)):
                 self.win.log(str(exc), True)
 
     def stop(self):
@@ -77,6 +78,9 @@ class Workflow:
 
     def handle(self, data):
         cmd = data["action"]
+        if cmd == "flow_list":
+            self.push()
+            return
         if cmd == "flow_cancel":
             self.stop()
         if self.is_running:
