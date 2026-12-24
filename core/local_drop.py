@@ -207,19 +207,31 @@ def _render_thumbnail(path: Path) -> bytes | None:
         except ImportError:
             return None
 
-        image = converted = background = None
+        scaled = image = converted = background = None
         try:
             with closing(Image.open(path)) as source:
-                image = ImageOps.exif_transpose(source)
-                if image is source:
-                    image = source.copy()
+                # Decode JPEGs at reduced DCT scale before pixel allocation (up to 64x less RAM).
+                if source.format == "JPEG":
+                    source.draft("RGB", (320, 320))
+                if source.mode in ("1", "I", "I;16", "I;16B", "I;16L", "F"):
+                    scaled = source.convert("RGB")
+                    target = scaled
+                else:
+                    target = source
+                # Downscale before EXIF transpose and color conversion so heavy photos never
+                # allocate multiple full-resolution pixel buffers.
+                target.thumbnail((160, 160), Image.Resampling.LANCZOS)
+                image = ImageOps.exif_transpose(target)
+                if image is target:
+                    image = target.copy()
             if image.has_transparency_data:
                 if image.mode != "RGBA":
                     converted = image.convert("RGBA")
             elif image.mode != "RGB":
                 converted = image.convert("RGB")
             current = converted or image
-            current.thumbnail((160, 160), Image.Resampling.LANCZOS)
+            if max(current.size) > 160:
+                current.thumbnail((160, 160), Image.Resampling.LANCZOS)
             if current.mode == "RGBA":
                 background = Image.new("RGB", current.size, "white")
                 background.paste(current, mask=current.getchannel("A"))
@@ -230,7 +242,7 @@ def _render_thumbnail(path: Path) -> bytes | None:
         except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError):
             return None
         finally:
-            for stage in (background, converted, image):
+            for stage in (background, converted, image, scaled):
                 if stage is not None:
                     stage.close()
     if suffix == ".pdf":
@@ -552,8 +564,26 @@ async function sha256Main(bytes) {{
   }}
   return sha256Tail(bytes, full, st, w, SHA_K_INT);
 }}
-let shaWorker = null, shaWorkerFailed = false, shaSeq = 0;
+let shaWorker = null, shaWorkerUrl = "", shaWorkerFailed = false, shaSeq = 0;
 const shaPending = new Map();
+function revokeShaWorkerUrl() {{
+  if (shaWorkerUrl) {{
+    try {{ URL.revokeObjectURL(shaWorkerUrl); }} catch {{}}
+    shaWorkerUrl = "";
+  }}
+}}
+function failShaWorker() {{
+  shaWorkerFailed = true;
+  revokeShaWorkerUrl();
+  const old = shaWorker;
+  shaWorker = null;
+  try {{ old?.terminate(); }} catch {{}}
+  for (const [, entry] of shaPending) {{
+    clearTimeout(entry.timer);
+    entry.resolve(null);
+  }}
+  shaPending.clear();
+}}
 function getShaWorker() {{
   if (shaWorkerFailed || typeof Worker === "undefined" || typeof URL === "undefined") return null;
   if (shaWorker) return shaWorker;
@@ -564,24 +594,21 @@ function getShaWorker() {{
       "st=new Int32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19])," +
       "full=b.length&~63;for(let i=0;i<full;i+=64)sha256Block(b,i,w,st,K);" +
       "self.postMessage({{id:e.data.id,hex:sha256Tail(b,full,st,w,K)}});}};";
-    const url = URL.createObjectURL(new Blob([code], {{type: "text/javascript"}}));
-    shaWorker = new Worker(url);
-    URL.revokeObjectURL(url);
+    shaWorkerUrl = URL.createObjectURL(new Blob([code], {{type: "text/javascript"}}));
+    shaWorker = new Worker(shaWorkerUrl);
     shaWorker.onmessage = e => {{
-      const resolve = shaPending.get(e.data.id);
-      if (resolve) {{ shaPending.delete(e.data.id); resolve(e.data.hex); }}
+      revokeShaWorkerUrl();
+      const entry = shaPending.get(e.data.id);
+      if (entry) {{
+        shaPending.delete(e.data.id);
+        clearTimeout(entry.timer);
+        entry.resolve(e.data.hex);
+      }}
     }};
-    shaWorker.onerror = () => {{
-      shaWorkerFailed = true;
-      const old = shaWorker;
-      shaWorker = null;
-      try {{ old?.terminate(); }} catch {{}}
-      for (const [, resolve] of shaPending) resolve(null);
-      shaPending.clear();
-    }};
+    shaWorker.onerror = failShaWorker;
     return shaWorker;
   }} catch {{
-    shaWorkerFailed = true;
+    failShaWorker();
     return null;
   }}
 }}
@@ -595,10 +622,14 @@ async function checksum(blob) {{
   if (worker) {{
     const hex = await new Promise(resolve => {{
       const id = ++shaSeq;
-      shaPending.set(id, resolve);
+      const timer = setTimeout(() => {{
+        if (shaPending.has(id)) failShaWorker();
+      }}, 15000);
+      shaPending.set(id, {{resolve, timer}});
       try {{
         worker.postMessage({{id, buf: input}}, [input]);
       }} catch {{
+        clearTimeout(timer);
         shaPending.delete(id);
         resolve(null);
       }}
@@ -1091,6 +1122,7 @@ class LocalDropServer:
         self._addresses_due = 0
         self._transfers = {}
         self._thumb_cache: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+        self._thumb_inflight: dict[tuple[str, str], list] = {}
         self._thumb_generation = 0
         self._thumb_limit = _THUMB_CACHE_SIZE
         self.save_dir = Path(save_dir).expanduser()
@@ -1306,39 +1338,54 @@ class LocalDropServer:
         if kind not in ("shared", "received"):
             return None
         key = (kind, file_id)
-        with self._lock:
-            items = self.shared_files if kind == "shared" else self.received_files
-            item = next((item for item in items if item.id == file_id), None)
-            if item is None or not item.has_preview:
+        while True:
+            with self._lock:
+                items = self.shared_files if kind == "shared" else self.received_files
+                item = next((item for item in items if item.id == file_id), None)
+                if item is None or not item.has_preview:
+                    return None
+                path = Path(item.path)
+                try:
+                    exists = path.is_file()
+                except OSError:
+                    exists = False
+                if not exists:
+                    self._thumb_cache.pop(key, None)
+                    return None
+                cached = self._thumb_cache.get(key)
+                if cached is not None:
+                    self._thumb_cache.move_to_end(key)
+                    return cached
+                inflight = self._thumb_inflight.get(key)
+                if inflight is None:
+                    inflight = [threading.Event(), None]
+                    self._thumb_inflight[key] = inflight
+                    generation = self._thumb_generation
+                    break
+            inflight[0].wait(timeout=15.0)
+            return inflight[1]
+
+        try:
+            rendered = _render_thumbnail(path)
+            if rendered is None:
                 return None
-            path = Path(item.path)
-            try:
-                exists = path.is_file()
-            except OSError:
-                exists = False
-            if not exists:
-                self._thumb_cache.pop(key, None)
-                return None
-            cached = self._thumb_cache.get(key)
-            if cached is not None:
+
+            with self._lock:
+                # A render in progress must not repopulate the cache after removal or stop.
+                items = self.shared_files if kind == "shared" else self.received_files
+                if generation != self._thumb_generation or item not in items:
+                    return None
+                thumbnail = self._thumb_cache.setdefault(key, rendered)
                 self._thumb_cache.move_to_end(key)
-                return cached
-            generation = self._thumb_generation
-
-        rendered = _render_thumbnail(path)
-        if rendered is None:
-            return None
-
-        with self._lock:
-            # A render in progress must not repopulate the cache after removal or stop.
-            items = self.shared_files if kind == "shared" else self.received_files
-            if generation != self._thumb_generation or item not in items:
-                return None
-            thumbnail = self._thumb_cache.setdefault(key, rendered)
-            self._thumb_cache.move_to_end(key)
-            if len(self._thumb_cache) > self._thumb_limit:
-                self._thumb_cache.popitem(last=False)
-            return thumbnail
+                if len(self._thumb_cache) > self._thumb_limit:
+                    self._thumb_cache.popitem(last=False)
+                inflight[1] = thumbnail
+                return thumbnail
+        finally:
+            with self._lock:
+                if self._thumb_inflight.get(key) is inflight:
+                    self._thumb_inflight.pop(key, None)
+            inflight[0].set()
 
     def _public_state(self) -> dict:
         with self._lock:
@@ -1661,10 +1708,16 @@ class LocalDropServer:
                         self.send_header("Cache-Control", "no-store")
                         self.end_headers()
                         try:
+                            self.connection.settimeout(60)
                             with path.open("rb") as src:
                                 self._stream_file(src, self.wfile, "download", "local-drop-files.zip", size)
                         except (BrokenPipeError, ConnectionResetError):
                             pass
+                        finally:
+                            try:
+                                self.connection.settimeout(self.timeout)
+                            except OSError:
+                                pass
 
                 def do_GET(self) -> None:  # noqa: N802
                     route = urllib.parse.urlsplit(self.path).path
@@ -1749,10 +1802,16 @@ class LocalDropServer:
                         self.send_header("Cache-Control", "no-store")
                         self.end_headers()
                         try:
+                            self.connection.settimeout(60)
                             with file_path.open("rb") as src:
                                 self._stream_file(src, self.wfile, "download", item.name, size)
                         except (BrokenPipeError, ConnectionResetError):
                             pass
+                        finally:
+                            try:
+                                self.connection.settimeout(self.timeout)
+                            except OSError:
+                                pass
                         return
 
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})

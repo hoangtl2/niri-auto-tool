@@ -1123,6 +1123,7 @@ class MobilePageRegressionTests(unittest.TestCase):
         self.assertIn('<label id="pickBtn" class="btn primary" for="fileInput">', page)
         self.assertIn("function uploadChunk(", page)
         self.assertIn("getShaWorker()", page)
+        self.assertIn("revokeShaWorkerUrl()", page)
         self.assertIn("scheduleConnect(0, true)", page)
         self.assertNotIn('showGate("checkingAccess")', page)
 
@@ -1202,3 +1203,55 @@ const vm = require("vm");
             with opener.open(req, timeout=2) as resp:
                 self.assertEqual(json.load(resp), {"offset": offset + len(chunk)})
         self.assertEqual((root / "camera.jpg").read_bytes(), part1 + part2)
+
+    def test_concurrent_thumbnail_requests_deduplicate_render(self):
+        import threading
+        import time
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        server = drop.LocalDropServer(save_dir=root)
+        self.addCleanup(server.stop)
+        photo = root / "heavy.jpg"
+        Image.new("RGB", (400, 300), "purple").save(photo, "JPEG")
+        item, = server.share_files([str(photo)])
+
+        started = threading.Event()
+        release = threading.Event()
+        calls = 0
+
+        def slow_render(_path):
+            nonlocal calls
+            calls += 1
+            started.set()
+            release.wait(timeout=2)
+            return b"jpeg-bytes"
+
+        results = [None, None]
+        with patch.object(drop, "_render_thumbnail", side_effect=slow_render):
+            t1 = threading.Thread(target=lambda: results.__setitem__(0, server.get_thumbnail("shared", item["id"])))
+            t2 = threading.Thread(target=lambda: results.__setitem__(1, server.get_thumbnail("shared", item["id"])))
+            t1.start()
+            self.assertTrue(started.wait(timeout=2))
+            t2.start()
+            time.sleep(0.05)
+            release.set()
+            t1.join(timeout=2)
+            t2.join(timeout=2)
+
+        self.assertEqual(calls, 1)
+        self.assertEqual(results, [b"jpeg-bytes", b"jpeg-bytes"])
+
+    def test_controller_coalesces_transfer_progress_events(self):
+        from ui.drop import LocalDropController
+
+        win = Mock(closing=False, tr=lambda vi, en: en)
+        controller = LocalDropController(win)
+        queued = []
+        with patch("ui.drop.GLib.idle_add", side_effect=lambda fn, *a: queued.append((fn, a))):
+            controller._dispatch_server_event("transfer_progress", {"active": True, "transferred": 100})
+            controller._dispatch_server_event("transfer_progress", {"active": True, "transferred": 500})
+            controller._dispatch_server_event("transfer_progress", {"active": False})
+        self.assertEqual(len(queued), 1)
+        fn, args = queued[0]
+        fn(*args)
+        win.emit.assert_called_once_with("drop_transfer", {"active": False})

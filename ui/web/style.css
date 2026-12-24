@@ -601,8 +601,10 @@ input[type=checkbox]:checked::before { transform: translateX(13px); background: 
 }
 .error { color: var(--red); }
 .pill.error { background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 32%, transparent); }
-.hero .ok::before { animation: pulse 1.8s infinite; }
-@keyframes pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 24%, transparent); } }
+/* Static glow ring avoids a continuous 60-144 FPS WebKit/GTK repaint loop while connected. */
+.hero .ok::before {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 24%, transparent);
+}
 
 /* Hero Panel */
 .hero { position: relative; overflow: hidden; padding: 20px 22px; }
@@ -1167,6 +1169,11 @@ body.dragging-page, body.dragging-page * { cursor: grabbing !important; user-sel
 }
 
 /* Local Drop (QR LAN Transfer) */
+/* Behind Local Drop cards is only the smooth page gradient; skip 7 full-card blur passes. */
+#drop .glass-panel {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
 .drop-url-bar {
   display: flex;
   align-items: center;

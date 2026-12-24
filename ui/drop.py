@@ -24,15 +24,38 @@ class LocalDropController:
         self.window = window
         self.auto_copy_clipboard = False
         self._dialogs = Gio.Cancellable()
+        self._transfer_lock = threading.Lock()
+        self._pending_transfer: dict | None = None
+        self._transfer_queued = False
         cfg = getattr(window, "cfg", None)
         save_dir = cfg.drop.save_dir if isinstance(cfg, AppConfig) else ""
         self.server = LocalDropServer(
             save_dir=Path(save_dir) if save_dir.strip() else Path.home() / "Downloads" / "LocalDrop",
-            on_event=lambda event, payload: GLib.idle_add(self._on_server_event, event, payload),
+            on_event=self._dispatch_server_event,
             lang=cfg.lang if isinstance(cfg, AppConfig) else "vi",
             require_pin=cfg.drop.require_pin if isinstance(cfg, AppConfig) else False,
             approve_clients=cfg.drop.approve_clients if isinstance(cfg, AppConfig) else False,
         )
+
+    def _dispatch_server_event(self, event: str, payload: dict) -> None:
+        if event == "transfer_progress":
+            with self._transfer_lock:
+                self._pending_transfer = payload
+                if self._transfer_queued:
+                    return
+                self._transfer_queued = True
+            GLib.idle_add(self._flush_transfer)
+            return
+        GLib.idle_add(self._on_server_event, event, payload)
+
+    def _flush_transfer(self) -> bool:
+        with self._transfer_lock:
+            payload = self._pending_transfer
+            self._pending_transfer = None
+            self._transfer_queued = False
+        if payload is not None:
+            self._on_server_event("transfer_progress", payload)
+        return False
 
     @property
     def is_running(self) -> bool:
